@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
+	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
 )
 
 //go:embed index.html
@@ -17,7 +18,17 @@ func Handler(version string) http.Handler {
 }
 
 func HandlerWithDatabase(version string, health func(context.Context) error) http.Handler {
+	return HandlerWithCore(version,health,flux.Library,nil)
+}
+
+func HandlerWithCore(version string, health func(context.Context) error, catalog func() []flux.Capability, list func(context.Context)([]orchestrator.View,error)) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /management/v1/fluxes",func(w http.ResponseWriter,r *http.Request){
+		if list==nil {http.Error(w,"registry unavailable",http.StatusServiceUnavailable);return}
+		views,err:=list(r.Context())
+		if err!=nil {http.Error(w,"registry unavailable",http.StatusServiceUnavailable);return}
+		writeJSON(w,views)
+	})
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if health != nil && health(r.Context()) != nil {
 			w.Header().Set("Content-Type", "application/json")
@@ -36,7 +47,7 @@ func HandlerWithDatabase(version string, health func(context.Context) error) htt
 		writeJSON(w, map[string]string{"name":"CONFLUX","version":version,"mode":"bootstrap","database":database})
 	})
 	mux.HandleFunc("GET /management/v1/library", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, flux.Library())
+		writeJSON(w, catalog())
 	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		b, err := ui.ReadFile("index.html")
