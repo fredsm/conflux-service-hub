@@ -1,0 +1,69 @@
+package runtime
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"sync"
+
+	"github.com/fredsm/conflux-service-hub/internal/flux"
+)
+
+// Instance is a reusable capability's independently owned runtime.
+// Start and Stop must be bounded, idempotent and clean up on failure.
+// Prepare must not acquire live resources. Stop must leave the instance
+// restartable; a failed Stop must preserve its prior running state.
+type Instance interface {
+	Start(context.Context) error
+	Stop(context.Context) error
+}
+
+type Factory func(flux.Definition) (Instance,error)
+
+type Library struct {
+	mu sync.RWMutex
+	catalog map[string]flux.Capability
+	factories map[string]Factory
+}
+
+func NewLibrary() *Library {
+	l := &Library{catalog:make(map[string]flux.Capability),factories:make(map[string]Factory)}
+	for _, c := range flux.Library() { l.catalog[c.ID]=c }
+	return l
+}
+
+func (l *Library) Register(c flux.Capability, f Factory) error {
+	d := flux.Definition{APIVersion:"conflux/v1alpha1", ID:c.ID, Name:c.Name, Type:c.ID, Runtime:flux.Embedded}
+	if err := d.Validate(); err != nil { return err }
+	if c.Category=="" || f==nil { return fmt.Errorf("invalid capability registration") }
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _,ok:=l.factories[c.ID]; ok { return fmt.Errorf("capability already registered: %s",c.ID) }
+	c.Available=true
+	l.catalog[c.ID]=c
+	l.factories[c.ID]=f
+	return nil
+}
+
+func (l *Library) Catalog() []flux.Capability {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	out:=make([]flux.Capability,0,len(l.catalog))
+	for _,c:=range l.catalog { out=append(out,c) }
+	sort.Slice(out,func(i,j int)bool{return out[i].ID<out[j].ID})
+	return out
+}
+
+func (l *Library) Prepare(d flux.Definition) (Instance,error) {
+	if err:=d.Validate();err!=nil{return nil,err}
+	if d.Runtime!=flux.Embedded {return nil,fmt.Errorf("runtime not implemented: %s",d.Runtime)}
+	// Fail closed until dependency and policy registries exist.
+	if len(d.ResourceRefs)>0 || d.PolicyRef!="" || d.RequestPipeline!="" || d.ResponsePipeline!="" {return nil,fmt.Errorf("dependency resolution not implemented")}
+	l.mu.RLock()
+	f:=l.factories[d.Type]
+	l.mu.RUnlock()
+	if f==nil{return nil,fmt.Errorf("capability unavailable: %s",d.Type)}
+	i,err:=f(d)
+	if err==nil && i==nil{return nil,fmt.Errorf("factory returned nil")}
+	return i,err
+}
