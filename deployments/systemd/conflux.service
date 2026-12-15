@@ -1,20 +1,26 @@
 [Unit]
-Description=CONFLUX bootstrap management
+Description=Conflux Service Hub
 After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 Type=simple
 User=conflux
 Group=conflux
-ExecStart=/opt/conflux/current/conflux -database /var/lib/conflux/conflux.db
+EnvironmentFile=/etc/conflux/conflux.env
+ExecStart=/opt/conflux/current/conflux -database /var/lib/conflux/conflux.db -listen ${CONFLUX_LISTEN}
 Restart=on-failure
 RestartSec=3
+TimeoutStopSec=30
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=yes
 StateDirectory=conflux
+StateDirectoryMode=0700
 RuntimeDirectory=conflux
+RuntimeDirectoryMode=0700
 UMask=0077
 
 [Install]

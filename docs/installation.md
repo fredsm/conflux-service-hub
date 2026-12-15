@@ -1,0 +1,32 @@
+# Native installation (Stage 2A–2D)
+
+Target: Debian Linux with systemd, including Proxmox LXC. No Docker required.
+This initial installer accepts a trusted local executable, not a remote URL.
+Signed release verification and upgrades are subsequent Stage 2 work.
+
+From a checked-out repository, build with make build, then run:
+
+    sudo bash deployments/install.sh bin/conflux 0.0.1-dev
+    sudo systemctl enable --now conflux
+    curl --fail http://127.0.0.1:8443/healthz
+    journalctl -u conflux
+
+The installer deliberately does not start the service or replace an existing
+installation. A partial installation requires administrator inspection before retry.
+
+## Layout
+
+- /opt/conflux/releases/<release>/conflux: root-owned immutable release.
+- /opt/conflux/current: active release symlink.
+- /opt/conflux/updater: reserved independent updater.
+- /etc/conflux/conflux.env: root-controlled systemd bootstrap settings.
+- /var/lib/conflux/conflux.db: persistent SQLite database, unchanged from Stage 1.
+- /var/lib/conflux/cache and data: application-owned persistent directories.
+- /var/lib/conflux-updater: root-only future update staging and backups.
+- /run/conflux: ephemeral runtime state managed by systemd.
+- Logs: systemd journal.
+
+The application runs as the non-root conflux account. Management remains
+loopback-only HTTP until authenticated management is implemented. Do not expose
+it through a public proxy. LXC sandbox compatibility must be tested on a real
+container; do not disable isolation automatically if startup fails.

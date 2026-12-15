@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Initial installation only. Run as root with a trusted, locally built binary.
+set -euo pipefail
+umask 077
+[[ $EUID == 0 ]] || { echo "Run as root" >&2; exit 1; }
+[[ $# == 2 ]] || { echo "Usage: $0 BINARY RELEASE_ID" >&2; exit 2; }
+binary=$(realpath "$1")
+release=$2
+[[ $release =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$ && -f $binary && -x $binary ]] || exit 2
+[[ $(uname -s) == Linux && -d /run/systemd/system ]] || { echo "Linux with systemd required" >&2; exit 1; }
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+exec 9>/run/lock/conflux-install.lock
+flock -n 9
+[[ ! -e /opt/conflux/current && ! -L /opt/conflux/current && ! -e /etc/systemd/system/conflux.service ]] || { echo "Existing installation; use future updater, not this installer" >&2; exit 1; }
+getent group conflux >/dev/null || groupadd --system conflux
+id conflux >/dev/null 2>&1 || useradd --system --gid conflux --home-dir /var/lib/conflux --no-create-home --shell /usr/sbin/nologin conflux
+[[ $(id -gn conflux) == conflux && $(id -u conflux) != 0 ]] || exit 1
+install -d -o root -g root -m 0755 /opt/conflux /opt/conflux/releases /opt/conflux/updater
+install -d -o root -g conflux -m 0750 /etc/conflux
+install -d -o conflux -g conflux -m 0700 /var/lib/conflux /var/lib/conflux/cache /var/lib/conflux/data
+install -d -o root -g root -m 0700 /var/lib/conflux-updater /var/lib/conflux-updater/backups /var/lib/conflux-updater/updates
+target=/opt/conflux/releases/$release
+[[ ! -e $target && ! -L $target ]] || { echo "Release already exists" >&2; exit 1; }
+stage=$(mktemp -d /opt/conflux/releases/.install.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+install -o root -g root -m 0755 "$binary" "$stage/conflux"
+chmod 0755 "$stage"
+mv -T "$stage" "$target"
+if [[ ! -e /etc/conflux/conflux.env ]]; then
+  install -o root -g conflux -m 0640 "$here/conflux.env" /etc/conflux/conflux.env
+fi
+install -o root -g root -m 0644 "$here/systemd/conflux.service" /etc/systemd/system/conflux.service
+ln -s "releases/$release" /opt/conflux/current
+systemctl daemon-reload
+echo "Installed. Start explicitly with: systemctl enable --now conflux"
