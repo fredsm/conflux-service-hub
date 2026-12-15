@@ -3,6 +3,7 @@ package management
 
 import (
 	"embed"
+	"context"
 	"encoding/json"
 	"net/http"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
@@ -12,12 +13,26 @@ import (
 var ui embed.FS
 
 func Handler(version string) http.Handler {
+	return HandlerWithDatabase(version, nil)
+}
+
+func HandlerWithDatabase(version string, health func(context.Context) error) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if health != nil && health(r.Context()) != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			writeJSON(w, map[string]string{"status":"unavailable"})
+			return
+		}
 		writeJSON(w, map[string]string{"status":"ok"})
 	})
 	mux.HandleFunc("GET /management/v1/system", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"name":"CONFLUX","version":version,"mode":"bootstrap","database":"not initialized"})
+		database := "not initialized"
+		if health != nil {
+			database = "ready"
+			if health(r.Context()) != nil { database = "unavailable" }
+		}
+		writeJSON(w, map[string]string{"name":"CONFLUX","version":version,"mode":"bootstrap","database":database})
 	})
 	mux.HandleFunc("GET /management/v1/library", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, flux.Library())
