@@ -1,0 +1,60 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/fredsm/conflux-service-hub/internal/flux"
+)
+
+var ErrConflict = errors.New("Flux revision conflict")
+
+type FluxRecord struct {
+	Definition flux.Definition
+	Revision uint64
+}
+
+// SaveFlux uses optimistic concurrency. expected=0 creates a new Flux.
+// Desired state is durable; observed runtime state is not stored here.
+func (s *Store) SaveFlux(ctx context.Context, d flux.Definition, expected uint64) (FluxRecord, error) {
+	if err := d.Validate(); err != nil { return FluxRecord{}, err }
+	if expected >= 1<<63-1 { return FluxRecord{}, ErrConflict }
+	body, err := json.Marshal(d)
+	if err != nil { return FluxRecord{}, err }
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil { return FluxRecord{}, err }
+	defer tx.Rollback()
+	var actual uint64
+	err = tx.QueryRowContext(ctx, "SELECT revision FROM fluxes WHERE id=?", d.ID).Scan(&actual)
+	if errors.Is(err, sql.ErrNoRows) {
+		if expected != 0 { return FluxRecord{}, ErrConflict }
+		_, err = tx.ExecContext(ctx, "INSERT INTO fluxes(id,revision,definition) VALUES (?,1,?)", d.ID, body)
+	} else if err == nil {
+		if expected != actual { return FluxRecord{}, ErrConflict }
+		_, err = tx.ExecContext(ctx, "UPDATE fluxes SET revision=?, definition=? WHERE id=?", actual+1, body, d.ID)
+	}
+	if err != nil { return FluxRecord{}, err }
+	if err := tx.Commit(); err != nil { return FluxRecord{}, err }
+	return FluxRecord{Definition:d, Revision:expected+1}, nil
+}
+
+func (s *Store) ListFluxes(ctx context.Context) ([]FluxRecord, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id,revision,definition FROM fluxes ORDER BY id")
+	if err != nil { return nil, err }
+	defer rows.Close()
+	out := make([]FluxRecord,0)
+	for rows.Next() {
+		var id string
+		var rec FluxRecord
+		var body []byte
+		if err := rows.Scan(&id,&rec.Revision,&body); err != nil { return nil,err }
+		if err := json.Unmarshal(body,&rec.Definition); err != nil { return nil,err }
+		if rec.Definition.ID != id || rec.Revision == 0 { return nil,fmt.Errorf("invalid stored Flux %q",id) }
+		if err := rec.Definition.Validate(); err != nil { return nil,err }
+		out = append(out,rec)
+	}
+	return out,rows.Err()
+}
