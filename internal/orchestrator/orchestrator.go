@@ -3,6 +3,7 @@ package orchestrator
 
 import (
 	"context"
+	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"fmt"
 	"sync"
 
@@ -18,6 +19,7 @@ type Manager struct {
 	executor *runtime.EmbeddedExecutor
 	failures map[string]bool
 	closed bool
+	Events *diagnostics.Journal
 }
 
 type View struct {
@@ -32,7 +34,7 @@ type View struct {
 }
 
 func New(s *store.Store,l *runtime.Library)*Manager{
-	return &Manager{store:s,library:l,executor:runtime.NewEmbedded(l),failures:make(map[string]bool)}
+	return &Manager{store:s,library:l,executor:runtime.NewEmbedded(l),failures:make(map[string]bool),Events:diagnostics.New(512)}
 }
 
 // Apply persists validated desired state first. If activation fails, the
@@ -42,11 +44,12 @@ func (m *Manager) Apply(ctx context.Context,d flux.Definition,expected uint64)(s
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed{return store.FluxRecord{},fmt.Errorf("orchestrator closed")}
-	if _,err:=m.library.Prepare(d);err!=nil{return store.FluxRecord{},err}
+	if err:=m.validate(ctx,d);err!=nil{m.Events.Record("orchestrator",d.ID,"validate",false);return store.FluxRecord{},err}
 	rec,err:=m.store.SaveFlux(ctx,d,expected)
 	if err!=nil{return rec,err}
 	err=m.executor.Apply(ctx,d,rec.Revision)
 	m.failures[d.ID]=err!=nil
+	m.Events.Record("orchestrator",d.ID,"apply",err==nil)
 	return rec,err
 }
 
@@ -62,6 +65,7 @@ func (m *Manager) Restore(ctx context.Context)error{
 		if e==nil && status.Revision==rec.Revision && !m.failures[rec.Definition.ID]{continue}
 		err:=m.executor.Apply(ctx,rec.Definition,rec.Revision)
 		m.failures[rec.Definition.ID]=err!=nil
+		m.Events.Record("orchestrator",rec.Definition.ID,"restore",err==nil)
 	}
 	return ctx.Err()
 }
@@ -85,5 +89,7 @@ func (m *Manager) Close(ctx context.Context)error{
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.closed=true
-	return m.executor.Close(ctx)
+	err:=m.executor.Close(ctx)
+	m.Events.Record("orchestrator","","close",err==nil)
+	return err
 }
