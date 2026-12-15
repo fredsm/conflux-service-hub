@@ -44,7 +44,7 @@ func run() error {
 	cancelStartup()
 	if err != nil { return err }
 	defer app.Close()
-	server := &http.Server{Handler: management.HandlerWithDatabase(version, app.Store.Health), ReadHeaderTimeout: 5*time.Second, ReadTimeout: 15*time.Second, WriteTimeout: 15*time.Second, IdleTimeout: 30*time.Second, MaxHeaderBytes: 32<<10}
+	server := &http.Server{Handler: management.HandlerWithCore(version, app.Store.Health, app.Library.Catalog, app.Orchestrator.List), ReadHeaderTimeout: 5*time.Second, ReadTimeout: 15*time.Second, WriteTimeout: 15*time.Second, IdleTimeout: 30*time.Second, MaxHeaderBytes: 32<<10}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)
