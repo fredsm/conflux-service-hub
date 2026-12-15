@@ -37,6 +37,7 @@ func (s *Store) SaveFlux(ctx context.Context, d flux.Definition, expected uint64
 		_, err = tx.ExecContext(ctx, "UPDATE fluxes SET revision=?, definition=? WHERE id=?", actual+1, body, d.ID)
 	}
 	if err != nil { return FluxRecord{}, err }
+	if _,err:=tx.ExecContext(ctx,"INSERT INTO flux_revisions(flux_id,revision,definition) VALUES(?,?,?)",d.ID,expected+1,body);err!=nil{return FluxRecord{},err}
 	if err := tx.Commit(); err != nil { return FluxRecord{}, err }
 	return FluxRecord{Definition:d, Revision:expected+1}, nil
 }
