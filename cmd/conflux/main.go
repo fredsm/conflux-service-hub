@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"runtime"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,6 +20,8 @@ import (
 )
 
 var version = "0.0.1-dev"
+var commit = "unknown"
+var buildDate = "unknown"
 
 func main() {
 	if err := run(); err != nil {
@@ -30,7 +34,11 @@ func run() error {
 	addr := flag.String("listen", "127.0.0.1:8443", "loopback management address (HTTP bootstrap only)")
 	database := flag.String("database", "data/conflux.db", "local SQLite database path")
 	showVersion := flag.Bool("version", false, "print version")
+	buildInfo := flag.Bool("build-info", false, "print JSON build metadata")
 	flag.Parse()
+	if *buildInfo {
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"version": version, "commit": commit, "build_date": buildDate, "os": runtime.GOOS, "arch": runtime.GOARCH, "database_schema": 3, "release_format": 1})
+	}
 	if *showVersion { fmt.Println(version); return nil }
 	host, _, err := net.SplitHostPort(*addr)
 	if err != nil { return err }
