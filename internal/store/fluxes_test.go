@@ -14,7 +14,7 @@ func TestUpgradeFromSchemaOne(t *testing.T){
 	path:=filepath.Join(t.TempDir(),"conflux.db")
 	s,err:=Open(ctx,path)
 	if err!=nil{t.Fatal(err)}
-	if _,err=s.db.Exec("DROP TABLE fluxes; DELETE FROM schema_migrations WHERE version=2; PRAGMA user_version=1; INSERT INTO platform_settings VALUES ('old','value')");err!=nil{t.Fatal(err)}
+	if _,err=s.db.Exec("DROP TABLE flux_revisions; DROP TABLE flux_drafts; DROP TABLE resources; DROP TABLE fluxes; DELETE FROM schema_migrations WHERE version>=2; PRAGMA user_version=1; INSERT INTO platform_settings VALUES ('old','value')");err!=nil{t.Fatal(err)}
 	if err=s.Close();err!=nil{t.Fatal(err)}
 	s,err=Open(ctx,path)
 	if err!=nil{t.Fatal(err)}
