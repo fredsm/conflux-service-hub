@@ -1,0 +1,54 @@
+package orchestrator
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/fredsm/conflux-service-hub/internal/flux"
+	"github.com/fredsm/conflux-service-hub/internal/store"
+)
+
+// ValidateReferences checks existence and type, but does not authorize use.
+func (m *Manager) ValidateReferences(ctx context.Context,d flux.Definition) error {
+	for _,id:=range d.ResourceRefs {
+		if _,err:=m.store.Resource(ctx,id);err!=nil{return fmt.Errorf("resource reference %q: %w",id,err)}
+	}
+	for _,ref:=range []struct{id,kind string}{{d.PolicyRef,"policy"},{d.RequestPipeline,"pipeline"},{d.ResponsePipeline,"pipeline"}} {
+		if ref.id==""{continue}
+		r,err:=m.store.Resource(ctx,ref.id)
+		if err!=nil{return err}
+		if r.Kind!=ref.kind{return fmt.Errorf("reference %q must be %s",ref.id,ref.kind)}
+	}
+	return nil
+}
+
+func (m *Manager) validate(ctx context.Context,d flux.Definition)error{
+	if err:=d.Validate();err!=nil{return err}
+	if err:=m.ValidateReferences(ctx,d);err!=nil{return err}
+	// The runtime still rejects referenced policies and resources until
+	// actual enforcement and scoped resource delivery are implemented.
+	_,err:=m.library.Prepare(d)
+	return err
+}
+
+func (m *Manager) SaveDraft(ctx context.Context,d flux.Definition,base uint64)error{
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed{return fmt.Errorf("orchestrator closed")}
+	return m.store.SaveDraft(ctx,d,base)
+}
+
+// ActivateDraft uses the draft's original base revision. It cannot silently
+// overwrite newer desired state. Drafts are retained for inspection.
+func (m *Manager) ActivateDraft(ctx context.Context,id string)(store.FluxRecord,error){
+	rec,err:=m.store.Draft(ctx,id)
+	if err!=nil{return rec,err}
+	return m.Apply(ctx,rec.Definition,rec.Revision)
+}
+
+// Rollback creates a new desired revision using an earlier definition.
+func (m *Manager) Rollback(ctx context.Context,id string,target,expected uint64)(store.FluxRecord,error){
+	rec,err:=m.store.Revision(ctx,id,target)
+	if err!=nil{return rec,err}
+	return m.Apply(ctx,rec.Definition,expected)
+}
