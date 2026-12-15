@@ -14,7 +14,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 type Store struct {
 	db *sql.DB
@@ -109,6 +109,18 @@ func (s *Store) migrate(ctx context.Context) error {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				return fmt.Errorf("migration 2: %w", err)
 			}
+		}
+	}
+	if current < 3 {
+		for _, stmt := range []string{
+			"CREATE TABLE flux_revisions (flux_id TEXT NOT NULL, revision INTEGER NOT NULL, definition BLOB NOT NULL, PRIMARY KEY(flux_id,revision), FOREIGN KEY(flux_id) REFERENCES fluxes(id))",
+			"INSERT INTO flux_revisions SELECT id,revision,definition FROM fluxes",
+			"CREATE TABLE flux_drafts (id TEXT PRIMARY KEY, base_revision INTEGER NOT NULL, definition BLOB NOT NULL)",
+			"CREATE TABLE resources (id TEXT PRIMARY KEY, definition BLOB NOT NULL)",
+			"INSERT INTO schema_migrations (version, applied_at) VALUES (3, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+			"PRAGMA user_version = 3",
+		} {
+			if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 3: %w",err)}
 		}
 	}
 	return tx.Commit()
