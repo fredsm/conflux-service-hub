@@ -1,1 +1,48 @@
-# nexus-service-hub
+# CONFLUX — Your Private Service Cloud
+
+**Connect · Orchestrate · Transform · Secure · Deliver**
+
+CONFLUX is a self-hosted service connectivity and data orchestration platform. Build a capability once, configure it anywhere, deploy on demand, manage centrally. A **Flux** is an independently configured operational service; the **Flux Library** contains reusable capabilities, not running instances.
+
+## Architecture
+```text
+Management UI / API / CLI / Flux as Code
+                  |
+Flux Orchestrator: registry, lifecycle, dependencies, configuration
+                  |
+Flux Library + Resources + Profiles + Pipelines + Policies
+                  |
+Execution: embedded | shared worker | dedicated worker | external
+                  |
+Clients <-> listeners / routes / handlers <-> services / storage
+                  |
+Foundation: SQLite, Vault, TLS/mTLS, diagnostics, metrics, events
+```
+
+Go backend, SQLite configuration store, planned React/TypeScript embedded UI. Native Debian/Proxmox LXC with systemd is the primary target; no mandatory Docker, Coolify or external proxy. Use an unprivileged LXC and non-root service. Advanced network interception requires separately authorized privileges and environment testing.
+
+## Flux Library vision
+| Category | Planned capabilities |
+|---|---|
+| Connectivity | HTTP(S) reverse/forward proxy, TCP/UDP, TLS passthrough, transparent interception |
+| API | Relay, transformed relay, direct handlers, webhooks, conditional routing, aggregation |
+| Processing | Request/response mapping, JSON validation, expressions, configurable pipelines |
+| Security | TLS termination/origination, mTLS both directions, identity, authorization, rate limits |
+| Cryptography | Authenticated payload encryption/decryption, signatures, hashing, key rotation |
+| Content | Private CDN, local/mounted/remote storage, range requests, streaming, caching |
+| File transfer | HTTPS upload/download, SFTP, WebDAV, optional FTP/FTPS |
+| Software | Release monitoring, verified artifacts, distribution, installation/update adapters |
+| Integration | WebSocket, MQTT, external service connectors |
+
+Register resources once (filesystem roots, NAS mounts, HTTP origins, upstream endpoints, certificates, trust profiles and secret references). Reuse them across Fluxes, profiles and pipelines. A GPS routing Flux maps and relays to an external routing engine; CONFLUX does not calculate routes. A map CDN serves PMTiles from registered storage. HomeAgents remains responsible for general automation.
+
+## Runtime and management
+Embedded execution is the initial default. Later systemd-supervised workers may host groups or dedicated Fluxes independently of the core, using scoped configuration snapshots and Unix sockets. Remote agents use mTLS. External applications remain independent. Shared ingress owns shared ports and routes to handlers. Each Flux has lifecycle, configuration, health, metrics, limits and diagnostics; process-level resource measurements are distinguished from estimates.
+
+Management navigation: Overview, Fluxes, Groups, Blueprints, Flux Library, Pipelines, Listeners, Connections, Resources, Security/Vault/Certificates, Observability, Software Management, Administration/Updates. UI/API/CLI and Flux as Code JSON/YAML use a common validation and activation path. SQLite owns persistent desired state and revision history; immutable runtime snapshots keep database reads out of the traffic path. Git-managed definitions require explicit ownership and reconciliation.
+
+## Security and operation
+Default deny, verified upstream TLS, scoped identities and secrets, bounded bodies and concurrency, streaming where possible, explicit egress policy and safe filesystem roots. Keep mandatory authorization outside freely editable pipeline steps. Never log credentials or plaintext sensitive payloads. No arbitrary deployment shell by default. Independent self-updater is planned: signed GitHub releases, staged versioned binaries, consistent SQLite backup, health checks and rollback; separate from optional external software management. Private release credentials are read-only. Native install and offline update are planned.
+
+## Development
+This is an early foundation, not a production-ready gateway. The stable branch is main; active development is dev. See the development branch for architecture, roadmap, source and tests.
