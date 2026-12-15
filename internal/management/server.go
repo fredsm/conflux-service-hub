@@ -20,6 +20,7 @@ func HandlerWithDatabase(version string, health func(context.Context) error) htt
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if health != nil && health(r.Context()) != nil {
+			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			writeJSON(w, map[string]string{"status":"unavailable"})
 			return
