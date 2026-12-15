@@ -15,7 +15,7 @@ type Status struct {
 
 // Executor implementations must serialize lifecycle changes for each Flux.
 // A successful Apply must activate a validated configuration, or leave the
-// prior active revision intact on failure. Context cancellation is bounded.
+// prior active revision intact on failure where recovery succeeds. Failed recovery must be reported explicitly. Context cancellation is bounded.
 type Executor interface {
 	Apply(context.Context, flux.Definition, uint64) error
 	Start(context.Context, string) error
