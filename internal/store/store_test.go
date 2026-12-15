@@ -32,7 +32,7 @@ func TestOpenAndReopen(t *testing.T) {
 		t.Fatalf("persistence: %q %v", value, err)
 	}
 	var count int
-	if err := s.db.QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil || count != 1 {
+	if err := s.db.QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count); err != nil || count != SchemaVersion {
 		t.Fatalf("migration history: %d %v", count, err)
 	}
 	var mode string
