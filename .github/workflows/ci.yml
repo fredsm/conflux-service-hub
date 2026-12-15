@@ -22,6 +22,8 @@ jobs:
           cache: false
       - name: Formatting report (baseline cleanup pending)
         run: gofmt -l cmd internal
+      - name: Resolve initial SQLite module graph
+        run: go mod tidy && go mod verify
       - name: Vet
         run: go vet ./...
       - name: Unit tests and coverage
@@ -42,12 +44,13 @@ jobs:
             echo "Unexpected non-loopback bind success"
             exit 1
           fi
-          ./dist/conflux-linux-amd64 -listen 127.0.0.1:18443 > smoke.log 2>&1 &
+          ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-smoke.db" -listen 127.0.0.1:18443 > smoke.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; cat smoke.log' EXIT
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18443/healthz | grep '"status":"ok"'
           curl --fail --silent http://127.0.0.1:18443/management/v1/system | grep '"mode":"bootstrap"'
           curl --fail --silent http://127.0.0.1:18443/management/v1/library | grep '"available":false'
+          curl --fail --silent http://127.0.0.1:18443/management/v1/system | grep '"database":"ready"'
           kill -TERM "$pid"
           wait "$pid"
       - uses: actions/upload-artifact@v4
@@ -56,4 +59,6 @@ jobs:
           path: |
             dist/
             coverage.out
+            go.mod
+            go.sum
           retention-days: 14
