@@ -51,6 +51,7 @@ jobs:
           curl --fail --silent http://127.0.0.1:18443/management/v1/system | grep '"mode":"bootstrap"'
           curl --fail --silent http://127.0.0.1:18443/management/v1/library | grep '"available":false'
           curl --fail --silent http://127.0.0.1:18443/management/v1/system | grep '"database":"ready"'
+          curl --fail --silent http://127.0.0.1:18443/management/v1/fluxes | grep -Fx '[]'
           kill -TERM "$pid"
           wait "$pid"
       - uses: actions/upload-artifact@v4
