@@ -35,6 +35,8 @@ jobs:
           mkdir -p dist
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/conflux-linux-amd64 ./cmd/conflux
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/conflux-linux-arm64 ./cmd/conflux
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/conflux-updater-linux-amd64 ./cmd/conflux-updater
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/conflux-updater-linux-arm64 ./cmd/conflux-updater
       - name: Bootstrap smoke test
         shell: bash
         run: |
