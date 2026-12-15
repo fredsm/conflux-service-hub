@@ -6,3 +6,7 @@
 .env
 *.pem
 *.key
+
+/data/
+/coverage.out
+/smoke.log
