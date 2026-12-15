@@ -1,0 +1,59 @@
+name: CI - Go Foundation
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Formatting report (baseline cleanup pending)
+        run: gofmt -l cmd internal
+      - name: Vet
+        run: go vet ./...
+      - name: Unit tests and coverage
+        run: go test -count=1 -coverprofile=coverage.out ./...
+      - name: Race detection
+        run: go test -race -count=1 ./...
+      - name: Native Linux builds
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/conflux-linux-amd64 ./cmd/conflux
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/conflux-linux-arm64 ./cmd/conflux
+      - name: Bootstrap smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./dist/conflux-linux-amd64 -version
+          if ./dist/conflux-linux-amd64 -listen 0.0.0.0:0; then
+            echo "Unexpected non-loopback bind success"
+            exit 1
+          fi
+          ./dist/conflux-linux-amd64 -listen 127.0.0.1:18443 > smoke.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat smoke.log' EXIT
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18443/healthz | grep '"status":"ok"'
+          curl --fail --silent http://127.0.0.1:18443/management/v1/system | grep '"mode":"bootstrap"'
+          curl --fail --silent http://127.0.0.1:18443/management/v1/library | grep '"available":false'
+          kill -TERM "$pid"
+          wait "$pid"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: conflux-foundation-${{ github.sha }}
+          path: |
+            dist/
+            coverage.out
+          retention-days: 14
