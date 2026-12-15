@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
+	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
 )
 
 //go:embed index.html
@@ -21,8 +22,12 @@ func HandlerWithDatabase(version string, health func(context.Context) error) htt
 	return HandlerWithCore(version,health,flux.Library,nil)
 }
 
-func HandlerWithCore(version string, health func(context.Context) error, catalog func() []flux.Capability, list func(context.Context)([]orchestrator.View,error)) http.Handler {
+func HandlerWithCore(version string, health func(context.Context) error, catalog func() []flux.Capability, list func(context.Context)([]orchestrator.View,error), journals ...*diagnostics.Journal) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /management/v1/events",func(w http.ResponseWriter,r *http.Request){
+		if len(journals)==0 || journals[0]==nil {http.Error(w,"events unavailable",http.StatusServiceUnavailable);return}
+		writeJSON(w,journals[0].Snapshot())
+	})
 	mux.HandleFunc("GET /management/v1/fluxes",func(w http.ResponseWriter,r *http.Request){
 		if list==nil {http.Error(w,"registry unavailable",http.StatusServiceUnavailable);return}
 		views,err:=list(r.Context())
