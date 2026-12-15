@@ -1,0 +1,21 @@
+[Unit]
+Description=CONFLUX bootstrap management
+After=network.target
+
+[Service]
+Type=simple
+User=conflux
+Group=conflux
+ExecStart=/opt/conflux/current/conflux
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+StateDirectory=conflux
+RuntimeDirectory=conflux
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

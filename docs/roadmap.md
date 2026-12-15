@@ -1,0 +1,21 @@
+# Development roadmap
+Stages are implementation gates, not claims of completion.
+
+| Stage | Scope | Exit gate |
+|---|---|---|
+| 0 | Identity, architecture, model and bootstrap | Build/test, review contracts |
+| 1 | Core lifecycle, SQLite migrations, revisions, embedded executor | Restart/recovery and invalid-config tests |
+| 2 | Native installer, systemd, release pipeline, independent updater | Install, upgrade, failed upgrade rollback in LXC |
+| 3 | Management API and React UI, users, client identity, Vault, policy | Auth and privilege boundary tests |
+| 4 | Resource registry, listeners, routes, TLS/mTLS | Listener conflicts and trust tests |
+| 5 | HTTP reverse proxy, relay, stream passthrough | Streaming and upstream failure tests |
+| 6 | Pipeline and mapping, direct processing, cryptography | Bounded payload and crypto interoperability tests |
+| 7 | CDN, local/remote storage, cache | Range, path safety, cache isolation tests |
+| 8 | SFTP, HTTPS upload, WebDAV, optional FTP/FTPS | Protocol and filesystem permission tests |
+| 9 | Worker groups, dedicated execution, independent ingress | Core restart, worker crash and revocation tests |
+| 10 | Software registry, releases, artifact distribution, deployment | Signature and rollback tests |
+| 11 | TCP/UDP, forward proxy, optional transparent interception | Network lab and least-privilege tests |
+| 12 | Blueprints, Git reconciliation, topology, remote agents | Drift, ownership and mTLS tests |
+| 13 | Load testing, diagnostics, maintenance and hardening | Benchmark, recovery and security review |
+
+CI gates: formatting, build, tests, race detection, vet; add fuzzing, dependency vulnerability scans, integration and release verification as modules arrive. No production claim until security and deployment gates pass.

@@ -1,0 +1,28 @@
+# Architecture baseline (proposed contracts, alpha)
+
+## Control and execution
+The orchestrator reconciles desired Flux definitions with observed state. A Flux is a configured service, not a goroutine or a library entry. Separate desired enabled state from observed state. Runtime adapters expose apply/start/stop/status. An embedded implementation comes first, then independently supervised systemd workers with local Unix sockets; external services are connected through authorized APIs. Workers may continue on their last validated snapshot only under explicit credential expiry and revocation policy. Shared ingress must own shared ports; dedicated workers can bind exclusive addresses. A core restart must not be assumed to preserve traffic until independent ingress is implemented.
+
+## Configuration and persistence
+SQLite on local disk is authoritative; migrations, foreign keys, WAL, busy timeout and consistent backup are planned. Separate draft, validated, active and observed revisions. Compile immutable snapshots before activation. Reserve listeners before publishing; retain the prior revision on failure. Define crash recovery between database commit and runtime activation. UI, API, CLI, JSON/YAML and future Git reconciliation use the same validation path. Blueprints bundle Fluxes, dependencies, resources and profiles, never plaintext secrets.
+
+## Library and resources
+Capability descriptors advertise protocol, configuration schema, execution modes, buffering and permissions. Resources are registered storage roots, upstreams, identity/certificate/secret references and trust profiles. Mounted NAS paths are supplied by the host; no unrestricted mounting. CDN supports local/remote origins, range streaming and optional caching. FTP/FTPS, SFTP and WebDAV are distinct protocols, with their own authentication and write permissions. GPS maps are content; GPS routing is external compute.
+
+## Data plane
+Distinguish stream passthrough (opaque TCP/TLS, UDP) from HTTP application processing. Resolve listener and route, enforce mandatory authentication/authorization and resource limits, run bounded request steps, invoke handler (relay, local processing, CDN), run response steps. Steps declare streaming or bounded buffering requirements. No arbitrary code execution; restricted expressions, schema validation and deterministic mappings. Upstream retries only when safe. TLS termination and verified upstream TLS are independent; mTLS identifies clients and services but authorization remains required.
+
+## Security
+Management listener separate from service ingress. Bootstrap is loopback-only HTTP and read-only; no production exposure before authentication and TLS. Vault master-key provisioning, rotation and recovery require explicit design. Scope secrets to runtime/service. Protect against SSRF, path traversal, header smuggling, cache leaks, unsafe archive extraction and resource exhaustion. No privileged core; transparent interception and deployment operations use narrowly scoped helpers. Logging redacts credentials and sensitive payloads. Threat model and security testing precede exposure.
+
+## Observability
+Per-Flux lifecycle, connections, request count, errors, latency, bytes, cache and step timings; per-module log levels, request correlation and audit. OS metrics per worker; distinguish estimates for embedded instances. Bounded retention. No SQLite write per request.
+
+## Management experience
+React/TypeScript compiled into Go is planned; current embedded HTML is a read-only foundation. Overview, topology, Flux registry, groups/templates/blueprints, library, resource manager, pipeline builder, runtime manager, listeners, security, diagnostics, software management and maintenance. All mutations ultimately through one versioned management API. Test and preview before applying changes.
+
+## Native deployment and software lifecycle
+Debian LXC, non-root systemd service, /opt/conflux/releases and current symlink; /var/lib/conflux local persistent state; external content roots explicitly permitted. GitHub Actions builds amd64/arm64 releases, signed manifests and artifacts. Independent updater performs staged verification, backup, drain, migration, health checks and recovery. Never restore an old DB silently after new production writes. Private GitHub download credentials are read-only. Optional offline upload. External Software Management Flux capabilities reuse release/artifact interfaces, CDN, Vault and policies; remote installation needs explicit authorization and restricted agents/adapters. Docker optional later.
+
+## Current implementation
+Model validation, catalog marked unavailable, execution interface, loopback-only read-only management HTTP, embedded HTML, graceful shutdown, initial tests and sample systemd unit. No SQLite driver, production security, runtime adapter, updater or functional data plane yet.

@@ -1,0 +1,43 @@
+// Package management exposes the read-only bootstrap management surface.
+package management
+
+import (
+	"embed"
+	"encoding/json"
+	"net/http"
+	"github.com/fredsm/conflux-service-hub/internal/flux"
+)
+
+//go:embed index.html
+var ui embed.FS
+
+func Handler(version string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"status":"ok"})
+	})
+	mux.HandleFunc("GET /management/v1/system", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"name":"CONFLUX","version":version,"mode":"bootstrap","database":"not initialized"})
+	})
+	mux.HandleFunc("GET /management/v1/library", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, flux.Library())
+	})
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		b, err := ui.ReadFile("index.html")
+		if err != nil { http.Error(w, "UI unavailable", 500); return }
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(b)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+		mux.ServeHTTP(w,r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, value any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(value)
+}
