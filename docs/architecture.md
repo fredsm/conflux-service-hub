@@ -26,3 +26,6 @@ Debian LXC, non-root systemd service, /opt/conflux/releases and current symlink;
 
 ## Current implementation
 Model validation, catalog marked unavailable, execution interface, loopback-only read-only management HTTP, embedded HTML, graceful shutdown, initial tests and sample systemd unit. Stage 1A–1C adds a core lifecycle, pure-Go SQLite driver, initial transactional migration, persistence and database health reporting. Production security, runtime adapter, updater and functional data plane remain pending.
+
+## Stage 1D–1G checkpoint
+Schema 2 persists desired Flux definitions and monotonic revisions. Optimistic writes reject stale revisions. Library factories register compiled capabilities; catalog-only entries remain unavailable. Embedded execution supports independent lifecycle and replacement recovery. Orchestrator persists desired state before activation, reports desired/observed revision mismatch, and restores on startup. Failed activation does not erase desired state; full draft/active revision history and dependency validation are Stage 1H/1I. Only test factories exercise execution so far. Read-only registry API exposes status, not capability settings or credentials. Lifecycle operations are serialized globally for this initial implementation; per-instance scheduling, failure supervision and stronger resource isolation remain future work.
