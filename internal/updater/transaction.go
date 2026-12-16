@@ -46,9 +46,10 @@ func Activate(ctx context.Context,root,state,database,next string,svc Service)er
  lock,err:=os.OpenFile(filepath.Join(root,".update.lock"),os.O_CREATE|os.O_RDWR,0600);if err!=nil{return err};defer lock.Close()
  if err=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{return err};defer syscall.Flock(int(lock.Fd()),syscall.LOCK_UN)
  journal:=filepath.Join(state,"transaction.json")
- if _,err=os.Lstat(journal);!os.IsNotExist(err){return errors.New("existing transaction requires recovery")}
+ if err=archiveCompleted(state);err!=nil{return err}
  previous,err:=currentVersion(root);if err!=nil{return err}
- if previous==next{return errors.New("release already active")}
+ if err=checkUpgrade(previous,next);err!=nil{return err}
+ if err=checkSpace(database,filepath.Join(state,"backups"));err!=nil{return err}
  t:=Transaction{Previous:previous,Next:next,Backup:filepath.Join(state,"backups",fmt.Sprintf("%d.db",time.Now().UnixNano())),Phase:"stopping"}
  if err=saveTransaction(journal,t);err!=nil{return err}
  if err=svc.Stop(ctx);err!=nil{return err}

@@ -1,13 +1,14 @@
-# Stage 2K–2L transaction foundation
-
-The updater now has a SQLite VACUUM INTO snapshot operation, schema and integrity
-checks, durable transaction records, and an internal stopped-service activation
-transaction with a service interface. Same-schema rollback switches binaries
-without restoring the database, preserving possible new writes.
-
-The transaction journal is intentionally retained after completion. Any existing
-journal blocks a new activation until an administrator inspects it. Interrupted
-transactions fail closed; automatic resumption, systemd adapter, authenticated
-health probing, downgrade policy and CLI activation are not yet implemented.
-The current implementation is a tested-in-CI foundation, not a production
-upgrade command. Backups must remain root-owned and protected.
+# Update and recovery
+Use a trusted root-installed updater with a separately provisioned signing key.
+Initial installation must use a stable vMAJOR.MINOR.PATCH release identifier
+matching the binary build version. The updater rejects downgrades and prereleases.
+Run conflux-updater -activate to download, verify, stage and activate a new release.
+Use -health-address for a custom loopback management port.
+Run conflux-updater -recover after an interrupted transaction; recovery stops the
+service, validates the database, switches to the previous binary and verifies it.
+Completed journals are archived on the next activation or recovery.
+Recovery is explicit, not automatically invoked on boot. Database snapshots are
+never automatically restored, to preserve writes. Schema changes are not yet
+supported. A failed activation before startup may require the recovery command.
+Previously staged versions cannot currently be reused by the activation command.
+Actual systemd/LXC integration testing remains required.
