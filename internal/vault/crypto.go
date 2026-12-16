@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/fredsm/conflux-service-hub/internal/tlsmaterial"
 )
 
 var ErrKey=errors.New("vault key unavailable or invalid")
@@ -53,12 +55,14 @@ func Open(key []byte,id,kind string,version,keyVersion int64,nonce,ciphertext []
 }
 func ValidType(kind string)bool{
 	switch kind{
-	case "password","api-key","api-token","username-password","private-key","certificate","encryption-key","generic","secret-json":return true
+	case "password","api-key","api-token","username-password","private-key","certificate","tls-keypair","encryption-key","generic","secret-json":return true
 	};return false
 }
 func ValidateValue(kind string,b []byte)error{
 	if len(b)==0||len(b)>MaxValue||!ValidType(kind)||!json.Valid(b){return ErrValue}
 	switch kind{
+	case "tls-keypair":
+		if _,_,e:=tlsmaterial.ParseKeypair(b);e!=nil{return ErrValue}
 	case "username-password":
 		var v map[string]string
 		if json.Unmarshal(b,&v)!=nil||len(v)!=2||v["username"]==""||v["password"]==""{return ErrValue}

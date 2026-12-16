@@ -166,7 +166,8 @@ func(v *Vault) SetGrant(ctx context.Context,a SessionActor,id,fluxID string,allo
  if !vault.ValidID(fluxID){return ErrVaultInvalid}
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return e};defer tx.Rollback()
  if _,e=requireActor(ctx,tx,a,security.VaultWrite,true,now);e!=nil{return e}
- if _,e=getVault(ctx,tx,id);e!=nil{return e}
+ r,e:=getVault(ctx,tx,id);if e!=nil{return e}
+ if allow&&r.Type=="tls-keypair"{return ErrVaultInvalid}
  action:="vault.grant.revoke"
  if allow{action="vault.grant.add";_,e=tx.ExecContext(ctx,"INSERT INTO vault_grants VALUES(?,?,?) ON CONFLICT DO NOTHING",id,fluxID,now.Unix())}else{_,e=tx.ExecContext(ctx,"DELETE FROM vault_grants WHERE record_id=? AND flux_id=?",id,fluxID)}
  if e!=nil{return e}
@@ -176,6 +177,7 @@ func(v *Vault) Delete(ctx context.Context,a SessionActor,id string,expected int6
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return e};defer tx.Rollback()
  if _,e=requireActor(ctx,tx,a,security.VaultWrite,true,now);e!=nil{return e}
  r,e:=getVault(ctx,tx,id);if e!=nil{return e};if expected!=r.Revision||r.Enabled{return ErrVaultConflict}
+ referenced,e:=connectivityVaultReferenced(ctx,tx,id);if e!=nil{return e};if referenced{return ErrVaultConflict}
  var n int
  if e=tx.QueryRowContext(ctx,"SELECT count(*) FROM vault_grants WHERE record_id=?",id).Scan(&n);e!=nil{return e};if n!=0{return ErrVaultConflict}
  rows,e:=tx.QueryContext(ctx,"SELECT definition FROM fluxes UNION ALL SELECT definition FROM flux_drafts UNION ALL SELECT definition FROM flux_revisions");if e!=nil{return e};defer rows.Close()
@@ -188,7 +190,7 @@ func(v *Vault) Delete(ctx context.Context,a SessionActor,id string,expected int6
 func validateVaultReference(ctx context.Context,q queryer,fluxID,ref string,now time.Time)(VaultRecord,error){
  id,ok:=vault.ReferenceID(ref);if !ok||!vault.ValidID(fluxID){return VaultRecord{},ErrVaultInvalid}
  r,e:=getVault(ctx,q,id);if e!=nil{return r,e}
- if !r.Enabled||r.ExpiresAt!=nil&&*r.ExpiresAt<=now.Unix(){return r,ErrDenied}
+ if !r.Enabled||r.Type=="tls-keypair"||r.ExpiresAt!=nil&&*r.ExpiresAt<=now.Unix(){return r,ErrDenied}
  var n int
  if e=q.QueryRowContext(ctx,"SELECT count(*) FROM vault_grants WHERE record_id=? AND flux_id=?",id,fluxID).Scan(&n);e!=nil{return r,e}
  if n!=1{return r,ErrDenied};return r,nil

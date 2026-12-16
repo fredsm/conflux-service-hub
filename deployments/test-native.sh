@@ -42,7 +42,7 @@ sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.
 sudo install -m 0644 "$work/public.pem" /etc/conflux/release-public.pem
 sudo systemctl start conflux
 health() {
-  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==8,d' "$1"
+  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==9,d' "$1"
 }
 source_health() {
   if [[ $source_schema == 3 ]]; then
@@ -90,6 +90,23 @@ curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Con
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-route","name":"Native route","kind":"route","route":{"listener_id":"native-edge","host":"*","path_prefix":"/maps","flux_id":"native-draft","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-route" | grep '"revision":1'
 # Stage 4A–C registry metadata must not open a data-plane socket.
 python3 -c 'import socket; s=socket.socket(); s.settimeout(2); assert s.connect_ex(("127.0.0.1",19443)) != 0, "configuration-only listener unexpectedly active"; s.close()'
+# Stage 4D–F: import disposable CA and leaf as separate Vault material records.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj '/CN=Native test CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$work/native-ca.key" -out "$work/native-ca.crt"
+openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj '/CN=edge.internal' -keyout "$work/native-edge.key" -out "$work/native-edge.csr"
+cat >"$work/native-edge.ext" <<'EOF'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature
+extendedKeyUsage=serverAuth
+subjectAltName=DNS:edge.internal
+EOF
+openssl x509 -req -in "$work/native-edge.csr" -CA "$work/native-ca.crt" -CAkey "$work/native-ca.key" -CAcreateserial -days 1 -extfile "$work/native-edge.ext" -out "$work/native-edge.crt"
+python3 -c 'import json,pathlib,sys; print(json.dumps({"id":"native-ca","type":"certificate","name":"Native CA","value":pathlib.Path(sys.argv[1]).read_text()}))' "$work/native-ca.crt" | curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' --data-binary @- "$base/management/v1/vault" | grep '"version":1'
+python3 -c 'import json,pathlib,sys; print(json.dumps({"id":"native-pair","type":"tls-keypair","name":"Native pair","value":{"certificate_pem":pathlib.Path(sys.argv[1]).read_text(),"private_key_pem":pathlib.Path(sys.argv[2]).read_text()}}))' "$work/native-edge.crt" "$work/native-edge.key" | curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' --data-binary @- "$base/management/v1/vault" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]==1 and "value" not in d and "private_key_pem" not in d'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-trust","name":"Native trust","kind":"trust","trust":{"mode":"custom","authorities":[{"ref":"vault://native-ca","version":1}]}},"expected_revision":0}' "$base/management/v1/connectivity/native-trust" | grep '"revision":1'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-certificate","name":"Native certificate","kind":"certificate-profile","certificate":{"material":{"ref":"vault://native-pair","version":1},"trust_profile_id":"native-trust","usage":"server","names":["edge.internal"]}},"expected_revision":0}' "$base/management/v1/connectivity/native-certificate" | grep '"revision":1'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-edge","name":"Native edge","kind":"listener","listener":{"address":"127.0.0.1:19443","protocol":"https","certificate_profile_id":"native-certificate","client_trust_profile_id":"native-trust"}},"expected_revision":1}' "$base/management/v1/connectivity/native-edge" | grep '"revision":2'
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-certificate/tls-status" | grep '"valid":true'
+python3 -c 'import socket; s=socket.socket(); s.settimeout(2); assert s.connect_ex(("127.0.0.1",19443)) != 0, "configuration-only listener unexpectedly active"; s.close()'
 # Valid signed package whose binary reports the wrong version: health gate must roll back.
 bundle v0.3.0 "$work/candidate"
 if sudo "$updater" -offline "$work/v0.3.0" -activate; then
@@ -100,5 +117,6 @@ test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" =
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/flux-drafts/native-draft" | grep "native-draft"
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/vault/native-secret" | python3 -c 'import sys,json;d=json.load(sys.stdin);assert d["version"]==1 and "value" not in d'
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-route" | grep '"listener_id":"native-edge"'
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-certificate/tls-status" | grep '"valid":true'
 sudo "$updater" -recover
 sudo "$updater" -history | python3 -c 'import json,sys; h=json.load(sys.stdin); assert h["current"]=="v0.2.0"; assert {t["phase"] for t in h["history"]} >= {"committed","rolled-back"}'

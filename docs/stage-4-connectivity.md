@@ -94,8 +94,7 @@ continues to require explicit operator action.
 
 ## Remaining Stage 4 gates (proposed phase breakdown)
 
-* 4D–4F: certificate and trust profile registry, Vault-backed material,
-  certificate validation and safe rotation.
+* 4D–4F: [implemented certificate and trust profile registry, Vault-backed material, validation and safe rotation](stage-4-tls.md) on schema 9.
 * 4G–4I: inbound TLS/mTLS, machine certificate identity and authorization,
   verified outbound TLS and constrained egress.
 * 4J–4L: actual listener ownership/reservations, connection management,

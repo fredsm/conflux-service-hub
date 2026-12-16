@@ -27,3 +27,5 @@ Stage 3J–3L: [Vault encryption, metadata administration and scoped internal re
 Stage 3M–3R: [Flux management, embedded React console and native deployment gate](stage-3-console.md). CI and actual LXC acceptance are required before declaring Stage 3 fully verified.
 
 Stage 4A–4C: [typed connectivity configuration, resource registry, listener and route validation, and protected management API](stage-4-connectivity.md) on schema 8. Socket binding, TLS/mTLS enforcement and live data-plane activation remain future checkpoints.
+
+Stage 4D–4F: [certificate and trust profiles, Vault-backed TLS material, validation and version-pinned rotation](stage-4-tls.md) on schema 9. No service data-plane TLS or mTLS handshake is active yet.

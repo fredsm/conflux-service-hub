@@ -152,6 +152,13 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current < 8 {
 		if err := migrateConnectivity(ctx, tx); err != nil { return fmt.Errorf("migration 8: %w", err) }
 	}
+	if current < 9 {
+		// Schema 9 admits new TLS profile and Vault material types. Old
+		// executables must not interpret their configuration as schema 8.
+		for _, stmt := range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (9,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", "PRAGMA user_version=9"} {
+			if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 9: %w",err)}
+		}
+	}
 	return tx.Commit()
 }
 

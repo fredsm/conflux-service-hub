@@ -60,7 +60,7 @@ jobs:
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; cat smoke.log' EXIT
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18443/healthz | grep '"status":"ok"'
-          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":8'
+          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":9'
           for path in system library fluxes events vault; do
             test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18443/management/v1/$path)" = 401
           done
@@ -79,7 +79,7 @@ jobs:
           jar="$RUNNER_TEMP/conflux-admin/cookies"
           base=https://127.0.0.1:18443
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --cacert "$cert" "$base/healthz" | grep '"status":"ok"'
-          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":8'
+          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":9'
           result=$(curl --fail --silent --show-error --cacert "$cert" -c "$jar" -H 'Content-Type: application/json' -d '{"username":"admin","password":"test bootstrap password"}' "$base/management/v1/auth/login")
           csrf=$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')
           curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/system" | grep '"database":"ready"'

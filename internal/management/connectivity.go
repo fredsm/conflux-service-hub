@@ -12,6 +12,7 @@ import (
 func (h *HumanAuth) registerConnectivity(mux *http.ServeMux, protect protectFunc) {
 	mux.HandleFunc("GET /management/v1/connectivity", protect(security.ConnectivityRead, h.connectivityList))
 	mux.HandleFunc("GET /management/v1/connectivity/{id}", protect(security.ConnectivityRead, h.connectivityGet))
+	mux.HandleFunc("GET /management/v1/connectivity/{id}/tls-status", protect(security.ConnectivityRead,h.connectivityTLSStatus))
 	mux.HandleFunc("PUT /management/v1/connectivity/{id}", protect(security.ConnectivityWrite, h.connectivityPut))
 	mux.HandleFunc("DELETE /management/v1/connectivity/{id}", protect(security.ConnectivityWrite, h.connectivityDelete))
 }
@@ -22,6 +23,8 @@ func (h *HumanAuth) connectivityError(w http.ResponseWriter, r *http.Request, er
 		writeError(w,r,http.StatusBadRequest,"invalid_connectivity_definition")
 	case errors.Is(err, connectivity.ErrConflict):
 		writeError(w,r,http.StatusConflict,"connectivity_conflict")
+	case errors.Is(err, connectivity.ErrTLSMaterial):
+		writeError(w,r,http.StatusBadRequest,"invalid_tls_material")
 	case errors.Is(err, connectivity.ErrReference):
 		writeError(w,r,http.StatusBadRequest,"invalid_connectivity_reference")
 	default:
@@ -56,7 +59,9 @@ func (h *HumanAuth) connectivityPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w,r,400,"invalid_connectivity_definition")
 		return
 	}
-	rec, err := h.db.PutConnectivity(r.Context(),actor(r),body.Definition,*body.ExpectedRevision,h.now())
+	put := h.db.PutConnectivity
+	if h.vault != nil { put = h.vault.PutConnectivity }
+	rec, err := put(r.Context(),actor(r),body.Definition,*body.ExpectedRevision,h.now())
 	if err != nil { h.connectivityError(w,r,err,"connectivity.put"); return }
 	writeJSON(w,rec)
 }
@@ -70,4 +75,11 @@ func (h *HumanAuth) connectivityDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func(h *HumanAuth) connectivityTLSStatus(w http.ResponseWriter,r *http.Request){
+	if h.vault==nil{writeError(w,r,http.StatusServiceUnavailable,"vault_unavailable");return}
+	status,err:=h.vault.ConnectivityTLSStatus(r.Context(),r.PathValue("id"),h.now())
+	if err!=nil{h.connectivityError(w,r,err,"connectivity.tls.status");return}
+	writeJSON(w,status)
 }

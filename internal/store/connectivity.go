@@ -95,6 +95,16 @@ func connectivityGraph(ctx context.Context, tx *sql.Tx, replacement *connectivit
 // Legacy opaque resources cannot be overwritten by this API. The graph,
 // session permission, revision, and audit commit in the same transaction.
 func (s *Store) PutConnectivity(ctx context.Context, actor SessionActor, d connectivity.Definition, expected int64, now time.Time) (ConnectivityRecord, error) {
+	return s.putConnectivity(ctx,actor,d,expected,now,nil)
+}
+
+// PutConnectivity validates pinned TLS material within the same transaction as
+// the graph update. Store-only callers cannot create TLS-dependent definitions.
+func (v *Vault) PutConnectivity(ctx context.Context, actor SessionActor, d connectivity.Definition, expected int64, now time.Time) (ConnectivityRecord, error) {
+	return v.s.putConnectivity(ctx,actor,d,expected,now,v)
+}
+
+func (s *Store) putConnectivity(ctx context.Context, actor SessionActor, d connectivity.Definition, expected int64, now time.Time, v *Vault) (ConnectivityRecord, error) {
 	var rec ConnectivityRecord
 	if d.Validate() != nil || expected < 0 || expected >= 1<<63-1 { return rec, connectivity.ErrInvalid }
 	settings, err := json.Marshal(d.Configuration)
@@ -121,6 +131,10 @@ func (s *Store) PutConnectivity(ctx context.Context, actor SessionActor, d conne
 		if old.Definition.Kind != d.Kind { return rec, connectivity.ErrConflict }
 	}
 	if err = connectivityGraph(ctx, tx, &d, ""); err != nil { return rec, err }
+	if d.NeedsTLSValidation() {
+		if v == nil { return rec, connectivity.ErrTLSMaterial }
+		if err = v.validateTLSChange(ctx,tx,d,now); err != nil { return rec,err }
+	}
 	if create {
 		if _, err = tx.ExecContext(ctx, "INSERT INTO resources(id,definition) VALUES (?,?)", d.ID, body); err != nil { return rec, err }
 		if _, err = tx.ExecContext(ctx, "INSERT INTO connectivity_managed(id,revision) VALUES (?,1)", d.ID); err != nil { return rec, err }

@@ -18,6 +18,8 @@ const (
 	StorageKind = "storage"
 	ListenerKind = "listener"
 	RouteKind = "route"
+	CertificateKind = "certificate-profile"
+	TrustKind = "trust"
 	MaxDefinitions = 512
 )
 
@@ -25,6 +27,7 @@ var (
 	ErrInvalid = errors.New("invalid connectivity definition")
 	ErrConflict = errors.New("conflicting connectivity definition")
 	ErrReference = errors.New("missing or incompatible connectivity reference")
+	ErrTLSMaterial = errors.New("TLS material unavailable or invalid")
 	idPattern = regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$")
 	dnsLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 	pathPart = regexp.MustCompile("^[a-zA-Z0-9._~-]+$")
@@ -35,6 +38,8 @@ func ValidID(id string) bool { return idPattern.MatchString(id) }
 type Upstream struct {
 	Origin string `json:"origin"`
 	AllowPlainHTTP bool `json:"allow_plain_http,omitempty"`
+	TrustProfileID string `json:"trust_profile_id,omitempty"`
+	ClientCertificateProfileID string `json:"client_certificate_profile_id,omitempty"`
 }
 
 type Storage struct {
@@ -45,6 +50,8 @@ type Storage struct {
 type Listener struct {
 	Address string `json:"address"`
 	Protocol string `json:"protocol"`
+	CertificateProfileID string `json:"certificate_profile_id,omitempty"`
+	ClientTrustProfileID string `json:"client_trust_profile_id,omitempty"`
 }
 
 type Route struct {
@@ -62,6 +69,8 @@ type Configuration struct {
 	Storage *Storage `json:"storage,omitempty"`
 	Listener *Listener `json:"listener,omitempty"`
 	Route *Route `json:"route,omitempty"`
+	Certificate *CertificateProfile `json:"certificate,omitempty"`
+	Trust *TrustProfile `json:"trust,omitempty"`
 }
 
 type Definition struct {
@@ -73,7 +82,7 @@ type Definition struct {
 
 func ValidKind(kind string) bool {
 	switch kind {
-	case UpstreamKind, StorageKind, ListenerKind, RouteKind:
+	case UpstreamKind, StorageKind, ListenerKind, RouteKind, CertificateKind, TrustKind:
 		return true
 	}
 	return false
@@ -84,7 +93,7 @@ func (d Definition) Validate() error {
 		return ErrInvalid
 	}
 	n := 0
-	for _, exists := range []bool{d.Upstream != nil, d.Storage != nil, d.Listener != nil, d.Route != nil} {
+	for _, exists := range []bool{d.Upstream != nil, d.Storage != nil, d.Listener != nil, d.Route != nil, d.Certificate != nil, d.Trust != nil} {
 		if exists { n++ }
 	}
 	if n != 1 { return ErrInvalid }
@@ -97,6 +106,10 @@ func (d Definition) Validate() error {
 		if d.Listener == nil || !validListener(*d.Listener) { return ErrInvalid }
 	case RouteKind:
 		if d.Route == nil || !validRoute(*d.Route) { return ErrInvalid }
+	case CertificateKind:
+		if d.Certificate == nil || !d.Certificate.Valid() { return ErrInvalid }
+	case TrustKind:
+		if d.Trust == nil || !d.Trust.Valid() { return ErrInvalid }
 	default:
 		return ErrInvalid
 	}
@@ -120,9 +133,9 @@ func validOrigin(u Upstream) bool {
 	if err != nil || v.User != nil || v.Opaque != "" || !validHost(v.Hostname()) || (v.Path != "" && v.Path != "/") || v.RawQuery != "" || v.Fragment != "" { return false }
 	switch v.Scheme {
 	case "https":
-		if u.AllowPlainHTTP { return false }
+		if u.AllowPlainHTTP || !optionalID(u.TrustProfileID) || !optionalID(u.ClientCertificateProfileID) { return false }
 	case "http":
-		if !u.AllowPlainHTTP { return false }
+		if !u.AllowPlainHTTP || u.TrustProfileID != "" || u.ClientCertificateProfileID != "" { return false }
 	default:
 		return false
 	}
@@ -150,10 +163,10 @@ func validListener(l Listener) bool {
 	if err != nil || addr.Port() == 0 || addr.Addr().Zone() != "" || addr.Addr().Is4In6() || addr.Addr().IsMulticast() || addr.String() != l.Address { return false }
 	switch l.Protocol {
 	case "https":
-		return true
+		return optionalID(l.CertificateProfileID) && optionalID(l.ClientTrustProfileID) && (l.ClientTrustProfileID == "" || l.CertificateProfileID != "")
 	case "http":
 		// Plain service listeners are intentionally restricted to loopback.
-		return addr.Addr().IsLoopback()
+		return addr.Addr().IsLoopback() && l.CertificateProfileID == "" && l.ClientTrustProfileID == ""
 	default:
 		return false
 	}
@@ -216,6 +229,11 @@ func ValidateGraph(defs []Definition) error {
 	for _, d := range defs {
 		if d.Route != nil {
 			if target, ok := byID[d.Route.ListenerID]; !ok || target.Kind != ListenerKind { return ErrReference }
+		}
+		for _, ref := range d.ProfileReferences() {
+			target, ok := byID[ref.ID]
+			if !ok || target.Kind != ref.Kind { return ErrReference }
+			if ref.Usage != "" && (target.Certificate == nil || target.Certificate.Usage != ref.Usage) { return ErrReference }
 		}
 	}
 	return nil

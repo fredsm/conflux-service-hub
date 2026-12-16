@@ -72,3 +72,5 @@ Independently install the compatible trusted updater before schema-8 activation;
 older schema-7 updaters intentionally reject the new manifest. The existing
 configuration, Vault keys and session records remain persistent. The migration
 preview and explicit cross-schema recovery rules remain unchanged.
+
+The Stage 4D–4F updater supports schema 9. Independently provision a trusted compatible updater before schema-8 to schema-9 activation. Existing schema-8 records and external Vault key files remain intact. Older executables are not permitted to open schema 9.
