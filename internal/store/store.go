@@ -143,6 +143,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current < 5 {
 		if err := migrateHumanSecurity(ctx, tx); err != nil { return fmt.Errorf("migration 5: %w",err) }
 	}
+	if current < 6 {
+		if err := migrateClientSecurity(ctx,tx); err != nil { return fmt.Errorf("migration 6: %w",err) }
+	}
 	return tx.Commit()
 }
 

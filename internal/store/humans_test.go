@@ -62,6 +62,12 @@ func TestSchema4HumanMigrationPreservesAdmin(t *testing.T){
 	// Reconstruct the Stage 3C schema exactly where it differs.
 	for _,stmt:=range []string{
 		"DROP TABLE sessions",
+		"DROP TABLE client_credentials",
+		"DROP TABLE access_policies",
+		"DROP TABLE client_identities",
+		"CREATE TABLE client_identities (id TEXT PRIMARY KEY,name TEXT NOT NULL,enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))",
+		"CREATE TABLE client_credentials (id TEXT PRIMARY KEY,client_id TEXT NOT NULL REFERENCES client_identities(id),token_hash BLOB NOT NULL UNIQUE,expires_at TEXT,revoked_at TEXT)",
+		"CREATE TABLE access_policies (id TEXT PRIMARY KEY,definition BLOB NOT NULL,revision INTEGER NOT NULL CHECK(revision>0))",
 		"CREATE TABLE sessions(token_hash BLOB PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id),expires_at TEXT NOT NULL,created_at TEXT NOT NULL)",
 		"ALTER TABLE users DROP COLUMN last_login",
 		"ALTER TABLE users DROP COLUMN failed_logins",
@@ -69,7 +75,7 @@ func TestSchema4HumanMigrationPreservesAdmin(t *testing.T){
 		"DROP INDEX user_single_role",
 		"DELETE FROM permissions",
 		"DELETE FROM roles WHERE id<>'administrator'",
-		"DELETE FROM schema_migrations WHERE version=5",
+		"DELETE FROM schema_migrations WHERE version>=5",
 		"PRAGMA user_version=4",
 		"INSERT INTO sessions VALUES ('old','admin-id','later','now')",
 	}{if _,e=s.db.Exec(stmt);e!=nil{t.Fatal(e)}}

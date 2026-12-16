@@ -42,7 +42,7 @@ sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.
 sudo install -m 0644 "$work/public.pem" /etc/conflux/release-public.pem
 sudo systemctl start conflux
 health() {
-  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==5,d' "$1"
+  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==6,d' "$1"
 }
 source_health() {
   if [[ $source_schema == 3 ]]; then

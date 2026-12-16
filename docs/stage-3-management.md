@@ -87,6 +87,6 @@ resources, revisions and drafts.
 
 See [updater](updater.md) and [recovery](update-recovery.md) for the Stage 2 to
 Stage 3 bridge. The native CI builds the last Stage 2 binary, installs it
-with the compatible independent updater, then tests schema 3 → 5 migration,
+with the compatible independent updater, then tests schema 3 → 6 migration,
 persistence and same-schema rollback. Final production deployment remains
 gated on Stage 3 authentication, TLS, Vault and privilege-boundary tests.

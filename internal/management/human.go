@@ -17,6 +17,7 @@ const sessionCookie="__Host-conflux-session"
 type HumanAuth struct {
 	db *store.Store
 	limiter *security.PasswordLimiter
+	machineLimiter *security.MachineLimiter
 	dummyHash string
 	minPassword int
 	now func()time.Time
@@ -28,7 +29,7 @@ func NewHumanAuth(db *store.Store, minimum ...int)(*HumanAuth,error){
 	if min<12||min>128{return nil,errors.New("password minimum must be between 12 and 128 bytes")}
 	dummy,err:=security.HashPassword([]byte("internal dummy verifier for unknown accounts"))
 	if err!=nil{return nil,err}
-	return &HumanAuth{db:db,limiter:security.NewPasswordLimiter(),dummyHash:dummy,minPassword:min,now:time.Now},nil
+	return &HumanAuth{db:db,limiter:security.NewPasswordLimiter(),machineLimiter:security.NewMachineLimiter(),dummyHash:dummy,minPassword:min,now:time.Now},nil
 }
 
 func token(r *http.Request)(string,[]byte,bool){
@@ -38,6 +39,7 @@ func token(r *http.Request)(string,[]byte,bool){
 	return c.Value,hash,ok
 }
 func(h *HumanAuth) Authenticate(r *http.Request)(security.Principal,bool){
+	if len(r.Header.Values("Authorization"))!=0{return security.Principal{},false}
 	_,hash,ok:=token(r);if !ok{return security.Principal{},false}
 	v,err:=h.db.AuthenticateSession(r.Context(),hash,h.now())
 	if err!=nil{return security.Principal{},false}
@@ -120,7 +122,9 @@ func(h *HumanAuth) storeError(w http.ResponseWriter,r *http.Request,err error,ac
 		writeError(w,r,403,"reauthentication_required")
 	case errors.Is(err,store.ErrNotFound):
 		writeError(w,r,404,"not_found")
-	case errors.Is(err,store.ErrUserConflict):
+	case errors.Is(err,store.ErrClientInvalid):
+		writeError(w,r,400,"invalid_configuration")
+	case errors.Is(err,store.ErrUserConflict),errors.Is(err,store.ErrClientConflict):
 		writeError(w,r,409,"conflict")
 	case errors.Is(err,store.ErrSessionLimit):
 		writeError(w,r,409,"session_limit")

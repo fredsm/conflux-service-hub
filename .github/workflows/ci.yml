@@ -50,7 +50,7 @@ jobs:
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; cat smoke.log' EXIT
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18443/healthz | grep '"status":"ok"'
-          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":5'
+          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":6'
           for path in system library fluxes events; do
             test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18443/management/v1/$path)" = 401
           done
@@ -69,10 +69,22 @@ jobs:
           jar="$RUNNER_TEMP/conflux-admin/cookies"
           base=https://127.0.0.1:18443
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --cacert "$cert" "$base/healthz" | grep '"status":"ok"'
-          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":5'
+          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":6'
           result=$(curl --fail --silent --show-error --cacert "$cert" -c "$jar" -H 'Content-Type: application/json' -d '{"username":"admin","password":"test bootstrap password"}' "$base/management/v1/auth/login")
           csrf=$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')
           curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/system" | grep '"database":"ready"'
+          curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"id":"watch","name":"CALLISTO"}' "$base/management/v1/clients" >/dev/null
+          curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PATCH -d '{"enabled":true}' "$base/management/v1/clients/watch" >/dev/null
+          issued=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"label":"smoke","scopes":[{"resource":"management:system","action":"read"}]}' "$base/management/v1/clients/watch/credentials")
+          machine=$(printf '%s' "$issued" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+          credential=$(printf '%s' "$issued" | python3 -c 'import json,sys; print(json.load(sys.stdin)["credential"]["id"])')
+          test "$(curl --silent --cacert "$cert" -H "Authorization: Bearer $machine" -o /dev/null -w '%{http_code}' "$base/management/v1/system")" = 403
+          curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"client_id":"watch","enabled":true,"expected_revision":0,"name":"system","rules":[{"effect":"allow","resource":"management:system","action":"read","methods":["GET"]}]}' "$base/management/v1/policies/watch-system" >/dev/null
+          curl --fail --silent --cacert "$cert" -H "Authorization: Bearer $machine" "$base/management/v1/system" | grep '"database":"ready"'
+          test "$(curl --silent --cacert "$cert" -H "Authorization: Bearer $machine" -o /dev/null -w '%{http_code}' "$base/management/v1/users")" = 401
+          curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -X DELETE "$base/management/v1/clients/watch/credentials/$credential"
+          test "$(curl --silent --cacert "$cert" -H "Authorization: Bearer $machine" -o /dev/null -w '%{http_code}' "$base/management/v1/system")" = 401
+
           test "$(curl --silent --cacert "$cert" -b "$jar" -X POST -o /dev/null -w '%{http_code}' "$base/management/v1/auth/logout")" = 403
           curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -X POST "$base/management/v1/auth/logout"
           test "$(curl --silent --cacert "$cert" -b "$jar" -o /dev/null -w '%{http_code}' "$base/management/v1/system")" = 401

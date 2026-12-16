@@ -66,12 +66,17 @@ func managementHandler(version string, health func(context.Context)error, catalo
 			fn(w,r.WithContext(security.WithPrincipal(r.Context(),p)))
 		}
 	}
-	if h!=nil{h.register(mux,protect)}
-	mux.HandleFunc("GET /management/v1/events", protect(security.EventsRead, func(w http.ResponseWriter,r *http.Request) {
+	if h!=nil{h.register(mux,protect);h.registerClients(mux,protect)}
+	read:=func(resource string,permission security.Permission,fn http.HandlerFunc)http.HandlerFunc{
+		human:=protect(permission,fn)
+		if h==nil{return human}
+		return h.machineRead(resource,human,fn)
+	}
+	mux.HandleFunc("GET /management/v1/events", read("management:events",security.EventsRead, func(w http.ResponseWriter,r *http.Request) {
 		if len(journals)==0 || journals[0]==nil {writeError(w,r,503,"events_unavailable");return}
 		writeJSON(w,journals[0].Snapshot())
 	}))
-	mux.HandleFunc("GET /management/v1/fluxes", protect(security.FluxRead,func(w http.ResponseWriter,r *http.Request) {
+	mux.HandleFunc("GET /management/v1/fluxes", read("management:fluxes",security.FluxRead,func(w http.ResponseWriter,r *http.Request) {
 		if list==nil {writeError(w,r,503,"registry_unavailable");return}
 		views,err:=list(r.Context())
 		if err!=nil {writeError(w,r,503,"registry_unavailable");return}
@@ -82,12 +87,12 @@ func managementHandler(version string, health func(context.Context)error, catalo
 		writeJSON(w,safe)
 	}))
 	mux.HandleFunc("GET /healthz", healthEndpoint(health))
-	mux.HandleFunc("GET /management/v1/system", protect(security.SystemRead,func(w http.ResponseWriter,r *http.Request) {
+	mux.HandleFunc("GET /management/v1/system", read("management:system",security.SystemRead,func(w http.ResponseWriter,r *http.Request) {
 		database := "unavailable"
 		if health != nil && health(r.Context()) == nil { database = "ready" }
 		writeJSON(w,map[string]string{"name":"CONFLUX","version":version,"mode":"management","database":database})
 	}))
-	mux.HandleFunc("GET /management/v1/library", protect(security.LibraryRead,func(w http.ResponseWriter,r *http.Request) {
+	mux.HandleFunc("GET /management/v1/library", read("management:library",security.LibraryRead,func(w http.ResponseWriter,r *http.Request) {
 		if catalog == nil {writeError(w,r,503,"library_unavailable");return}
 		writeJSON(w,catalog())
 	}))

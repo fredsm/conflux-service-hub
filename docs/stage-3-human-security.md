@@ -104,13 +104,12 @@ individually logged. The lifecycle diagnostics journal remains separate.
 Schema 5 adds login metadata, role permission seeds, a one-role-per-user
 constraint, session expiry/reauthentication fields and audit indexes. It
 preserves the prior administrator and configuration, and invalidates old
-schema-4 placeholder sessions. The current updater accepts schemas 3–5
+schema-4 placeholder sessions. At this checkpoint the updater accepted schemas 3–5
 for verification and backup, previews migration to its current schema,
 and refuses unsafe rollback over migrated data. A compatible independent
 updater must be installed before activating schema 5 from an earlier
 updater. See [updater](updater.md).
 
 TOTP/MFA is not enabled yet; it requires its own credential enrollment,
-challenge and recovery tests. Machine identity and token authentication are
-next (3G–3I), Vault encryption and secure delivery remain in 3J–3L, and
+challenge and recovery tests. Machine identity and token authentication are implemented in [3G–3I](stage-3-client-security.md), Vault encryption and secure delivery remain in 3J–3L, and
 remote management deployment is gated on the final Stage 3 checks.
