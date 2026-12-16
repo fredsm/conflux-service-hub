@@ -69,8 +69,23 @@ key_hash=$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)
 test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8443/management/v1/system)" = 401
 sudo systemctl stop conflux
 sudo -u conflux python3 -c 'import sqlite3; c=sqlite3.connect("/var/lib/conflux/conflux.db"); assert c.execute("SELECT value FROM platform_settings WHERE key=?",("native-check",)).fetchone()==("retained",); c.close()'
+# Configure TLS using the same root-owned environment file as LXC installations.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1' -keyout "$work/management.key" -out "$work/management.crt"
+sudo install -o root -g conflux -m 0640 "$work/management.key" /etc/conflux/tls.key
+sudo install -o root -g conflux -m 0640 "$work/management.crt" /etc/conflux/tls.crt
+printf '%s\n' 'CONFLUX_TLS_CERT=/etc/conflux/tls.crt' 'CONFLUX_TLS_KEY=/etc/conflux/tls.key' | sudo tee -a /etc/conflux/conflux.env >/dev/null
+printf '%s\n' 'native-test password' | sudo -u conflux /opt/conflux/current/conflux -database /var/lib/conflux/conflux.db -bootstrap-admin admin -password-stdin
 sudo systemctl start conflux
 health v0.2.0
+base=https://127.0.0.1:8443
+cert="$work/management.crt"
+jar="$work/management-cookies"
+curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --cacert "$cert" "$base/" | grep '/ui/app.js'
+curl --fail --silent --cacert "$cert" "$base/ui/react.js" >/dev/null
+session=$(curl --fail --silent --cacert "$cert" -c "$jar" -H 'Content-Type: application/json' -d '{"username":"admin","password":"native-test password"}' "$base/management/v1/auth/login")
+csrf=$(printf '%s' "$session" | python3 -c 'import json,sys;print(json.load(sys.stdin)["csrf_token"])')
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-draft","name":"Native draft","type":"cdn","runtime":"embedded","enabled":false},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/native-draft" | grep '"token"'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"id":"native-secret","type":"api-key","name":"Native secret","value":"native-test-value"}' "$base/management/v1/vault" | grep '"version":1'
 # Valid signed package whose binary reports the wrong version: health gate must roll back.
 bundle v0.3.0 "$work/candidate"
 if sudo "$updater" -offline "$work/v0.3.0" -activate; then
@@ -78,5 +93,7 @@ if sudo "$updater" -offline "$work/v0.3.0" -activate; then
 fi
 health v0.2.0
 test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" = "$key_hash"
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/flux-drafts/native-draft" | grep "native-draft"
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/vault/native-secret" | python3 -c 'import sys,json;d=json.load(sys.stdin);assert d["version"]==1 and "value" not in d'
 sudo "$updater" -recover
 sudo "$updater" -history | python3 -c 'import json,sys; h=json.load(sys.stdin); assert h["current"]=="v0.2.0"; assert {t["phase"] for t in h["history"]} >= {"committed","rolled-back"}'

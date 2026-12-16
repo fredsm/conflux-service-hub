@@ -10,3 +10,5 @@
 /data/
 /coverage.out
 /smoke.log
+
+/web/node_modules/

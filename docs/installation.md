@@ -38,3 +38,5 @@ by the CI - Native deployment workflow on a disposable Ubuntu runner; validation
 on a real Debian/Proxmox LXC remains a separate deployment gate.
 
 For sign-in, configure a trusted management TLS certificate and key and provision the administrator as documented in [human security](stage-3-human-security.md).
+
+For the first Stage 3 authenticated UI deployment, follow the [native Stage 3 runbook](stage-3-console.md#3r--native-first-deployment-on-debianproxmox-lxc). The daemon accepts CONFLUX_TLS_CERT and CONFLUX_TLS_KEY from the systemd environment file; flags can override them. The React console is included in the executable.

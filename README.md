@@ -49,3 +49,5 @@ This is an early foundation, not a production-ready gateway. The stable branch i
 
 Stage 3G–3I adds [client identities, credentials and policy enforcement](docs/stage-3-client-security.md) on schema 6.
 Stage 3J–3L adds [Vault encryption, versioned secrets and scoped Flux references](docs/stage-3-vault.md) on schema 7.
+
+Stage 3M–3R adds the [management console and native deployment runbook](docs/stage-3-console.md): Flux draft/lifecycle API, embedded React UI, security administration, and native TLS integration tests. Planned services remain unavailable until their implementation stages.

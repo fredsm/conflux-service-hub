@@ -9,12 +9,14 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/security"
+ "github.com/fredsm/conflux-service-hub/internal/orchestrator"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 )
 
 const sessionCookie="__Host-conflux-session"
 
 type HumanAuth struct {
+ orchestrator *orchestrator.Manager
  vault *store.Vault
 	db *store.Store
 	limiter *security.PasswordLimiter

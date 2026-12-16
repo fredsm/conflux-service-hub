@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+ "database/sql"
+ "errors"
 	"encoding/json"
 	"fmt"
  "time"
@@ -30,7 +32,7 @@ func (s *Store) History(ctx context.Context,id string)([]FluxRecord,error){
 func (s *Store) Revision(ctx context.Context,id string,rev uint64)(FluxRecord,error){
 	var rec FluxRecord
 	var b []byte
-	if err:=s.db.QueryRowContext(ctx,"SELECT definition FROM flux_revisions WHERE flux_id=? AND revision=?",id,rev).Scan(&b);err!=nil{return rec,err}
+	if err:=s.db.QueryRowContext(ctx,"SELECT definition FROM flux_revisions WHERE flux_id=? AND revision=?",id,rev).Scan(&b);err!=nil{if errors.Is(err,sql.ErrNoRows){return rec,ErrNotFound};return rec,err}
 	if err:=json.Unmarshal(b,&rec.Definition);err!=nil{return rec,err}
 	if rec.Definition.ID!=id{return rec,fmt.Errorf("invalid revision identity")}
 	rec.Revision=rev

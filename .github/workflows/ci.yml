@@ -20,6 +20,15 @@ jobs:
         with:
           go-version: '1.25.x'
           cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify embedded React assets and browser console
+        run: |
+          npm ci --prefix web --ignore-scripts --no-audit --no-fund
+          bash web/verify-assets.sh
+          node --check internal/management/web/app.js
+          (cd web && npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.58.2 && npx playwright install --with-deps chromium && node smoke-ui.cjs)
       - name: Formatting report (baseline cleanup pending)
         run: gofmt -l cmd internal
       - name: Resolve initial SQLite module graph

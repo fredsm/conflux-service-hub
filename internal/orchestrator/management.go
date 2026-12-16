@@ -1,0 +1,50 @@
+package orchestrator
+
+import (
+ "context"
+ "encoding/json"
+ "errors"
+ "time"
+
+ "github.com/fredsm/conflux-service-hub/internal/flux"
+ "github.com/fredsm/conflux-service-hub/internal/store"
+)
+
+var ErrInvalidFlux=errors.New("invalid or unavailable Flux configuration")
+var ErrActivation=errors.New("desired revision saved but activation failed")
+
+func(m *Manager) ValidateManaged(ctx context.Context,d flux.Definition)error{
+ if len(d.Settings)>0{var settings map[string]json.RawMessage;if json.Unmarshal(d.Settings,&settings)!=nil||len(settings)>0{return ErrInvalidFlux}}
+ if e:=m.validate(ctx,d);e!=nil{return ErrInvalidFlux};return nil
+}
+func(m *Manager) SaveManagedDraft(ctx context.Context,a store.SessionActor,d flux.Definition,base uint64,token string,now time.Time)(store.ManagedDraft,error){
+ m.mu.Lock();defer m.mu.Unlock()
+ if m.closed{return store.ManagedDraft{},ErrActivation}
+ return m.store.SaveManagedDraft(ctx,a,d,base,token,now)
+}
+func(m *Manager) DeleteManagedDraft(ctx context.Context,a store.SessionActor,id,token string,now time.Time)error{
+ m.mu.Lock();defer m.mu.Unlock()
+ if m.closed{return ErrActivation};return m.store.DeleteManagedDraft(ctx,a,id,token,now)
+}
+func(m *Manager) applyManaged(ctx context.Context,a store.SessionActor,d flux.Definition,expected uint64,now time.Time)(store.FluxRecord,error){
+ if m.closed{return store.FluxRecord{},ErrActivation}
+ if e:=m.store.CheckFluxActor(ctx,a,now);e!=nil{return store.FluxRecord{},e}
+ if e:=m.ValidateManaged(ctx,d);e!=nil{return store.FluxRecord{},e}
+ rec,e:=m.store.SaveFluxAuthorized(ctx,a,d,expected,now);if e!=nil{return rec,e}
+ e=m.executor.Apply(ctx,d,rec.Revision);m.failures[d.ID]=e!=nil;m.Events.Record("orchestrator",d.ID,"apply",e==nil)
+ if e!=nil{return rec,ErrActivation};return rec,nil
+}
+func(m *Manager) ActivateManagedDraft(ctx context.Context,a store.SessionActor,id,token string,now time.Time)(store.FluxRecord,error){
+ m.mu.Lock();defer m.mu.Unlock()
+ d,e:=m.store.ManagedDraft(ctx,id);if e!=nil{return store.FluxRecord{},e};if d.Token!=token{return store.FluxRecord{},store.ErrConflict}
+ return m.applyManaged(ctx,a,d.Definition,d.BaseRevision,now)
+}
+func(m *Manager) RollbackManaged(ctx context.Context,a store.SessionActor,id string,target,expected uint64,now time.Time)(store.FluxRecord,error){
+ m.mu.Lock();defer m.mu.Unlock()
+ rec,e:=m.store.Revision(ctx,id,target);if e!=nil{return rec,e};return m.applyManaged(ctx,a,rec.Definition,expected,now)
+}
+func(m *Manager) SetEnabledManaged(ctx context.Context,a store.SessionActor,id string,enabled bool,expected uint64,now time.Time)(store.FluxRecord,error){
+ m.mu.Lock();defer m.mu.Unlock()
+ rec,e:=m.store.Flux(ctx,id);if e!=nil{return rec,e};if rec.Revision!=expected{return store.FluxRecord{},store.ErrConflict};rec.Definition.Enabled=enabled
+ return m.applyManaged(ctx,a,rec.Definition,expected,now)
+}

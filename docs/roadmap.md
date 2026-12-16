@@ -23,3 +23,5 @@ CI gates: formatting, build, tests, race detection, vet; add fuzzing, dependency
 Stage 3 checkpoints: 3A–3C security contracts, schema migration, local bootstrap and management API; 3D–3F users, sessions, permissions and audit; 3G–3I client identity, credentials and policy; 3J–3L Vault; 3M–3O Flux management and React UI; 3P–3R security UI, administration and deployment gates.
 
 Stage 3J–3L: [Vault encryption, metadata administration and scoped internal references](stage-3-vault.md). Runtime secret injection and React screens remain later milestones.
+
+Stage 3M–3R: [Flux management, embedded React console and native deployment gate](stage-3-console.md). CI and actual LXC acceptance are required before declaring Stage 3 fully verified.

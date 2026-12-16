@@ -9,26 +9,34 @@ import (
  "time"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
+ "github.com/fredsm/conflux-service-hub/internal/security"
 )
 
 var ErrConflict = errors.New("Flux revision conflict")
 
 type FluxRecord struct {
-	Definition flux.Definition
-	Revision uint64
+	Definition flux.Definition `json:"definition"`
+	Revision uint64 `json:"revision"`
 }
 
 // SaveFlux uses optimistic concurrency. expected=0 creates a new Flux.
 // Desired state is durable; observed runtime state is not stored here.
 func (s *Store) SaveFlux(ctx context.Context, d flux.Definition, expected uint64) (FluxRecord, error) {
-	if err := d.Validate(); err != nil { return FluxRecord{}, err }
+	return s.saveFlux(ctx,d,expected,nil,time.Now())
+}
+
+func(s *Store) SaveFluxAuthorized(ctx context.Context,a SessionActor,d flux.Definition,expected uint64,now time.Time)(FluxRecord,error){return s.saveFlux(ctx,d,expected,&a,now)}
+
+func(s *Store) saveFlux(ctx context.Context,d flux.Definition,expected uint64,a *SessionActor,now time.Time)(FluxRecord,error){
+ if err := d.Validate(); err != nil { return FluxRecord{}, err }
 	if expected >= 1<<63-1 { return FluxRecord{}, ErrConflict }
 	body, err := json.Marshal(d)
 	if err != nil { return FluxRecord{}, err }
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil { return FluxRecord{}, err }
 	defer tx.Rollback()
- for _,ref:=range d.SecretRefs{if _,err:=validateVaultReference(ctx,tx,d.ID,ref,time.Now());err!=nil{return FluxRecord{},err}}
+ if a!=nil{if _,err=requireActor(ctx,tx,*a,security.FluxWrite,true,now);err!=nil{return FluxRecord{},err}}
+ for _,ref:=range d.SecretRefs{if _,err:=validateVaultReference(ctx,tx,d.ID,ref,now);err!=nil{return FluxRecord{},err}}
 	var actual uint64
 	err = tx.QueryRowContext(ctx, "SELECT revision FROM fluxes WHERE id=?", d.ID).Scan(&actual)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -40,7 +48,8 @@ func (s *Store) SaveFlux(ctx context.Context, d flux.Definition, expected uint64
 	}
 	if err != nil { return FluxRecord{}, err }
 	if _,err:=tx.ExecContext(ctx,"INSERT INTO flux_revisions(flux_id,revision,definition) VALUES(?,?,?)",d.ID,expected+1,body);err!=nil{return FluxRecord{},err}
-	if err := tx.Commit(); err != nil { return FluxRecord{}, err }
+	if a!=nil{if err=audit(ctx,tx,now,"human",a.UserID,"flux.apply",d.ID,"success");err!=nil{return FluxRecord{},err}}
+ if err := tx.Commit(); err != nil { return FluxRecord{}, err }
 	return FluxRecord{Definition:d, Revision:expected+1}, nil
 }
 
@@ -60,4 +69,12 @@ func (s *Store) ListFluxes(ctx context.Context) ([]FluxRecord, error) {
 		out = append(out,rec)
 	}
 	return out,rows.Err()
+}
+
+func(s *Store) Flux(ctx context.Context,id string)(FluxRecord,error){
+ var r FluxRecord;var b []byte
+ err:=s.db.QueryRowContext(ctx,"SELECT revision,definition FROM fluxes WHERE id=?",id).Scan(&r.Revision,&b)
+ if errors.Is(err,sql.ErrNoRows){return r,ErrNotFound};if err!=nil{return r,err}
+ if err=json.Unmarshal(b,&r.Definition);err!=nil{return r,err};if r.Definition.ID!=id{return r,fmt.Errorf("invalid Flux identity")}
+ return r,r.Definition.Validate()
 }

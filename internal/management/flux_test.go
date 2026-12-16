@@ -1,0 +1,88 @@
+package management
+
+import (
+ "context"
+ "encoding/json"
+ "net/http"
+ "net/http/httptest"
+ "path/filepath"
+ "strings"
+ "testing"
+ "time"
+
+ "github.com/fredsm/conflux-service-hub/internal/flux"
+ "github.com/fredsm/conflux-service-hub/internal/orchestrator"
+ "github.com/fredsm/conflux-service-hub/internal/runtime"
+ "github.com/fredsm/conflux-service-hub/internal/security"
+ "github.com/fredsm/conflux-service-hub/internal/store"
+)
+
+type managementTestInstance struct{}
+func(*managementTestInstance) Start(context.Context)error{return nil}
+func(*managementTestInstance) Stop(context.Context)error{return nil}
+
+func TestFluxManagementDraftLifecycle(t *testing.T){
+ ctx:=context.Background()
+ db,e:=store.Open(ctx,filepath.Join(t.TempDir(),"db"));if e!=nil{t.Fatal(e)};defer db.Close()
+ now:=time.Unix(1700000000,0)
+ if e=db.BootstrapAdmin(ctx,"admin-id","admin","hash");e!=nil{t.Fatal(e)}
+ c,e:=db.CredentialByName(ctx,"admin");if e!=nil{t.Fatal(e)}
+ raw,e:=security.RandomToken();if e!=nil{t.Fatal(e)};hash,_:=security.TokenHash(raw)
+ if _,e=db.CompleteLogin(ctx,c,"admin-session",hash,now);e!=nil{t.Fatal(e)}
+ a:=store.SessionActor{UserID:c.UserID,TokenHash:hash}
+ if _,e=db.CreateUser(ctx,a,"viewer-id","viewer",security.Viewer,"hash",now);e!=nil{t.Fatal(e)}
+ vc,e:=db.CredentialByName(ctx,"viewer");if e!=nil{t.Fatal(e)}
+ viewerRaw,e:=security.RandomToken();if e!=nil{t.Fatal(e)};vh,_:=security.TokenHash(viewerRaw)
+ if _,e=db.CompleteLogin(ctx,vc,"viewer-session",vh,now);e!=nil{t.Fatal(e)}
+ l:=runtime.NewLibrary()
+ if e=l.Register(flux.Capability{ID:"test",Name:"Test",Category:"Test"},func(flux.Definition)(runtime.Instance,error){return &managementTestInstance{},nil});e!=nil{t.Fatal(e)}
+ m:=orchestrator.New(db,l);defer m.Close(ctx)
+ h,e:=NewHumanAuth(db);if e!=nil{t.Fatal(e)};h.now=func()time.Time{return now};h.AttachOrchestrator(m)
+ handler:=HandlerWithHumanSecurity("test",db.Health,l.Catalog,m.List,h,m.Events)
+ call:=func(method,path,body,token string,proof bool,match string,want int)*httptest.ResponseRecorder{
+  t.Helper();r:=httptest.NewRequest(method,"https://localhost/management/v1"+path,strings.NewReader(body))
+  if body!=""{r.Header.Set("Content-Type","application/json")}
+  if token!=""{r.AddCookie(&http.Cookie{Name:sessionCookie,Value:token})}
+  if proof{r.Header.Set("X-CSRF-Token",security.CSRFToken(token))}
+  if match!=""{r.Header.Set("If-Match",match)}
+  w:=httptest.NewRecorder();handler.ServeHTTP(w,r);if w.Code!=want{t.Fatalf("%s %s: %d want %d: %s",method,path,w.Code,want,w.Body.String())};return w
+ }
+ d:=flux.Definition{APIVersion:"conflux/v1alpha1",ID:"demo",Name:"Demo",Type:"test",Runtime:flux.Embedded,Enabled:true}
+ draftBody:=func(token string,base uint64)string{b,_:=json.Marshal(map[string]any{"definition":d,"base_revision":base,"expected_token":token});return string(b)}
+ path:="/flux-drafts/demo"
+ call("PUT",path,draftBody("",0),"",false,"",401)
+ call("PUT",path,draftBody("",0),viewerRaw,true,"",403)
+ call("PUT",path,draftBody("",0),raw,false,"",403)
+ d.Settings=json.RawMessage(`{"password":"not-allowed"}`);call("PUT",path,draftBody("",0),raw,true,"",400);d.Settings=nil
+ w:=call("PUT",path,draftBody("",0),raw,true,"",200)
+ var draft store.ManagedDraft;if e=json.Unmarshal(w.Body.Bytes(),&draft);e!=nil||draft.Token==""{t.Fatal("draft token missing")}
+ call("PUT",path,draftBody("",0),raw,true,"",409)
+ call("GET",path,"",viewerRaw,false,"",200)
+ payload:=func(token string)string{b,_:=json.Marshal(map[string]string{"token":token});return string(b)}
+ call("POST",path+"/validate",payload(draft.Token),raw,true,"",200)
+ now=now.Add(6*time.Minute)
+ call("POST",path+"/activate",payload(draft.Token),raw,true,"",403)
+ if e=db.Reauthenticate(ctx,a,"hash",now);e!=nil{t.Fatal(e)}
+ call("POST",path+"/activate",payload(draft.Token),raw,true,"",200)
+ call("POST",path+"/activate",payload(draft.Token),raw,true,"",409)
+ w=call("GET","/fluxes/demo","",raw,false,"",200);if !strings.Contains(w.Body.String(),`"revision":1`){t.Fatal("missing desired revision")}
+ call("POST","/fluxes/demo/enabled",`{"enabled":false,"expected_revision":1}`,raw,true,"",200)
+ call("POST","/fluxes/demo/rollback",`{"target_revision":1,"expected_revision":2}`,raw,true,"",200)
+ w=call("GET","/fluxes/demo/history?limit=2","",raw,false,"",200);if !strings.Contains(w.Body.String(),`"next_cursor":"2"`){t.Fatal("missing history cursor")}
+ call("DELETE",path,"",raw,true,strings.Repeat("0",64),409)
+ call("DELETE",path,"",raw,true,draft.Token,204)
+ call("GET",path,"",raw,false,"",404)
+ d.ID="unavailable";d.Type="cdn"
+ w=call("PUT","/flux-drafts/unavailable",draftBody("",0),raw,true,"",200)
+ if e=json.Unmarshal(w.Body.Bytes(),&draft);e!=nil{t.Fatal(e)}
+ call("POST","/flux-drafts/unavailable/activate",payload(draft.Token),raw,true,"",400)
+ call("GET","/fluxes/unavailable","",raw,false,"",404)
+}
+func TestManagementUIAssets(t *testing.T){
+ handler:=Handler("test")
+ for _,p:=range []string{"/","/ui/react.js","/ui/react-dom.js","/ui/app.js","/ui/style.css","/ui/react.LICENSE.txt"}{
+  w:=httptest.NewRecorder();handler.ServeHTTP(w,httptest.NewRequest("GET",p,nil))
+  if w.Code!=200||w.Body.Len()==0{t.Fatalf("asset %s: %d",p,w.Code)}
+  if w.Header().Get("Content-Security-Policy")==""||w.Header().Get("X-Content-Type-Options")!="nosniff"{t.Fatalf("missing asset headers: %s",p)}
+ }
+}

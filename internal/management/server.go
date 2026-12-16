@@ -17,7 +17,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/security"
 )
 
-//go:embed index.html auth.js
+//go:embed index.html auth.js web
 var ui embed.FS
 
 type Authenticate func(*http.Request) (security.Principal, bool)
@@ -66,7 +66,7 @@ func managementHandler(version string, health func(context.Context)error, catalo
 			fn(w,r.WithContext(security.WithPrincipal(r.Context(),p)))
 		}
 	}
-	if h!=nil{h.register(mux,protect);h.registerClients(mux,protect);h.registerVault(mux,protect)}
+	if h!=nil{h.register(mux,protect);h.registerClients(mux,protect);h.registerVault(mux,protect);h.registerFlux(mux,protect)}
 	read:=func(resource string,permission security.Permission,fn http.HandlerFunc)http.HandlerFunc{
 		human:=protect(permission,fn)
 		if h==nil{return human}
@@ -106,7 +106,12 @@ func managementHandler(version string, health func(context.Context)error, catalo
 		b,err:=ui.ReadFile("auth.js");if err!=nil{writeError(w,r,500,"ui_unavailable");return}
 		w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=w.Write(b)
 	})
-	return middleware(mux)
+ for _,asset:=range []struct{name,contentType string}{{"react.js","text/javascript; charset=utf-8"},{"react-dom.js","text/javascript; charset=utf-8"},{"app.js","text/javascript; charset=utf-8"},{"style.css","text/css; charset=utf-8"},{"react.LICENSE.txt","text/plain; charset=utf-8"},{"react-dom.LICENSE.txt","text/plain; charset=utf-8"}}{
+  mux.HandleFunc("GET /ui/"+asset.name,func(w http.ResponseWriter,r *http.Request){
+   b,e:=ui.ReadFile("web/"+asset.name);if e!=nil{writeError(w,r,503,"ui_unavailable");return};w.Header().Set("Content-Type",asset.contentType);_,_=w.Write(b)
+  })
+ }
+ return middleware(mux)
 }
 
 // ProbeHandler is served only by the separate loopback updater listener.
