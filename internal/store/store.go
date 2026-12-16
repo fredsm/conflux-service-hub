@@ -159,6 +159,9 @@ func (s *Store) migrate(ctx context.Context) error {
 			if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 9: %w",err)}
 		}
 	}
+	if current < 10 {
+		if err := migrateClientCertificates(ctx,tx);err!=nil{return fmt.Errorf("migration 10: %w",err)}
+	}
 	return tx.Commit()
 }
 

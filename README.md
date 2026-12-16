@@ -55,3 +55,5 @@ Stage 3M–3R adds the [management console and native deployment runbook](docs/s
 Stage 4A–4C adds [typed connectivity configuration](docs/stage-4-connectivity.md) on schema 8: shared upstream/storage resources, service listener and route definitions, conflict validation, and protected management API. No service sockets or traffic are activated at this checkpoint.
 
 Stage 4D–4F adds [certificate and trust management](docs/stage-4-tls.md) on schema 9: encrypted atomic TLS keypairs, explicit CA trust, version-pinned profile validation and rotation, and metadata-only status. Service-side TLS/mTLS remains a subsequent stage.
+
+Stage 4G–4I adds [secure service transport](docs/stage-4-transport.md) on schema 10: inbound TLS/mTLS snapshots, scoped certificate identities and live policy admission, verified outbound TLS and explicit CIDR/DNS egress rules. Integration tests open test listeners; production listener lifecycle and dispatch follow in Stage 4J–4L.

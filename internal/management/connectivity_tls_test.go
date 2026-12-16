@@ -74,4 +74,16 @@ func TestTLSConnectivityManagement(t *testing.T){
 	status=call("GET","/connectivity/server-cert/tls-status","",op,false,200)
 	if !strings.Contains(status.Body.String(),`"valid":false`){t.Fatal("disabled secret still valid")}
 	call("DELETE","/vault/pair?expected_revision=2","",admin,true,409)
+	call("POST","/clients",`{"id":"watch","name":"Watch"}`,admin,true,201)
+	call("PATCH","/clients/watch",`{"enabled":true}`,admin,true,200)
+	leaf,_:=root.Issue(t,now,x509.ExtKeyUsageClientAuth,"watch.internal",now.Add(time.Hour))
+	raw,e:=json.Marshal(map[string]any{"label":"watch","trust_profile_id":"trust","certificate_pem":leaf,"scopes":[]security.Scope{{Resource:"flux:maps",Action:"read"}}});if e!=nil{t.Fatal(e)}
+	call("POST","/clients/watch/certificates",string(raw),op,true,403)
+	call("POST","/clients/watch/certificates",string(raw),admin,false,403)
+	w:=call("POST","/clients/watch/certificates",string(raw),admin,true,201)
+	var enrolled store.ClientCertificate
+	if e=json.Unmarshal(w.Body.Bytes(),&enrolled);e!=nil||len(enrolled.Fingerprint)!=64{t.Fatalf("certificate metadata: %v",e)}
+	call("GET","/clients/watch/certificates","",admin,false,200)
+	call("DELETE","/clients/watch/certificates/"+enrolled.Fingerprint,"",admin,true,204)
+	call("POST","/clients/watch/certificates",string(raw),admin,true,409)
 }

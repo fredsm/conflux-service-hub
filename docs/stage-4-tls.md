@@ -124,3 +124,5 @@ Tests cover cryptographic key matching, trust chain/hostname/purpose
 checks, expiration, version pins, overlap and failed rotation,
 permission boundaries, redaction, reference deletion, schema-8
 upgrade, and native HTTPS management smoke.
+
+**Stage 4G–4I follow-up:** [secure transport and mTLS enrollment](stage-4-transport.md) implements the runtime TLS builders and client identity checks described here. Inbound client trust must now be custom-only. Production listener activation remains deferred.

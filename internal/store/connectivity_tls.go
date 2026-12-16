@@ -105,14 +105,23 @@ func(v *Vault) validateTLSChange(ctx context.Context,tx *sql.Tx,d connectivity.D
 	if d.Certificate!=nil{_,err=t.certificate(ctx,d.ID);return err}
 	if d.Trust!=nil{
 		if _,err=t.trust(ctx,d.ID);err!=nil{return err}
+		if d.Trust.Mode!="custom"{
+			var count int
+			if err=tx.QueryRowContext(ctx,"SELECT count(*) FROM client_certificates WHERE trust_profile_id=? AND revoked_at IS NULL AND expires_at>?",d.ID,now.Unix()).Scan(&count);err!=nil{return err}
+			if count>0{return connectivity.ErrTLSMaterial}
+		}
 		// Replacing a trust profile must not invalidate any existing
 		// certificate profile. Stage a new profile or overlap roots first.
 		for _,other:=range t.defs{
+			if other.Listener!=nil&&other.Listener.ClientTrustProfileID==d.ID&&d.Trust.Mode!="custom"{return connectivity.ErrTLSMaterial}
 			if other.Certificate!=nil&&other.Certificate.TrustProfileID==d.ID{
 				if _,err=t.certificate(ctx,other.ID);err!=nil{return err}
 			}
 		}
 		return nil
+	}
+	if d.Listener!=nil&&d.Listener.ClientTrustProfileID!=""{
+		if _,err=t.clientTrust(ctx,d.Listener.ClientTrustProfileID);err!=nil{return err}
 	}
 	for _,ref:=range d.ProfileReferences(){
 		switch ref.Kind{

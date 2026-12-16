@@ -40,6 +40,8 @@ type Upstream struct {
 	AllowPlainHTTP bool `json:"allow_plain_http,omitempty"`
 	TrustProfileID string `json:"trust_profile_id,omitempty"`
 	ClientCertificateProfileID string `json:"client_certificate_profile_id,omitempty"`
+	AllowedCIDRs []string `json:"allowed_cidrs,omitempty"`
+	AllowLoopback bool `json:"allow_loopback,omitempty"`
 }
 
 type Storage struct {
@@ -128,6 +130,7 @@ func validHost(host string) bool {
 }
 
 func validOrigin(u Upstream) bool {
+	if !ValidEgressDefinition(u.AllowedCIDRs,u.AllowLoopback) { return false }
 	if len(u.Origin) > 512 || strings.ContainsAny(u.Origin, "%\\?#") { return false }
 	v, err := url.Parse(u.Origin)
 	if err != nil || v.User != nil || v.Opaque != "" || !validHost(v.Hostname()) || (v.Path != "" && v.Path != "/") || v.RawQuery != "" || v.Fragment != "" { return false }

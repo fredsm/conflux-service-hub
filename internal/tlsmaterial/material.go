@@ -164,33 +164,52 @@ func BuildTrust(mode string, bundles [][]byte, now time.Time) (*x509.CertPool,Tr
 // The leaf must explicitly permit the requested usage and have a modern TLS
 // signing key. Names are required for server profiles and checked against SAN.
 func VerifyKeypair(value []byte, roots *x509.CertPool, usage string, names []string, now time.Time) (CertificateInfo,error) {
+	_,info,err:=ValidatedKeypair(value,roots,usage,names,now)
+	return info,err
+}
+
+// ValidatedKeypair returns TLS material only to trusted in-process callers.
+// It performs the same checks as the metadata-only validation endpoint.
+func ValidatedKeypair(value []byte,roots *x509.CertPool,usage string,names []string,now time.Time)(tls.Certificate,CertificateInfo,error){
+	pair,certs,err:=ParseKeypair(value)
+	if err!=nil{return tls.Certificate{},CertificateInfo{},ErrInvalid}
+	info,err:=VerifyPeerCertificates(certs,roots,usage,names,now)
+	if err!=nil{return tls.Certificate{},CertificateInfo{},err}
+	return pair,info,nil
+}
+
+// VerifyPeerCertificates checks an explicitly supplied leaf-first chain.
+// It is used for client certificate enrollment and live mTLS admission,
+// not for trusting an unverified client-supplied fingerprint.
+func VerifyPeerCertificates(certs []*x509.Certificate,roots *x509.CertPool,usage string,names []string,now time.Time)(CertificateInfo,error){
 	var info CertificateInfo
-	if roots==nil { return info,ErrInvalid }
-	_,certs,err:=ParseKeypair(value)
-	if err!=nil { return info,ErrInvalid }
+	if roots==nil||len(certs)==0||len(certs)>MaxChain||certs[0]==nil||certs[0].IsCA{return info,ErrInvalid}
 	leaf:=certs[0]
 	var keyUsage x509.ExtKeyUsage
-	switch usage {
+	switch usage{
 	case "server":
 		keyUsage=x509.ExtKeyUsageServerAuth
-		if len(names)==0 || len(names)>16 { return info,ErrInvalid }
+		if len(names)==0||len(names)>16{return info,ErrInvalid}
 	case "client":
 		keyUsage=x509.ExtKeyUsageClientAuth
-		if len(names)!=0 { return info,ErrInvalid }
-	default:
-		return info,ErrInvalid
+		if len(names)!=0{return info,ErrInvalid}
+	default:return info,ErrInvalid
 	}
-	if leaf.KeyUsage&x509.KeyUsageDigitalSignature==0 || !slices.Contains(leaf.ExtKeyUsage,keyUsage) { return info,ErrInvalid }
+	if leaf.KeyUsage&x509.KeyUsageDigitalSignature==0||!slices.Contains(leaf.ExtKeyUsage,keyUsage){return info,ErrInvalid}
 	intermediates:=x509.NewCertPool()
-	for i,cert:=range certs {
-		if !inTime(cert,now) { return info,ErrInvalid }
-		if i>0 { intermediates.AddCert(cert) }
+	seen:=make(map[[32]byte]bool)
+	total:=0
+	for i,c:=range certs{
+		if c==nil||!safePublicKey(c.PublicKey)||!safeSignature(c.SignatureAlgorithm)||!inTime(c,now){return info,ErrInvalid}
+		total+=len(c.Raw);hash:=sha256.Sum256(c.Raw)
+		if total>MaxMaterial||seen[hash]{return info,ErrInvalid};seen[hash]=true
+		if i>0{
+			if certs[i-1].CheckSignatureFrom(c)!=nil{return info,ErrInvalid}
+			intermediates.AddCert(c)
+		}
 	}
-	if _,err=leaf.Verify(x509.VerifyOptions{Roots:roots,Intermediates:intermediates,CurrentTime:now,KeyUsages:[]x509.ExtKeyUsage{keyUsage}});err!=nil { return info,ErrInvalid }
-	for _,name:=range names {
-		if leaf.VerifyHostname(name)!=nil { return info,ErrInvalid }
-	}
+	if _,err:=leaf.Verify(x509.VerifyOptions{Roots:roots,Intermediates:intermediates,CurrentTime:now,KeyUsages:[]x509.ExtKeyUsage{keyUsage}});err!=nil{return info,ErrInvalid}
+	for _,name:=range names{if leaf.VerifyHostname(name)!=nil{return info,ErrInvalid}}
 	fp:=sha256.Sum256(leaf.Raw)
-	info=CertificateInfo{SHA256:hex.EncodeToString(fp[:]),NotBefore:leaf.NotBefore.Unix(),NotAfter:leaf.NotAfter.Unix(),ChainLength:len(certs)}
-	return info,nil
+	return CertificateInfo{SHA256:hex.EncodeToString(fp[:]),NotBefore:leaf.NotBefore.Unix(),NotAfter:leaf.NotAfter.Unix(),ChainLength:len(certs)},nil
 }

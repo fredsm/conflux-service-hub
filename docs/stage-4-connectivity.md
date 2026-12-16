@@ -104,3 +104,5 @@ continues to require explicit operator action.
 The HTTP proxy, API relay and streaming implementation remains Stage 5.
 Storage access and CDN delivery remain Stage 7. Apply the data-plane
 security gates before exposing user traffic.
+
+**Stage 4G–4I follow-up:** [secure transport](stage-4-transport.md) adds explicit upstream CIDR allowlists and verified TLS/mTLS transport builders; no production service sockets are active yet.
