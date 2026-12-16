@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
  "path/filepath"
 	"net/http"
 	"os"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/core"
+	"github.com/fredsm/conflux-service-hub/internal/dataplane"
  "github.com/fredsm/conflux-service-hub/internal/vault"
  "github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/management"
@@ -90,10 +92,17 @@ func run() error {
 	human,err:=management.NewHumanAuth(app.Store,*minimum);if err!=nil{return err}
 	human.AttachVault(app.Vault)
  human.AttachOrchestrator(app.Orchestrator)
+	protected:=[]netip.AddrPort{l.Addr().(*net.TCPAddr).AddrPort(),pl.Addr().(*net.TCPAddr).AddrPort()}
+	for i,a:=range protected{protected[i]=netip.AddrPortFrom(a.Addr().Unmap(),a.Port())}
+	plane,err:=dataplane.New(app.Vault,app.Orchestrator,app.Orchestrator.Events,protected);if err!=nil{return err}
+	human.AttachServicePlane(plane)
  managementServer:=server(management.HandlerWithHumanSecurity(version,app.Health,app.Library.Catalog,app.Orchestrator.List,human,app.Orchestrator.Events))
 	probeServer:=server(management.ProbeHandler(version,app.Health))
 	if *cert!=""{managementServer.TLSConfig.Certificates=[]tls.Certificate{pair}}
 	ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
+	planeCtx,stopPlane:=context.WithCancel(ctx)
+	planeDone:=make(chan struct{})
+	go func(){defer close(planeDone);plane.Run(planeCtx)}()
 	done:=make(chan error,2)
 	go func(){if *cert!=""{done<-managementServer.ServeTLS(l,"","")}else{done<-managementServer.Serve(l)}}()
 	go func(){done<-probeServer.Serve(pl)}()
@@ -101,7 +110,10 @@ func run() error {
 	var result error
 	select{case result=<-done:if errors.Is(result,http.ErrServerClosed){result=nil};case <-ctx.Done():}
 	shutdown,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
-	return errors.Join(result,managementServer.Shutdown(shutdown),probeServer.Shutdown(shutdown))
+	stopPlane()
+	<-planeDone
+	planeErr:=plane.Close(shutdown)
+	return errors.Join(result,planeErr,managementServer.Shutdown(shutdown),probeServer.Shutdown(shutdown))
 }
 
 func privateVaultDatabase(database string)error{

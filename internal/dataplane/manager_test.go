@@ -1,0 +1,155 @@
+package dataplane
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fredsm/conflux-service-hub/internal/connectivity"
+	"github.com/fredsm/conflux-service-hub/internal/flux"
+	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
+	"github.com/fredsm/conflux-service-hub/internal/runtime"
+	"github.com/fredsm/conflux-service-hub/internal/security"
+	"github.com/fredsm/conflux-service-hub/internal/store"
+	"github.com/fredsm/conflux-service-hub/internal/testutil"
+	"github.com/fredsm/conflux-service-hub/internal/vault"
+)
+
+type testHTTP struct{}
+func(*testHTTP)Start(context.Context)error{return nil}
+func(*testHTTP)Stop(context.Context)error{return nil}
+func(*testHTTP)ServeHTTP(w http.ResponseWriter,r *http.Request){
+	p,ok:=security.FromContext(r.Context())
+	if !ok||p.Kind!=security.Client||p.ID!="watch"||r.Header.Get("Authorization")!=""||r.Header.Get("X-Conflux-Principal")!=""||r.Header.Get("X-Forwarded-For")!=""{w.WriteHeader(500);return}
+	_,_=io.WriteString(w,p.ID)
+}
+func reserve(t *testing.T)net.Listener{
+	t.Helper();l,e:=net.Listen("tcp4","127.0.0.1:0");if e!=nil{t.Fatal(e)};t.Cleanup(func(){l.Close()});return l
+}
+func freeAddress(t *testing.T)string{t.Helper();l:=reserve(t);address:=l.Addr().String();l.Close();return address}
+func checkClosed(t *testing.T,address string){t.Helper();c,e:=net.DialTimeout("tcp",address,300*time.Millisecond);if e==nil{c.Close();t.Fatalf("socket %s unexpectedly open",address)}}
+
+func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T){
+	ctx:=context.Background();now:=time.Now().Truncate(time.Second);path:=filepath.Join(t.TempDir(),"db")
+	s,e:=store.Open(ctx,path);if e!=nil{t.Fatal(e)};defer s.Close()
+	v,e:=store.OpenVault(ctx,s,vault.NewKeyring(vault.DefaultKeyDir(path)),now);if e!=nil{t.Fatal(e)}
+	if e=s.BootstrapAdmin(ctx,"admin-id","admin","hash");e!=nil{t.Fatal(e)}
+	cred,e:=s.CredentialByName(ctx,"admin");if e!=nil{t.Fatal(e)}
+	a:=store.SessionActor{UserID:cred.UserID,TokenHash:[]byte("admin-session")}
+	if _,e=s.CompleteLogin(ctx,cred,"session",a.TokenHash,now);e!=nil{t.Fatal(e)}
+	ca:=testutil.NewCA(t,now,"Root")
+	sc,sk:=ca.Issue(t,now,x509.ExtKeyUsageServerAuth,"127.0.0.1",now.Add(time.Hour))
+	cc,ck:=ca.Issue(t,now,x509.ExtKeyUsageClientAuth,"watch.internal",now.Add(time.Hour))
+	create:=func(id,kind string,raw []byte)store.VaultRecord{t.Helper();defer clear(raw);r,e:=v.Create(ctx,a,store.VaultCreate{ID:id,Type:kind,Name:id,Value:raw},now);if e!=nil{t.Fatal(e)};return r}
+	create("ca","certificate",testutil.StringJSON(t,ca.PEM))
+	keypair:=create("keypair","tls-keypair",testutil.PairJSON(t,sc,sk))
+	put:=func(d connectivity.Definition,rev int64){t.Helper();if _,e:=v.PutConnectivity(ctx,a,d,rev,now);e!=nil{t.Fatalf("put %s: %v",d.ID,e)}}
+	put(connectivity.Definition{ID:"trust",Name:"Trust",Kind:connectivity.TrustKind,Configuration:connectivity.Configuration{Trust:&connectivity.TrustProfile{Mode:"custom",Authorities:[]connectivity.VaultVersionRef{{Ref:"vault://ca",Version:1}}}}},0)
+	put(connectivity.Definition{ID:"server-cert",Name:"Cert",Kind:connectivity.CertificateKind,Configuration:connectivity.Configuration{Certificate:&connectivity.CertificateProfile{Material:connectivity.VaultVersionRef{Ref:"vault://keypair",Version:1},TrustProfileID:"trust",Usage:"server",Names:[]string{"127.0.0.1"}}}},0)
+	lib:=runtime.NewLibrary();if e=lib.Register(flux.Capability{ID:"test-handler",Name:"Test handler",Category:"Tests"},func(flux.Definition)(runtime.Instance,error){return &testHTTP{},nil});e!=nil{t.Fatal(e)}
+	orch:=orchestrator.New(s,lib);defer orch.Close(ctx)
+	d:=flux.Definition{APIVersion:"conflux/v1alpha1",ID:"maps",Name:"Maps",Type:"test-handler",Runtime:flux.Embedded,Enabled:true}
+	if _,e=orch.Apply(ctx,d,0);e!=nil{t.Fatal(e)}
+	p1,p2:=reserve(t),reserve(t)
+	protected:=[]netip.AddrPort{netip.MustParseAddrPort(p1.Addr().String()),netip.MustParseAddrPort(p2.Addr().String())}
+	m,e:=New(v,orch,orch.Events,protected);if e!=nil{t.Fatal(e)}
+	defer func(){bounded,cancel:=context.WithTimeout(ctx,3*time.Second);defer cancel();m.Close(bounded)}()
+	reconcile:=func(){t.Helper();if e:=m.Reconcile(ctx);e!=nil{t.Fatal(e)}}
+	status:=func(id,want,code string){t.Helper();st,ok:=m.Status(id);if !ok||st.State!=want||st.Code!=code{t.Fatalf("status %s: %+v",id,st)}}
+	l:=connectivity.Definition{ID:"edge",Name:"Edge",Kind:connectivity.ListenerKind,Configuration:connectivity.Configuration{Listener:&connectivity.Listener{Address:freeAddress(t),Protocol:"https",CertificateProfileID:"server-cert"}}}
+	put(l,0)
+	r:=connectivity.Definition{ID:"route",Name:"Maps route",Kind:connectivity.RouteKind,Configuration:connectivity.Configuration{Route:&connectivity.Route{ListenerID:"edge",Host:"127.0.0.1",PathPrefix:"/maps",FluxID:"maps",Action:"read"}}}
+	put(r,0)
+	wild:=connectivity.Definition{ID:"wild",Name:"Wildcard",Kind:connectivity.RouteKind,Configuration:connectivity.Configuration{Route:&connectivity.Route{ListenerID:"edge",Host:"*",PathPrefix:"/",FluxID:"missing",Action:"read"}}}
+	put(wild,0)
+	reconcile();status("edge","disabled","disabled");checkClosed(t,l.Listener.Address)
+	l.Listener.Enabled=true;put(l,1)
+	reconcile();status("edge","running","ready")
+	// Reserved and externally occupied binds fail independently.
+	blocked:=connectivity.Definition{ID:"blocked",Name:"Blocked",Kind:connectivity.ListenerKind,Configuration:connectivity.Configuration{Listener:&connectivity.Listener{Address:p1.Addr().String(),Protocol:"http",Enabled:true}}};put(blocked,0)
+	busy:=reserve(t)
+	retry:=connectivity.Definition{ID:"retry",Name:"Retry",Kind:connectivity.ListenerKind,Configuration:connectivity.Configuration{Listener:&connectivity.Listener{Address:busy.Addr().String(),Protocol:"http",Enabled:true}}};put(retry,0)
+	reconcile();status("blocked","failed","protected_address");status("retry","failed","bind_failed");status("edge","running","ready")
+	busy.Close();reconcile();status("retry","running","ready")
+	resp,e:=http.Get("http://"+retry.Listener.Address+"/");if e!=nil{t.Fatal(e)};resp.Body.Close();if resp.StatusCode!=426{t.Fatal(resp.StatusCode)}
+	roots:=x509.NewCertPool();if !roots.AppendCertsFromPEM([]byte(ca.PEM)){t.Fatal("CA")}
+	newClient:=func(pair *tls.Certificate)*http.Client{
+		tc:=&tls.Config{RootCAs:roots,MinVersion:tls.VersionTLS12}
+		if pair!=nil{tc.Certificates=[]tls.Certificate{*pair}}
+		tr:=&http.Transport{TLSClientConfig:tc};t.Cleanup(tr.CloseIdleConnections)
+		return &http.Client{Transport:tr,Timeout:4*time.Second}
+	}
+	client:=newClient(nil)
+	url:="https://"+l.Listener.Address
+	check:=func(cl *http.Client,method,path,token,host string,want int){
+		t.Helper();req,e:=http.NewRequest(method,url+path,nil);if e!=nil{t.Fatal(e)}
+		if token!=""{req.Header.Set("Authorization","Bearer "+token)}
+		if host!=""{req.Host=host}
+		req.Header.Set("X-Conflux-Principal","admin");req.Header.Set("X-Forwarded-For","127.0.0.1")
+		resp,e:=cl.Do(req);if e!=nil{t.Fatal(e)}
+		body,e:=io.ReadAll(resp.Body);resp.Body.Close();if e!=nil{t.Fatal(e)}
+		if resp.StatusCode!=want{t.Fatalf("%s %s: %d want %d: %s",method,path,resp.StatusCode,want,body)}
+		if want==200&&string(body)!="watch"{t.Fatalf("wrong handler identity %q",body)}
+	}
+	check(client,"GET","/maps","","",401)
+	check(client,"GET","/management/v1/system","","",404)
+	check(client,"GET","/maps%2fhidden","","",400)
+	check(client,"GET","/maps","","evil.internal",421)
+	identity,e:=s.CreateClient(ctx,a,"watch","Watch","",now);if e!=nil{t.Fatal(e)}
+	on:=true;if _,e=s.UpdateClient(ctx,a,identity.ID,store.ClientUpdate{Enabled:&on},now);e!=nil{t.Fatal(e)}
+	scope:=security.Scope{Resource:"flux:maps",Action:"read"}
+	issued,e:=s.IssueClientCredential(ctx,a,identity.ID,"watch",[]security.Scope{scope},time.Hour,now);if e!=nil{t.Fatal(e)}
+	check(client,"GET","/maps",issued.Token,"",403)
+	policy:=store.PolicyChange{ClientID:identity.ID,Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Allow maps",Rules:[]security.Rule{{Effect:"allow",Scope:scope}}}}
+	if _,e=s.PutPolicy(ctx,a,"allow",policy,now);e!=nil{t.Fatal(e)}
+	check(client,"GET","/maps",issued.Token,"",200)
+	check(client,"POST","/maps",issued.Token,"",405)
+	check(client,"GET","/maps2",issued.Token,"",403) // wildcard, not prefix lookalike.
+	r.Route.FluxID="missing";put(r,1);check(client,"GET","/maps",issued.Token,"",403) // live route update without reconcile.
+	r.Route.FluxID="maps";put(r,2);check(client,"GET","/maps",issued.Token,"",200)
+	d.Enabled=false;if _,e=orch.Apply(ctx,d,1);e!=nil{t.Fatal(e)}
+	check(client,"GET","/maps",issued.Token,"",503)
+	d.Enabled=true;if _,e=orch.Apply(ctx,d,2);e!=nil{t.Fatal(e)}
+	check(client,"GET","/maps",issued.Token,"",200)
+	if e=s.RevokeClientCredential(ctx,a,identity.ID,issued.Credential.ID,now);e!=nil{t.Fatal(e)}
+	check(client,"GET","/maps",issued.Token,"",401)
+	// Mutate the listener to mTLS; the old generation must reject even a
+	// reused keepalive connection before reconciliation runs.
+	l.Listener.ClientTrustProfileID="trust";put(l,2)
+	check(client,"GET","/maps",issued.Token,"",503)
+	reconcile();status("edge","running","ready")
+	pair,e:=tls.X509KeyPair([]byte(cc),[]byte(ck));if e!=nil{t.Fatal(e)}
+	mtls:=newClient(&pair)
+	check(mtls,"GET","/maps","","",401)
+	cert,e:=v.EnrollClientCertificate(ctx,a,identity.ID,store.ClientCertificateEnrollment{Label:"watch",TrustProfileID:"trust",CertificatePEM:cc,Scopes:[]security.Scope{scope}},time.Hour,now);if e!=nil{t.Fatal(e)}
+	check(mtls,"GET","/maps","","",200)
+	check(mtls,"GET","/maps",issued.Token,"",401)
+	if e=s.RevokeClientCertificate(ctx,a,identity.ID,cert.Fingerprint,now);e!=nil{t.Fatal(e)}
+	check(mtls,"GET","/maps","","",401)
+	no:=false;keypair,e=v.Update(ctx,a,keypair.ID,store.VaultUpdate{Enabled:&no,ExpectedRevision:keypair.Revision},now);if e!=nil{t.Fatal(e)}
+	check(mtls,"GET","/maps","","",503)
+	reconcile();status("edge","failed","tls_material_invalid");checkClosed(t,l.Listener.Address)
+	keypair,e=v.Update(ctx,a,keypair.ID,store.VaultUpdate{Enabled:&on,ExpectedRevision:keypair.Revision},now);if e!=nil{t.Fatal(e)}
+	reconcile();status("edge","running","ready")
+	// New manager reconstructs persisted enabled listeners after shutdown.
+	closeCtx,cancel:=context.WithTimeout(ctx,3*time.Second);defer cancel();if e=m.Close(closeCtx);e!=nil{t.Fatal(e)}
+	checkClosed(t,l.Listener.Address)
+	m2,e:=New(v,orch,orch.Events,protected);if e!=nil{t.Fatal(e)};defer m2.Close(ctx)
+	if e=m2.Reconcile(ctx);e!=nil{t.Fatal(e)}
+	if st,_:=m2.Status("edge");st.State!="running"{t.Fatal(st)}
+	l.Listener.Enabled=false;put(l,3);if e=m2.Reconcile(ctx);e!=nil{t.Fatal(e)};checkClosed(t,l.Listener.Address)
+	// Even an explicitly allowlisted upstream cannot contact the actual
+	// non-default management address protected by this manager.
+	up:=connectivity.Definition{ID:"upstream",Name:"Upstream",Kind:connectivity.UpstreamKind,Configuration:connectivity.Configuration{Upstream:&connectivity.Upstream{Origin:"http://"+p1.Addr().String(),AllowPlainHTTP:true,AllowedCIDRs:[]string{"127.0.0.1/32"},AllowLoopback:true}}}
+	put(up,0);req,_:=http.NewRequest("GET",up.Upstream.Origin,strings.NewReader(""))
+	dialCtx,dc:=context.WithTimeout(ctx,time.Second);defer dc()
+	if resp,e:=m2.DoUpstream(dialCtx,up.ID,req);e==nil{resp.Body.Close();t.Fatal("protected management upstream connected")}
+}

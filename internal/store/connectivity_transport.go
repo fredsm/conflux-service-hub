@@ -39,6 +39,12 @@ func(t *tlsValidator) clientTrust(ctx context.Context,id string)(tlsTrust,error)
 func(v *Vault) BuildInboundTLS(ctx context.Context,listenerID string,now time.Time)(*tls.Config,error){
 	tx,err:=v.s.db.BeginTx(ctx,nil);if err!=nil{return nil,err};defer tx.Rollback()
 	t,err:=newTLSValidator(ctx,v,tx,nil,now);if err!=nil{return nil,err}
+	cfg,err:=t.inboundTLS(ctx,listenerID);if err!=nil{return nil,err}
+	if err=tx.Commit();err!=nil{return nil,err}
+	return cfg,nil
+}
+
+func(t *tlsValidator) inboundTLS(ctx context.Context,listenerID string)(*tls.Config,error){
 	d,ok:=t.defs[listenerID]
 	if !ok||d.Listener==nil||d.Listener.Protocol!="https"||d.Listener.CertificateProfileID==""{return nil,connectivity.ErrTLSMaterial}
 	l:=d.Listener
@@ -47,9 +53,7 @@ func(v *Vault) BuildInboundTLS(ctx context.Context,listenerID string,now time.Ti
 	if l.ClientTrustProfileID!=""{
 		trust,err:=t.clientTrust(ctx,l.ClientTrustProfileID);if err!=nil{return nil,err};pool=trust.pool
 	}
-	cfg,err:=transport.InboundTLS(pair,t.defs[l.CertificateProfileID].Certificate.Names,pool);if err!=nil{return nil,err}
-	if err=tx.Commit();err!=nil{return nil,err}
-	return cfg,nil
+	return transport.InboundTLS(pair,t.defs[l.CertificateProfileID].Certificate.Names,pool)
 }
 
 // BuildUpstreamClient returns an origin/egress-scoped HTTP client using the

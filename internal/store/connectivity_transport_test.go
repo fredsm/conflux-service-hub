@@ -84,10 +84,26 @@ func TestSchema9CertificateMigration(t *testing.T){
 	a:=SessionActor{UserID:c.UserID,TokenHash:[]byte("admin-session")}
 	if _,e=s.CompleteLogin(ctx,c,"session",a.TokenHash,now);e!=nil{t.Fatal(e)}
 	if _,e=s.CreateClient(ctx,a,"watch","Watch","",now);e!=nil{t.Fatal(e)}
-	if _,e=s.db.Exec("DROP TABLE client_certificates; DELETE FROM schema_migrations WHERE version=10; PRAGMA user_version=9");e!=nil{t.Fatal(e)}
+	if _,e=s.db.Exec("DROP TABLE client_certificates; DELETE FROM schema_migrations WHERE version>=10; PRAGMA user_version=9");e!=nil{t.Fatal(e)}
 	if e=s.Close();e!=nil{t.Fatal(e)}
 	s,e=Open(ctx,path);if e!=nil{t.Fatal(e)};defer s.Close()
 	if e=s.Health(ctx);e!=nil{t.Fatal(e)}
 	if _,e=s.AuthenticateSession(ctx,a.TokenHash,now);e!=nil{t.Fatal(e)}
 	if rows,e:=s.ListClientCertificates(ctx,"watch","",100);e!=nil||len(rows)!=0{t.Fatalf("migration: %+v %v",rows,e)}
+}
+
+func TestSchema10ListenerMigrationRemainsDisabled(t *testing.T){
+	ctx:=context.Background();path:=filepath.Join(t.TempDir(),"db");now:=time.Now()
+	s,e:=Open(ctx,path);if e!=nil{t.Fatal(e)}
+	if e=s.BootstrapAdmin(ctx,"admin-id","admin","hash");e!=nil{t.Fatal(e)}
+	cred,e:=s.CredentialByName(ctx,"admin");if e!=nil{t.Fatal(e)}
+	a:=SessionActor{UserID:cred.UserID,TokenHash:[]byte("admin-session")}
+	if _,e=s.CompleteLogin(ctx,cred,"session",a.TokenHash,now);e!=nil{t.Fatal(e)}
+	legacy:=connectivity.Definition{ID:"legacy-http",Name:"Legacy",Kind:connectivity.ListenerKind,Configuration:connectivity.Configuration{Listener:&connectivity.Listener{Address:"127.0.0.1:9443",Protocol:"http"}}}
+	if _,e=s.PutConnectivity(ctx,a,legacy,0,now);e!=nil{t.Fatal(e)}
+	if _,e=s.db.Exec("DELETE FROM schema_migrations WHERE version=11; PRAGMA user_version=10");e!=nil{t.Fatal(e)}
+	if e=s.Close();e!=nil{t.Fatal(e)}
+	s,e=Open(ctx,path);if e!=nil{t.Fatal(e)};defer s.Close()
+	if e=s.Health(ctx);e!=nil{t.Fatal(e)}
+	r,e:=s.Connectivity(ctx,legacy.ID);if e!=nil||r.Definition.Listener.Enabled||r.Revision!=1{t.Fatalf("legacy listener: %+v %v",r,e)}
 }

@@ -73,4 +73,4 @@ older schema-7 updaters intentionally reject the new manifest. The existing
 configuration, Vault keys and session records remain persistent. The migration
 preview and explicit cross-schema recovery rules remain unchanged.
 
-The Stage 4G–4I updater supports schema 10. Independently provision a trusted compatible updater before activating schema-10 releases. Existing records and external Vault key files remain intact; schema 10 adds client certificate credentials. Older executables are not permitted to open schema 10.
+The Stage 4J–4L updater supports schema 11. Independently provision a trusted compatible updater before activating schema-11 releases. Existing records and external Vault key files remain intact; schema 11 permits explicit opt-in service listener activation. Older executables are not permitted to open schema 11.

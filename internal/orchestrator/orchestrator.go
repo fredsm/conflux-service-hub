@@ -5,6 +5,7 @@ import (
 	"context"
 	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"fmt"
+	"net/http"
 	"sync"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
@@ -92,4 +93,10 @@ func (m *Manager) Close(ctx context.Context)error{
 	err:=m.executor.Close(ctx)
 	m.Events.Record("orchestrator","","close",err==nil)
 	return err
+}
+
+
+// DispatchHTTP is called only after the service plane's live admission gate.
+func(m *Manager) DispatchHTTP(id string,revision uint64,w http.ResponseWriter,r *http.Request)bool{
+	return m.executor.DispatchHTTP(id,revision,w,r)
 }

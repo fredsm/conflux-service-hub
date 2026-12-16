@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
@@ -12,6 +13,9 @@ import (
 type slot struct {
 	instance Instance
 	status Status
+	requestMu sync.Mutex
+	requests int
+	idle chan struct{}
 }
 
 type EmbeddedExecutor struct {
@@ -41,6 +45,7 @@ func (e *EmbeddedExecutor) Apply(ctx context.Context,d flux.Definition,rev uint6
 	wasRunning:=old!=nil && old.status.State==flux.Running
 	if old!=nil && old.status.State==flux.Failed{return fmt.Errorf("failed instance requires recovery")}
 	if wasRunning {
+		if err:=old.waitIdle(ctx);err!=nil{return err}
 		if err:=old.instance.Stop(ctx);err!=nil{return err}
 		old.status.State=flux.Stopped
 	}
@@ -89,6 +94,7 @@ func (e *EmbeddedExecutor) Stop(ctx context.Context,id string) error {
 	s:=e.slots[id]
 	if s==nil{return fmt.Errorf("unknown Flux")}
 	if s.status.State==flux.Stopped{return nil}
+	if err:=s.waitIdle(ctx);err!=nil{return err}
 	if err:=s.instance.Stop(ctx);err!=nil{return err}
 	s.status.State=flux.Stopped
 	s.status.Detail=""
@@ -109,8 +115,46 @@ func (e *EmbeddedExecutor) Close(ctx context.Context) error {
 	var result error
 	for _,s:=range e.slots {
 		if s.status.State==flux.Stopped{continue}
+		if err:=s.waitIdle(ctx);err!=nil{result=errors.Join(result,err);continue}
 		if err:=s.instance.Stop(ctx);err!=nil{result=errors.Join(result,err);continue}
 		s.status.State=flux.Stopped
 	}
 	return result
+}
+
+
+// beginRequest is called with the executor lock held so a stopping or
+// replaced instance cannot acquire new leases. Release never requires the
+// executor lock; lifecycle operations can wait with a bounded context.
+func(s *slot) beginRequest(){
+	s.requestMu.Lock();defer s.requestMu.Unlock()
+	if s.requests==0{s.idle=make(chan struct{})}
+	s.requests++
+}
+func(s *slot) endRequest(){
+	s.requestMu.Lock();defer s.requestMu.Unlock()
+	s.requests--
+	if s.requests==0{close(s.idle)}
+}
+func(s *slot) waitIdle(ctx context.Context)error{
+	s.requestMu.Lock();idle:=s.idle;active:=s.requests;s.requestMu.Unlock()
+	if active==0{return ctx.Err()}
+	select{case <-idle:return ctx.Err();case <-ctx.Done():return ctx.Err()}
+}
+
+// DispatchHTTP reaches only the exact running revision of an explicitly
+// registered HTTP-capable instance. Existing non-HTTP capabilities and
+// unfinished roadmap capabilities cannot receive requests. No executor lock
+// is held across the handler; the request lease protects its lifetime.
+func(e *EmbeddedExecutor) DispatchHTTP(id string,revision uint64,w http.ResponseWriter,r *http.Request)bool{
+	e.mu.Lock()
+	s:=e.slots[id]
+	if r.Context().Err()!=nil||s==nil||s.status.State!=flux.Running||s.status.Revision!=revision{e.mu.Unlock();return false}
+	handler,ok:=s.instance.(http.Handler)
+	if !ok{e.mu.Unlock();return false}
+	s.beginRequest()
+	e.mu.Unlock()
+	defer s.endRequest()
+	handler.ServeHTTP(w,r)
+	return true
 }

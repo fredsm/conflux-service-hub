@@ -122,6 +122,17 @@ func(v *Vault) AuthorizeMTLS(ctx context.Context,listenerID string,state tls.Con
 	if !request.Valid()||!serviceScope(request.Scope)||!state.HandshakeComplete||state.Version<tls.VersionTLS12||len(state.VerifiedChains)==0||len(state.PeerCertificates)==0||state.DidResume{return denied("invalid_peer")}
 	tx,err:=v.s.db.BeginTx(ctx,nil);if err!=nil{return p,security.Decision{},err};defer tx.Rollback()
 	t,err:=newTLSValidator(ctx,v,tx,nil,now);if err!=nil{return p,security.Decision{},err}
+	p,decision,err:=t.authorizeMTLS(ctx,listenerID,state,request);if err!=nil{return security.Principal{},security.Decision{},err}
+	if err=tx.Commit();err!=nil{return security.Principal{},security.Decision{},err}
+	return p,decision,nil
+}
+
+func(t *tlsValidator) authorizeMTLS(ctx context.Context,listenerID string,state tls.ConnectionState,request security.AccessRequest)(security.Principal,security.Decision,error){
+	var p security.Principal
+	denied:=func(reason string)(security.Principal,security.Decision,error){return p,security.Decision{Allowed:false,Reason:reason},nil}
+	if !request.Valid()||!serviceScope(request.Scope)||!state.HandshakeComplete||state.Version<tls.VersionTLS12||len(state.VerifiedChains)==0||len(state.PeerCertificates)==0||state.DidResume{return denied("invalid_peer")}
+	tx,now:=t.tx,t.now
+	var err error
 	d,ok:=t.defs[listenerID]
 	if !ok||d.Listener==nil||d.Listener.Protocol!="https"||d.Listener.ClientTrustProfileID==""||d.Listener.CertificateProfileID==""{return denied("invalid_peer")}
 	l:=d.Listener
@@ -145,6 +156,5 @@ func(v *Vault) AuthorizeMTLS(ctx context.Context,listenerID string,state tls.Con
 		if _,err=tx.ExecContext(ctx,"UPDATE client_certificates SET last_used_at=? WHERE fingerprint=?",now.Unix(),cred.Fingerprint);err!=nil{return security.Principal{},security.Decision{},err}
 		if _,err=tx.ExecContext(ctx,"UPDATE client_identities SET last_used_at=? WHERE id=?",now.Unix(),client.ID);err!=nil{return security.Principal{},security.Decision{},err}
 	}
-	if err=tx.Commit();err!=nil{return security.Principal{},security.Decision{},err}
 	return p,decision,nil
 }

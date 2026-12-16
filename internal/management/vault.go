@@ -45,12 +45,12 @@ func(h *HumanAuth) vaultCreate(w http.ResponseWriter,r *http.Request){
 func(h *HumanAuth) vaultUpdate(w http.ResponseWriter,r *http.Request){
  if !csrf(w,r){return};var c store.VaultUpdate
  if s,code:=DecodeJSON(w,r,&c);s!=0{writeError(w,r,s,code);return}
- out,e:=h.vault.Update(r.Context(),actor(r),r.PathValue("id"),c,h.now());h.vaultResult(w,r,out,e,"vault.update")
+ out,e:=h.vault.Update(r.Context(),actor(r),r.PathValue("id"),c,h.now());if e==nil&&h.plane!=nil{h.plane.Notify()};h.vaultResult(w,r,out,e,"vault.update")
 }
 func(h *HumanAuth) vaultRotate(w http.ResponseWriter,r *http.Request){
  if !csrf(w,r){return};var c struct{ExpectedRevision int64 `json:"expected_revision"`;Value json.RawMessage `json:"value"`};defer func(){clear(c.Value)}()
  if s,code:=DecodeJSON(w,r,&c);s!=0{writeError(w,r,s,code);return}
- out,e:=h.vault.Rotate(r.Context(),actor(r),r.PathValue("id"),c.ExpectedRevision,c.Value,h.now());h.vaultResult(w,r,out,e,"vault.rotate")
+ out,e:=h.vault.Rotate(r.Context(),actor(r),r.PathValue("id"),c.ExpectedRevision,c.Value,h.now());if e==nil&&h.plane!=nil{h.plane.Notify()};h.vaultResult(w,r,out,e,"vault.rotate")
 }
 func(h *HumanAuth) vaultVersions(w http.ResponseWriter,r *http.Request){
  limit,after,ok:=page(w,r);if !ok{return};var cursor int64

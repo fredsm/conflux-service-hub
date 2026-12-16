@@ -42,7 +42,7 @@ sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.
 sudo install -m 0644 "$work/public.pem" /etc/conflux/release-public.pem
 sudo systemctl start conflux
 health() {
-  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==10,d' "$1"
+  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==11,d' "$1"
 }
 source_health() {
   if [[ $source_schema == 3 ]]; then
@@ -107,6 +107,25 @@ curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Con
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-edge","name":"Native edge","kind":"listener","listener":{"address":"127.0.0.1:19443","protocol":"https","certificate_profile_id":"native-certificate","client_trust_profile_id":"native-trust"}},"expected_revision":1}' "$base/management/v1/connectivity/native-edge" | grep '"revision":2'
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-certificate/tls-status" | grep '"valid":true'
 python3 -c 'import socket; s=socket.socket(); s.settimeout(2); assert s.connect_ex(("127.0.0.1",19443)) != 0, "configuration-only listener unexpectedly active"; s.close()'
+# Stage 4J–L: explicitly enable the configured listener in production.
+# Use server-only TLS here; mTLS admission is exercised by Go integration tests.
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-edge","name":"Native edge","kind":"listener","listener":{"address":"127.0.0.1:19443","protocol":"https","certificate_profile_id":"native-certificate","enabled":true}},"expected_revision":2}' "$base/management/v1/connectivity/native-edge" | grep '"revision":3'
+service_status() {
+  for i in $(seq 1 20); do
+    if curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-edge/runtime-status" | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["state"]=="running" and d["observed_revision"]==3' 2>/dev/null; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+service_status
+service_code() {
+  curl --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" --output /dev/null --write-out '%{http_code}' "https://edge.internal:19443$1"
+}
+test "$(service_code /maps)" = 401
+test "$(service_code /management/v1/system)" = 404
+test "$(service_code /internal/ready)" = 404
+# Enabling an address reserved for the actual management endpoint is rejected.
+test "$(curl --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"protected","name":"Protected","kind":"listener","listener":{"address":"127.0.0.1:8443","protocol":"http","enabled":true}},"expected_revision":0}' --output /dev/null --write-out '%{http_code}' "$base/management/v1/connectivity/protected")" = 409
 # Valid signed package whose binary reports the wrong version: health gate must roll back.
 bundle v0.3.0 "$work/candidate"
 if sudo "$updater" -offline "$work/v0.3.0" -activate; then
@@ -118,5 +137,22 @@ curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/flux-drafts
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/vault/native-secret" | python3 -c 'import sys,json;d=json.load(sys.stdin);assert d["version"]==1 and "value" not in d'
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-route" | grep '"listener_id":"native-edge"'
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-certificate/tls-status" | grep '"valid":true'
+service_status
+test "$(service_code /maps)" = 401
+# Disable the listener and verify the socket closes without stopping management.
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-edge","name":"Native edge","kind":"listener","listener":{"address":"127.0.0.1:19443","protocol":"https","certificate_profile_id":"native-certificate","enabled":false}},"expected_revision":3}' "$base/management/v1/connectivity/native-edge" | grep '"revision":4'
+python3 - <<'PY'
+import socket,time
+deadline=time.monotonic()+10
+while time.monotonic()<deadline:
+    with socket.socket() as s:
+        s.settimeout(.25)
+        if s.connect_ex(("127.0.0.1",19443)) != 0:
+            break
+    time.sleep(.25)
+else:
+    raise AssertionError("disabled socket still open")
+PY
+health v0.2.0
 sudo "$updater" -recover
 sudo "$updater" -history | python3 -c 'import json,sys; h=json.load(sys.stdin); assert h["current"]=="v0.2.0"; assert {t["phase"] for t in h["history"]} >= {"committed","rolled-back"}'

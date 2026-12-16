@@ -6,12 +6,16 @@ import (
 	"strconv"
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
+	"github.com/fredsm/conflux-service-hub/internal/dataplane"
 	"github.com/fredsm/conflux-service-hub/internal/security"
 )
+
+func (h *HumanAuth) AttachServicePlane(m *dataplane.Manager){h.plane=m}
 
 func (h *HumanAuth) registerConnectivity(mux *http.ServeMux, protect protectFunc) {
 	mux.HandleFunc("GET /management/v1/connectivity", protect(security.ConnectivityRead, h.connectivityList))
 	mux.HandleFunc("GET /management/v1/connectivity/{id}", protect(security.ConnectivityRead, h.connectivityGet))
+	mux.HandleFunc("GET /management/v1/connectivity/{id}/runtime-status", protect(security.ConnectivityRead,h.connectivityRuntimeStatus))
 	mux.HandleFunc("GET /management/v1/connectivity/{id}/tls-status", protect(security.ConnectivityRead,h.connectivityTLSStatus))
 	mux.HandleFunc("PUT /management/v1/connectivity/{id}", protect(security.ConnectivityWrite, h.connectivityPut))
 	mux.HandleFunc("DELETE /management/v1/connectivity/{id}", protect(security.ConnectivityWrite, h.connectivityDelete))
@@ -39,7 +43,8 @@ func (h *HumanAuth) connectivityList(w http.ResponseWriter, r *http.Request) {
 	if err != nil { h.connectivityError(w,r,err,"connectivity.list"); return }
 	next := ""
 	if len(items) == limit { next = items[len(items)-1].Definition.ID }
-	writeJSON(w,map[string]any{"items":items, "next_cursor":next, "mode":"configuration_only"})
+	mode:="configuration_only";if h.plane!=nil{mode="managed_service_listeners"}
+	writeJSON(w,map[string]any{"items":items, "next_cursor":next, "mode":mode})
 }
 
 func (h *HumanAuth) connectivityGet(w http.ResponseWriter, r *http.Request) {
@@ -59,10 +64,12 @@ func (h *HumanAuth) connectivityPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w,r,400,"invalid_connectivity_definition")
 		return
 	}
+	if h.plane!=nil&&body.Definition.Listener!=nil&&body.Definition.Listener.Enabled&&h.plane.Reserved(*body.Definition.Listener){writeError(w,r,409,"protected_address");return}
 	put := h.db.PutConnectivity
 	if h.vault != nil { put = h.vault.PutConnectivity }
 	rec, err := put(r.Context(),actor(r),body.Definition,*body.ExpectedRevision,h.now())
 	if err != nil { h.connectivityError(w,r,err,"connectivity.put"); return }
+	if h.plane!=nil{h.plane.Notify()}
 	writeJSON(w,rec)
 }
 
@@ -74,6 +81,7 @@ func (h *HumanAuth) connectivityDelete(w http.ResponseWriter, r *http.Request) {
 		h.connectivityError(w,r,err,"connectivity.delete")
 		return
 	}
+	if h.plane!=nil{h.plane.Notify()}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -82,4 +90,19 @@ func(h *HumanAuth) connectivityTLSStatus(w http.ResponseWriter,r *http.Request){
 	status,err:=h.vault.ConnectivityTLSStatus(r.Context(),r.PathValue("id"),h.now())
 	if err!=nil{h.connectivityError(w,r,err,"connectivity.tls.status");return}
 	writeJSON(w,status)
+}
+
+
+func(h *HumanAuth) connectivityRuntimeStatus(w http.ResponseWriter,r *http.Request){
+	rec,err:=h.db.Connectivity(r.Context(),r.PathValue("id"))
+	if err!=nil{h.connectivityError(w,r,err,"connectivity.runtime.status");return}
+	l:=rec.Definition.Listener
+	if l==nil{writeError(w,r,400,"not_a_listener");return}
+	if h.plane==nil{writeError(w,r,503,"service_plane_unavailable");return}
+	st,ok:=h.plane.Status(rec.Definition.ID)
+	if !ok||st.DesiredRevision!=rec.Revision{
+		observed:=st.ObservedRevision
+		st=dataplane.Status{ID:rec.Definition.ID,Address:l.Address,Protocol:l.Protocol,DesiredEnabled:l.Enabled,DesiredRevision:rec.Revision,ObservedRevision:observed,State:"pending",Code:"reconcile_pending"}
+	}
+	writeJSON(w,st)
 }

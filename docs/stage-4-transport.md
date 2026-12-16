@@ -107,3 +107,5 @@ replacement on configuration/Vault changes, active connection draining,
 and service-level access admission. Stage 5 and beyond will implement
 actual forwarding and streaming services. No ACME, CRL/OCSP fetching,
 certificate issuance or TLS passthrough is included here.
+
+**Stage 4J–4L follow-up:** [live listener runtime](stage-4-runtime.md) integrates these builders with production opt-in listeners, current generation checks, authorization and protected outbound runtime entry. No actual forwarding capability is registered yet.

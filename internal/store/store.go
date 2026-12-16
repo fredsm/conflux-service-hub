@@ -162,6 +162,12 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current < 10 {
 		if err := migrateClientCertificates(ctx,tx);err!=nil{return fmt.Errorf("migration 10: %w",err)}
 	}
+	if current < 11 {
+		// Schema 11 permits explicit listener activation. Legacy records remain disabled.
+		for _,stmt:=range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (11,strftime('%Y-%m-%dT%H:%M:%fZ','now'))","PRAGMA user_version=11"} {
+			if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 11: %w",err)}
+		}
+	}
 	return tx.Commit()
 }
 

@@ -21,6 +21,7 @@ const (
 	CertificateKind = "certificate-profile"
 	TrustKind = "trust"
 	MaxDefinitions = 512
+	MaxEnabledListeners = 32
 )
 
 var (
@@ -50,6 +51,7 @@ type Storage struct {
 }
 
 type Listener struct {
+	Enabled bool `json:"enabled,omitempty"`
 	Address string `json:"address"`
 	Protocol string `json:"protocol"`
 	CertificateProfileID string `json:"certificate_profile_id,omitempty"`
@@ -118,6 +120,9 @@ func (d Definition) Validate() error {
 	return nil
 }
 
+// ValidHost admits canonical DNS names or IP literals without a port.
+func ValidHost(host string) bool {return validHost(host)}
+
 func validHost(host string) bool {
 	if addr, err := netip.ParseAddr(host); err == nil {
 		return addr.Zone() == "" && !addr.Is4In6() && !addr.IsUnspecified() && !addr.IsMulticast()
@@ -166,7 +171,7 @@ func validListener(l Listener) bool {
 	if err != nil || addr.Port() == 0 || addr.Addr().Zone() != "" || addr.Addr().Is4In6() || addr.Addr().IsMulticast() || addr.String() != l.Address { return false }
 	switch l.Protocol {
 	case "https":
-		return optionalID(l.CertificateProfileID) && optionalID(l.ClientTrustProfileID) && (l.ClientTrustProfileID == "" || l.CertificateProfileID != "")
+		return (!l.Enabled || l.CertificateProfileID != "") && optionalID(l.CertificateProfileID) && optionalID(l.ClientTrustProfileID) && (l.ClientTrustProfileID == "" || l.CertificateProfileID != "")
 	case "http":
 		// Plain service listeners are intentionally restricted to loopback.
 		return addr.Addr().IsLoopback() && l.CertificateProfileID == "" && l.ClientTrustProfileID == ""
@@ -211,6 +216,7 @@ func ValidateGraph(defs []Definition) error {
 	if len(defs) > MaxDefinitions { return ErrInvalid }
 	byID := make(map[string]Definition, len(defs))
 	var listeners []Listener
+	enabled := 0
 	type routeKey struct { listener, host, prefix string }
 	routes := make(map[routeKey]bool)
 	for _, d := range defs {
@@ -218,6 +224,7 @@ func ValidateGraph(defs []Definition) error {
 		if _, ok := byID[d.ID]; ok { return ErrConflict }
 		byID[d.ID] = d
 		if d.Listener != nil {
+			if d.Listener.Enabled { enabled++; if enabled > MaxEnabledListeners { return ErrInvalid } }
 			for _, other := range listeners {
 				if BindConflict(other, *d.Listener) { return ErrConflict }
 			}

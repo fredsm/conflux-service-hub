@@ -126,6 +126,14 @@ func(s *Store) AuthorizeClientToken(ctx context.Context,hash []byte,request secu
 	var p security.Principal
 	if len(hash)!=32||!request.Valid(){return p,security.Decision{Allowed:false,Reason:"invalid_request"},nil}
 	tx,err:=s.db.BeginTx(ctx,nil);if err!=nil{return p,security.Decision{},err};defer tx.Rollback()
+	p,decision,err:=authorizeClientTokenTx(ctx,tx,hash,request,now);if err!=nil{return security.Principal{},security.Decision{},err}
+	if err=tx.Commit();err!=nil{return security.Principal{},security.Decision{},err}
+	return p,decision,nil
+}
+
+func authorizeClientTokenTx(ctx context.Context,tx *sql.Tx,hash []byte,request security.AccessRequest,now time.Time)(security.Principal,security.Decision,error){
+	var p security.Principal
+	if len(hash)!=32||!request.Valid(){return p,security.Decision{Allowed:false,Reason:"invalid_request"},nil}
 	cred,err:=scanClientCredential(tx.QueryRowContext(ctx,"SELECT "+credentialColumns+" FROM client_credentials WHERE token_hash=?",hash))
 	if errors.Is(err,ErrNotFound){return p,security.Decision{Allowed:false,Reason:"invalid_credential"},nil};if err!=nil{return p,security.Decision{},err}
 	c,err:=clientByID(ctx,tx,cred.ClientID);if err!=nil{return p,security.Decision{},err}
@@ -141,6 +149,5 @@ func(s *Store) AuthorizeClientToken(ctx context.Context,hash []byte,request secu
 		if _,err=tx.ExecContext(ctx,"UPDATE client_credentials SET last_used_at=? WHERE id=?",now.Unix(),cred.ID);err!=nil{return security.Principal{},security.Decision{},err}
 		if _,err=tx.ExecContext(ctx,"UPDATE client_identities SET last_used_at=? WHERE id=?",now.Unix(),c.ID);err!=nil{return security.Principal{},security.Decision{},err}
 	}
-	if err=tx.Commit();err!=nil{return security.Principal{},security.Decision{},err}
 	return p,decision,nil
 }

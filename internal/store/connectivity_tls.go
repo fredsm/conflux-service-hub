@@ -45,6 +45,7 @@ type tlsValidator struct {
 	tx *sql.Tx
 	now time.Time
 	defs map[string]connectivity.Definition
+	revisions map[string]int64
 	trusts map[string]tlsTrust
 	certs map[string]tlsmaterial.CertificateInfo
 }
@@ -54,9 +55,10 @@ func newTLSValidator(ctx context.Context,v *Vault,tx *sql.Tx, replacement *conne
 	if err!=nil{return nil,err}
 	if len(records)>connectivity.MaxDefinitions{return nil,connectivity.ErrInvalid}
 	defs:=make(map[string]connectivity.Definition,len(records)+1)
-	for _,record:=range records{defs[record.Definition.ID]=record.Definition}
+	revisions:=make(map[string]int64,len(records))
+	for _,record:=range records{defs[record.Definition.ID]=record.Definition;revisions[record.Definition.ID]=record.Revision}
 	if replacement!=nil{defs[replacement.ID]=*replacement}
-	return &tlsValidator{vault:v,tx:tx,now:now,defs:defs,trusts:make(map[string]tlsTrust),certs:make(map[string]tlsmaterial.CertificateInfo)},nil
+	return &tlsValidator{vault:v,tx:tx,now:now,defs:defs,revisions:revisions,trusts:make(map[string]tlsTrust),certs:make(map[string]tlsmaterial.CertificateInfo)},nil
 }
 
 func(t *tlsValidator) trust(ctx context.Context,id string)(tlsTrust,error){

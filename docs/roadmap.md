@@ -29,3 +29,7 @@ Stage 3M–3R: [Flux management, embedded React console and native deployment ga
 Stage 4A–4C: [typed connectivity configuration, resource registry, listener and route validation, and protected management API](stage-4-connectivity.md) on schema 8. Socket binding, TLS/mTLS enforcement and live data-plane activation remain future checkpoints.
 
 Stage 4D–4F: [certificate and trust profiles, Vault-backed TLS material, validation and version-pinned rotation](stage-4-tls.md) on schema 9. No service data-plane TLS or mTLS handshake is active yet.
+
+Stage 4G–4I: [secure TLS/mTLS transport, client certificate credentials and explicit outbound egress](stage-4-transport.md) on schema 10.
+
+Stage 4J–4L: [live service listener lifecycle, route authorization, revision-safe dispatch and reconciliation](stage-4-runtime.md) on schema 11. Stage 4M–4O will add connectivity management UI, diagnostics and integration/acceptance gates.

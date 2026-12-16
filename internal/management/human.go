@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/security"
+	"github.com/fredsm/conflux-service-hub/internal/dataplane"
  "github.com/fredsm/conflux-service-hub/internal/orchestrator"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 )
@@ -16,6 +17,7 @@ import (
 const sessionCookie="__Host-conflux-session"
 
 type HumanAuth struct {
+	plane *dataplane.Manager
  orchestrator *orchestrator.Manager
  vault *store.Vault
 	db *store.Store

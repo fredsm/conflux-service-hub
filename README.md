@@ -57,3 +57,5 @@ Stage 4A–4C adds [typed connectivity configuration](docs/stage-4-connectivity.
 Stage 4D–4F adds [certificate and trust management](docs/stage-4-tls.md) on schema 9: encrypted atomic TLS keypairs, explicit CA trust, version-pinned profile validation and rotation, and metadata-only status. Service-side TLS/mTLS remains a subsequent stage.
 
 Stage 4G–4I adds [secure service transport](docs/stage-4-transport.md) on schema 10: inbound TLS/mTLS snapshots, scoped certificate identities and live policy admission, verified outbound TLS and explicit CIDR/DNS egress rules. Integration tests open test listeners; production listener lifecycle and dispatch follow in Stage 4J–4L.
+
+Stage 4J–4L adds [live service listener lifecycle, route admission and revision-safe dispatch](docs/stage-4-runtime.md) on schema 11. Listeners remain disabled until explicitly enabled; existing management/readiness sockets are protected, and unavailable Flux adapters fail closed.
