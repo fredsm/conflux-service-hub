@@ -46,17 +46,30 @@ jobs:
             echo "Unexpected non-loopback bind success"
             exit 1
           fi
-          ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-smoke.db" -listen 127.0.0.1:18443 > smoke.log 2>&1 &
+          ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-smoke.db" -listen 127.0.0.1:18443 -health-listen 127.0.0.1:18444 > smoke.log 2>&1 &
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; cat smoke.log' EXIT
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18443/healthz | grep '"status":"ok"'
-          curl --fail --silent http://127.0.0.1:18443/management/v1/system | grep '"mode":"bootstrap"'
-          curl --fail --silent http://127.0.0.1:18443/management/v1/library | grep '"available":false'
-          curl --fail --silent http://127.0.0.1:18443/management/v1/system | grep '"database":"ready"'
-          curl --fail --silent http://127.0.0.1:18443/management/v1/fluxes | grep -Fx '[]'
-          curl --fail --silent http://127.0.0.1:18443/management/v1/events | grep -Fx '[]'
+          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":4'
+          for path in system library fluxes events; do
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18443/management/v1/$path)" = 401
+          done
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18444/management/v1/system)" = 404
           kill -TERM "$pid"
           wait "$pid"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1' -keyout "$RUNNER_TEMP/conflux-tls.key" -out "$RUNNER_TEMP/conflux-tls.pem"
+          ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-smoke.db" -listen 127.0.0.1:18443 -health-listen 127.0.0.1:18444 -tls-cert "$RUNNER_TEMP/conflux-tls.pem" -tls-key "$RUNNER_TEMP/conflux-tls.key" >> smoke.log 2>&1 &
+          pid=$!
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --cacert "$RUNNER_TEMP/conflux-tls.pem" https://127.0.0.1:18443/healthz | grep '"status":"ok"'
+          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":4'
+          kill -TERM "$pid"
+          wait "$pid"
+          install -d -m 0700 "$RUNNER_TEMP/conflux-admin"
+          printf '%s\n' 'test bootstrap password' | ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-admin/db" -bootstrap-admin admin -password-stdin
+          if printf '%s\n' 'second test password' | ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-admin/db" -bootstrap-admin second -password-stdin; then
+            echo "Duplicate bootstrap succeeded"; exit 1
+          fi
+          printf '%s\n' 'test recovery password' | ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-admin/db" -recover-admin admin -password-stdin
       - uses: actions/upload-artifact@v4
         with:
           name: conflux-foundation-${{ github.sha }}

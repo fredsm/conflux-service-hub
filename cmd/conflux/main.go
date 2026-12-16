@@ -2,8 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
-	"runtime"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 	"time"
 
-	"github.com/fredsm/conflux-service-hub/internal/management"
 	"github.com/fredsm/conflux-service-hub/internal/core"
+	"github.com/fredsm/conflux-service-hub/internal/management"
+	"github.com/fredsm/conflux-service-hub/internal/schema"
 )
 
 var version = "0.0.1-dev"
@@ -24,46 +26,66 @@ var commit = "unknown"
 var buildDate = "unknown"
 
 func main() {
-	if err := run(); err != nil {
-		slog.Error("CONFLUX stopped", "error", err)
-		os.Exit(1)
-	}
+	if err := run(); err != nil { slog.Error("CONFLUX stopped","error",err);os.Exit(1) }
+}
+
+func loopback(address string) error {
+	host,_,err:=net.SplitHostPort(address)
+	if err!=nil{return err}
+	ip:=net.ParseIP(host)
+	if ip==nil||!ip.IsLoopback(){return errors.New("Stage 3C listeners must bind to a loopback IP")}
+	return nil
+}
+
+func server(handler http.Handler) *http.Server {
+	return &http.Server{Handler:handler,ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:15*time.Second,IdleTimeout:30*time.Second,MaxHeaderBytes:32<<10,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
 }
 
 func run() error {
-	addr := flag.String("listen", "127.0.0.1:8443", "loopback management address (HTTP bootstrap only)")
-	database := flag.String("database", "data/conflux.db", "local SQLite database path")
-	showVersion := flag.Bool("version", false, "print version")
-	buildInfo := flag.Bool("build-info", false, "print JSON build metadata")
+	addr:=flag.String("listen","127.0.0.1:8443","loopback management address")
+	probe:=flag.String("health-listen","127.0.0.1:8444","dedicated loopback updater probe address")
+	cert:=flag.String("tls-cert","","management TLS certificate")
+	key:=flag.String("tls-key","","management TLS private key")
+	database:=flag.String("database","data/conflux.db","local SQLite database path")
+	showVersion:=flag.Bool("version",false,"print version")
+	buildInfo:=flag.Bool("build-info",false,"print JSON build metadata")
+	schemaOnly:=flag.Bool("schema-version",false,"print database schema version")
+	bootstrap:=flag.String("bootstrap-admin","","provision first administrator locally")
+	recoverAdmin:=flag.String("recover-admin","","reset an existing administrator locally")
+	stdin:=flag.Bool("password-stdin",false,"read provisioning password from stdin")
 	flag.Parse()
-	if *buildInfo {
-		return json.NewEncoder(os.Stdout).Encode(map[string]any{"version": version, "commit": commit, "build_date": buildDate, "os": runtime.GOOS, "arch": runtime.GOARCH, "database_schema": 3, "release_format": 1})
+	if flag.NArg()!=0||(*bootstrap!=""&&*recoverAdmin!="")||(*stdin&&*bootstrap==""&&*recoverAdmin==""){return errors.New("conflicting arguments")}
+	if *buildInfo {return json.NewEncoder(os.Stdout).Encode(map[string]any{"version":version,"commit":commit,"build_date":buildDate,"os":runtime.GOOS,"arch":runtime.GOARCH,"database_schema":schema.Current,"release_format":1})}
+	if *showVersion {fmt.Println(version);return nil}
+	if *schemaOnly {fmt.Println(schema.Current);return nil}
+	if *bootstrap!=""||*recoverAdmin!="" {
+		ctx:=context.Background()
+		username:=*bootstrap;if *recoverAdmin!=""{username=*recoverAdmin}
+		if err:=localAdmin(ctx,*database,username,*recoverAdmin!="",*stdin);err!=nil{return err}
+		fmt.Println("Administrator credentials provisioned locally.")
+		return nil
 	}
-	if *showVersion { fmt.Println(version); return nil }
-	host, _, err := net.SplitHostPort(*addr)
-	if err != nil { return err }
-	ip := net.ParseIP(host)
-	if ip == nil || !ip.IsLoopback() { return errors.New("bootstrap management must bind to a loopback IP") }
-	listener, err := net.Listen("tcp", *addr)
-	if err != nil { return err }
-	defer listener.Close()
-	startup, cancelStartup := context.WithTimeout(context.Background(), 15*time.Second)
-	app, err := core.Open(startup, *database)
-	cancelStartup()
-	if err != nil { return err }
+	if err:=loopback(*addr);err!=nil{return err}
+	if err:=loopback(*probe);err!=nil{return err}
+	if (*cert=="")!=(*key==""){return errors.New("TLS certificate and key must be supplied together")}
+	l,err:=net.Listen("tcp",*addr);if err!=nil{return err};defer l.Close()
+	pl,err:=net.Listen("tcp",*probe);if err!=nil{return err};defer pl.Close()
+	// Validate TLS before any database migrations.
+	var pair tls.Certificate
+	if *cert!="" {pair,err=tls.LoadX509KeyPair(*cert,*key);if err!=nil{return err}}
+	startup,cancelStartup:=context.WithTimeout(context.Background(),15*time.Second)
+	app,err:=core.Open(startup,*database);cancelStartup();if err!=nil{return err}
 	defer app.Close()
-	server := &http.Server{Handler: management.HandlerWithCore(version, app.Store.Health, app.Library.Catalog, app.Orchestrator.List, app.Orchestrator.Events), ReadHeaderTimeout: 5*time.Second, ReadTimeout: 15*time.Second, WriteTimeout: 15*time.Second, IdleTimeout: 30*time.Second, MaxHeaderBytes: 32<<10}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	done := make(chan error, 1)
-	go func(){ done <- server.Serve(listener) }()
-	slog.Info("CONFLUX bootstrap ready", "address", listener.Addr().String(), "version", version)
-	select {
-	case err := <-done:
-		if errors.Is(err, http.ErrServerClosed) { return nil }; return err
-	case <-ctx.Done():
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return server.Shutdown(shutdown)
-	}
+	managementServer:=server(management.HandlerWithCore(version,app.Store.Health,app.Library.Catalog,app.Orchestrator.List,app.Orchestrator.Events))
+	probeServer:=server(management.ProbeHandler(version,app.Store.Health))
+	if *cert!=""{managementServer.TLSConfig.Certificates=[]tls.Certificate{pair}}
+	ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
+	done:=make(chan error,2)
+	go func(){if *cert!=""{done<-managementServer.ServeTLS(l,"","")}else{done<-managementServer.Serve(l)}}()
+	go func(){done<-probeServer.Serve(pl)}()
+	slog.Info("CONFLUX bootstrap ready","address",l.Addr().String(),"health_address",pl.Addr().String(),"version",version)
+	var result error
+	select{case result=<-done:if errors.Is(result,http.ErrServerClosed){result=nil};case <-ctx.Done():}
+	shutdown,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
+	return errors.Join(result,managementServer.Shutdown(shutdown),probeServer.Shutdown(shutdown))
 }

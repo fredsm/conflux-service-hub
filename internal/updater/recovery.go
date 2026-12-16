@@ -1,5 +1,5 @@
 package updater
-import("context";"encoding/json";"fmt";"os";"path/filepath";"syscall")
+import("context";"encoding/json";"fmt";"os";"path/filepath";"syscall";dbschema "github.com/fredsm/conflux-service-hub/internal/schema")
 func Recover(ctx context.Context,root,state,database string,svc Service)error{
  lock,e:=os.OpenFile(filepath.Join(root,".update.lock"),os.O_CREATE|os.O_RDWR,0600);if e!=nil{return e};defer lock.Close()
  if e=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{return e};defer syscall.Flock(int(lock.Fd()),syscall.LOCK_UN)
@@ -16,10 +16,16 @@ func rollback(ctx context.Context,root,database,p string,t Transaction,svc Servi
  current,e:=currentVersion(root);if e!=nil{return e}
  if current!=t.Previous&&current!=t.Next{return fmt.Errorf("unexpected active release; manual recovery required")}
  if e=svc.Stop(ctx);e!=nil{return e}
- schema,e:=inspectStopped(ctx,database,filepath.Dir(p));if e!=nil||schema!=3{return fmt.Errorf("database requires manual recovery")}
+ schema,e:=inspectStopped(ctx,database,filepath.Dir(p))
+ if e!=nil||!dbschema.Supported(schema){return fmt.Errorf("database requires manual recovery")}
+ expected:=t.PreviousSchema
+ if expected==0 {
+  if t.NextSchema==0 {expected=dbschema.Legacy} else if current==t.Previous&&(t.Phase=="stopping"||t.Phase=="backup"){expected=schema}
+ }
+ if schema!=expected{return fmt.Errorf("database schema changed from %d to %d; service stopped, preserve live database and backup for manual recovery",expected,schema)}
  t.Phase="rollback";if e=saveTransaction(p,t);e!=nil{return e}
  if e=switchRelease(root,t.Previous);e!=nil{return e}
  if e=svc.Start(ctx);e!=nil{return e}
- if e=svc.Healthy(ctx,t.Previous);e!=nil{return e}
+ if e=healthySchema(ctx,svc,t.Previous,expected);e!=nil{return e}
  t.Phase="rolled-back";return saveTransaction(p,t)
 }

@@ -11,10 +11,12 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/schema"
+
 	_ "modernc.org/sqlite"
 )
 
-const SchemaVersion = 3
+const SchemaVersion = schema.Current
 
 type Store struct {
 	db *sql.DB
@@ -31,6 +33,14 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return nil, err
+	}
+	// Reject symlinks and exposed files in the trusted local state directory.
+	if info, err := os.Lstat(path); err == nil {
+		if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+			return nil, errors.New("database must be a private regular file")
+		}
+	} else if !os.IsNotExist(err) {
 		return nil, err
 	}
 	// Pre-create the file with restrictive permissions before SQLite opens it.
@@ -121,6 +131,13 @@ func (s *Store) migrate(ctx context.Context) error {
 			"PRAGMA user_version = 3",
 		} {
 			if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 3: %w",err)}
+		}
+	}
+	if current < 4 {
+		for _, stmt := range securitySchema {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration 4: %w", err)
+			}
 		}
 	}
 	return tx.Commit()

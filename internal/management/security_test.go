@@ -2,6 +2,8 @@ package management
 
 import (
 	"encoding/json"
+ "context"
+ "github.com/fredsm/conflux-service-hub/internal/security"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -30,12 +32,12 @@ func TestBootstrapConcurrentReads(t *testing.T) {
 			defer wg.Done()
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/management/v1/system", nil))
-			var body map[string]string
+			var body map[string]any
 			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 				t.Error(err)
 				return
 			}
-			if w.Code != http.StatusOK || body["mode"] != "bootstrap" || body["version"] != "test" {
+			if w.Code != http.StatusUnauthorized || body["error"] == nil || w.Header().Get("X-Request-ID")=="" {
 				t.Errorf("unexpected system response: %d %v", w.Code, body)
 			}
 		}()
@@ -60,5 +62,27 @@ func TestBootstrapRejectsUnknownAndMutationRoutes(t *testing.T) {
 		if w.Code != tc.want {
 			t.Errorf("%s %s: got %d, want %d", tc.method, tc.path, w.Code, tc.want)
 		}
+	}
+}
+
+type permitSystem struct{}
+func (permitSystem) Allow(_ context.Context,p security.Principal,permission security.Permission) bool {
+	return p.Kind==security.Human&&p.ID=="test-admin"&&permission==security.SystemRead
+}
+func TestExplicitPermissionRequired(t *testing.T) {
+	auth:=func(r *http.Request)(security.Principal,bool){
+		return security.Principal{Kind:security.Kind(r.Header.Get("Test-Kind")),ID:"test-admin"},true
+	}
+	h:=HandlerWithSecurity("test",func(context.Context)error{return nil},nil,nil,auth,permitSystem{})
+	for _,tc:=range []struct{kind,path string;status int}{
+		{"human","/management/v1/system",200},
+		{"human","/management/v1/library",403},
+		{"client","/management/v1/system",403},
+		{"flux","/management/v1/system",403},
+		{"","/management/v1/system",401},
+	}{
+		r:=httptest.NewRequest("GET",tc.path,nil);r.Header.Set("Test-Kind",tc.kind)
+		w:=httptest.NewRecorder();h.ServeHTTP(w,r)
+		if w.Code!=tc.status{t.Fatalf("%+v: %d %s",tc,w.Code,w.Body.String())}
 	}
 }

@@ -27,7 +27,9 @@ installation. A partial installation requires administrator inspection before re
 - Logs: systemd journal.
 
 The application runs as the non-root conflux account. Management remains
-loopback-only HTTP until authenticated management is implemented. Do not expose
+loopback-only; optional HTTPS is available in 3C, but authenticated management
+is not yet implemented. The dedicated updater probe is loopback port 8444.
+See [Stage 3 management](stage-3-management.md) for local administrator setup. Do not expose
 it through a public proxy. LXC sandbox compatibility must be tested on a real
 container; do not disable isolation automatically if startup fails.
 

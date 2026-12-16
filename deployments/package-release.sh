@@ -18,14 +18,15 @@ for arch in amd64 arm64; do
   cp deployments/systemd/conflux.service "$work/$arch/deployments/systemd/"
   tar -C "$work/$arch" -czf "$out/conflux-$version-linux-$arch.tar.gz" conflux conflux-updater deployments
 done
-python3 - "$out" "$version" "$commit" "$date" <<'PY'
+schema=$(go run ./cmd/conflux -schema-version)
+python3 - "$out" "$version" "$commit" "$date" "$schema" <<'PY'
 import hashlib, json, pathlib, sys
-out, version, commit, date = sys.argv[1:]
+out, version, commit, date, schema = sys.argv[1:]
 root = pathlib.Path(out)
 assets = []
 for arch in ("amd64", "arm64"):
     name = f"conflux-{version}-linux-{arch}.tar.gz"
     data = (root / name).read_bytes()
     assets.append(dict(name=name, os="linux", arch=arch, size=len(data), sha256=hashlib.sha256(data).hexdigest()))
-(root / "manifest.json").write_text(json.dumps(dict(format=1, version=version, commit=commit, build_date=date, database_schema=3, assets=assets), indent=2) + "\n")
+(root / "manifest.json").write_text(json.dumps(dict(format=1, version=version, commit=commit, build_date=date, database_schema=int(schema), assets=assets), indent=2) + "\n")
 PY

@@ -11,8 +11,11 @@ Run conflux-updater -stage to download and stage its application binary.
 Staging leaves the current symlink and running service unchanged. Activation
 uses the guarded transaction and explicit recovery described in update-recovery.md.
 
-Only schema 3 and release format 1 are accepted for now. Downloads are bounded
-but currently buffered in memory. No automatic updater replacement or cross-schema upgrade is implemented yet.
+Release format 1 and database schemas 3 and 4 are accepted by the Stage 3C
+updater. Downloads are bounded but currently buffered in memory. No automatic
+updater replacement is implemented. Schema 3 → 4 activation requires the
+compatible updater; it verifies a stopped backup and previews migration on a
+disposable copy before switching the release. Downgrades are rejected.
 The root installation directories and trusted key must not be writable by the
 application account.
 
@@ -39,3 +42,24 @@ The offline path does not contact GitHub. Previously staged binaries can be
 reused only when they match a freshly verified package. A different binary
 under an existing version is rejected. Initial extraction accepts only
 known archive members. Stage and activation do not replace the updater.
+
+
+## Stage 2 to Stage 3 bridge
+
+The old Stage 2 updater intentionally rejects a schema-4 manifest. Before
+attempting Stage 3 activation, independently obtain the newer updater from
+a trusted, verified build or package. Do not bypass signature verification or
+install an updater directly from an unverified archive. With no interrupted
+transaction pending, a root administrator can replace the updater executable
+with the trusted compatible version (root:root, mode 0755), using the existing
+update lock and an atomic rename on the same filesystem. The application,
+database and service unit remain unchanged. Then verify/stage/activate the
+signed Stage 3 release with the upgraded updater as above.
+
+The new updater defaults to the private probe at 127.0.0.1:8444 and can verify
+the existing schema-3 server through its legacy loopback endpoint on port 8443.
+For custom addresses use -health-address and -legacy-health-address respectively.
+The Stage 3 service automatically opens its dedicated probe using the default
+when the existing Stage 2 systemd unit starts the new application.
+After the schema changes, a failed activation is left stopped for manual
+recovery instead of silently overwriting the live database. See recovery.

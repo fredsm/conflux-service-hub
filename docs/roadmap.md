@@ -19,3 +19,5 @@ Stages are implementation gates, not claims of completion.
 | 13 | Load testing, diagnostics, maintenance and hardening | Benchmark, recovery and security review |
 
 CI gates: formatting, build, tests, race detection, vet; add fuzzing, dependency vulnerability scans, integration and release verification as modules arrive. No production claim until security and deployment gates pass.
+
+Stage 3 checkpoints: 3A–3C security contracts, schema migration, local bootstrap and management API; 3D–3F users, sessions, permissions and audit; 3G–3I client identity, credentials and policy; 3J–3L Vault; 3M–3O Flux management and React UI; 3P–3R security UI, administration and deployment gates.

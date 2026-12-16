@@ -1,6 +1,6 @@
 # Bootstrap development
 
-Go 1.23 or newer is required for the initial dependency-free scaffold. Review and pin a supported Go toolchain before production releases.
+Go 1.23 or newer is required for the scaffold. Review and pin a supported Go toolchain before production releases.
 
 Run:
 ```sh
@@ -12,4 +12,6 @@ Open http://127.0.0.1:8443/ locally. This port is plain HTTP in bootstrap mode, 
 
 The stable branch is main; code development is dev. Release packaging and authenticated remote management are subsequent milestones.
 
-Stage 1D–1G: schema 2 adds the Flux registry. GET /management/v1/fluxes returns desired and observed state. The production bootstrap registers no executable capabilities yet; lifecycle tests inject a fake factory. No management mutations are exposed before authentication.
+Stage 1D–1G: schema 2 adds the Flux registry. GET /management/v1/fluxes returns desired and observed state once authentication and permission enforcement are enabled. The production bootstrap registers no executable capabilities yet; lifecycle tests inject a fake factory. No management mutations are exposed before authentication.
+
+Stage 3A–3C: management is locked pending authentication, with optional loopback HTTPS, a separate readiness endpoint on 8444, schema 4 and local administrator provisioning. See [management foundation](stage-3-management.md).

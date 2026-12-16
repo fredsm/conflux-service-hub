@@ -5,7 +5,13 @@ set -euo pipefail
 [[ ! -e /opt/conflux/current && ! -e /etc/systemd/system/conflux.service ]] || { echo "Refusing to test on an existing installation"; exit 1; }
 work=$(mktemp -d)
 trap 'sudo systemctl stop conflux.service || true; sudo journalctl -u conflux.service --no-pager -n 80 || true; sudo rm -rf -- "$work"' EXIT
-go build -trimpath -ldflags '-X main.version=v0.1.0' -o "$work/conflux" ./cmd/conflux
+if [[ $# == 1 ]]; then
+  (cd "$1"; go mod tidy; go build -trimpath -ldflags '-X main.version=v0.1.0' -o "$work/conflux" ./cmd/conflux)
+  source_schema=3
+else
+  go build -trimpath -ldflags '-X main.version=v0.1.0' -o "$work/conflux" ./cmd/conflux
+  source_schema=$("$work/conflux" -schema-version)
+fi
 go build -trimpath -ldflags '-X main.version=v0.2.0' -o "$work/candidate" ./cmd/conflux
 go build -trimpath -o "$work/conflux-updater" ./cmd/conflux-updater
 openssl genpkey -algorithm ED25519 -out "$work/private.pem"
@@ -19,28 +25,47 @@ bundle() {
     cp deployments/install.sh deployments/conflux.env "$dir/payload/deployments/"
     cp deployments/systemd/conflux.service "$dir/payload/deployments/systemd/"
     tar -C "$dir/payload" -czf "$dir/conflux-$version-linux-$arch.tar.gz" conflux conflux-updater deployments
-    python3 - "$dir" "$version" "$arch" <<'PY'
+    local schema
+    schema=${3:-}
+    if [[ -z $schema ]]; then schema=$("$binary" -schema-version); fi
+    python3 - "$dir" "$version" "$arch" "$schema" <<'PY'
 import sys,json,hashlib,pathlib
-d,v,a=sys.argv[1:]
+d,v,a,schema=sys.argv[1:]
 p=pathlib.Path(d)/f"conflux-{v}-linux-{a}.tar.gz"
-(pathlib.Path(d)/"manifest.json").write_text(json.dumps(dict(format=1,version=v,database_schema=3,assets=[dict(name=p.name,os="linux",arch=a,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())])))
+(pathlib.Path(d)/"manifest.json").write_text(json.dumps(dict(format=1,version=v,database_schema=int(schema),assets=[dict(name=p.name,os="linux",arch=a,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())])))
 PY
     openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$dir/manifest.json" -out "$dir/manifest.sig"
 }
-bundle v0.1.0 "$work/conflux"
+bundle v0.1.0 "$work/conflux" "$source_schema"
 sudo "$work/conflux-updater" -key "$work/public.pem" -offline "$work/v0.1.0" -prepare-install "$work/verified"
 sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater"
 sudo install -m 0644 "$work/public.pem" /etc/conflux/release-public.pem
 sudo systemctl start conflux
 health() {
-  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8443/management/v1/system | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["database"]=="ready",d' "$1"
+  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==4,d' "$1"
 }
-health v0.1.0
+source_health() {
+  if [[ $source_schema == 3 ]]; then
+    curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8443/management/v1/system | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="v0.1.0" and d["database"]=="ready",d'
+  else
+    health v0.1.0
+  fi
+}
+source_health
+sudo systemctl stop conflux
+sudo -u conflux python3 -c 'import sqlite3; c=sqlite3.connect("/var/lib/conflux/conflux.db"); c.execute("INSERT INTO platform_settings VALUES (?,?)",("native-check","retained")); c.commit(); c.close()'
+sudo systemctl start conflux
+source_health
 updater=/opt/conflux/updater/conflux-updater
 bundle v0.2.0 "$work/candidate"
 sudo "$updater" -offline "$work/v0.2.0" -stage
-health v0.1.0
+source_health
 sudo "$updater" -offline "$work/v0.2.0" -activate
+health v0.2.0
+test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8443/management/v1/system)" = 401
+sudo systemctl stop conflux
+sudo -u conflux python3 -c 'import sqlite3; c=sqlite3.connect("/var/lib/conflux/conflux.db"); assert c.execute("SELECT value FROM platform_settings WHERE key=?",("native-check",)).fetchone()==("retained",); c.close()'
+sudo systemctl start conflux
 health v0.2.0
 # Valid signed package whose binary reports the wrong version: health gate must roll back.
 bundle v0.3.0 "$work/candidate"

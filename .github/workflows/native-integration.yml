@@ -8,13 +8,18 @@ permissions:
 jobs:
   native:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: 73c60ce8b31129b89cd9cdba470b5ec2da4db84a
+          path: stage2-baseline
+          persist-credentials: false
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25.x'
           cache: false
       - run: go mod tidy && go mod verify
       - name: Native installation, offline upgrade and rollback
-        run: bash deployments/test-native.sh
+        run: bash deployments/test-native.sh "$GITHUB_WORKSPACE/stage2-baseline"

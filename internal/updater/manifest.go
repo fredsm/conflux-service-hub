@@ -11,6 +11,7 @@ import (
  "fmt"
  "regexp"
  "runtime"
+ "github.com/fredsm/conflux-service-hub/internal/schema"
 )
 
 const MaxPackage = 256 << 20
@@ -40,7 +41,7 @@ func Verify(raw, sig, publicPEM []byte) (Manifest, Asset, error) {
  pub, ok := key.(ed25519.PublicKey)
  if !ok || !ed25519.Verify(pub,raw,sig) { return m,a,errors.New("invalid manifest signature") }
  if err := json.Unmarshal(raw,&m); err != nil { return m,a,err }
- if m.Format != 1 || m.Schema != 3 || len(m.Version)>80 || !versionPattern.MatchString(m.Version) { return m,a,errors.New("unsupported manifest") }
+ if m.Format != 1 || !schema.Supported(m.Schema) || len(m.Version)>80 || !versionPattern.MatchString(m.Version) { return m,a,errors.New("unsupported manifest") }
  found := false
  for _, item := range m.Assets {
   if item.OS != runtime.GOOS || item.Arch != runtime.GOARCH { continue }

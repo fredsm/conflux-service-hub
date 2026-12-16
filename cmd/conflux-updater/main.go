@@ -18,7 +18,8 @@ func run()error{
  history:=flag.Bool("history",false,"show local update history as JSON")
  offline:=flag.String("offline","","directory containing signed manifest and package")
  prepare:=flag.String("prepare-install","","extract a verified full installation into a new directory")
- listen:=flag.String("health-address","127.0.0.1:8443","loopback management address")
+ listen:=flag.String("health-address","127.0.0.1:8444","dedicated loopback updater address")
+ legacy:=flag.String("legacy-health-address","127.0.0.1:8443","schema 3 loopback probe address")
  flag.Parse()
  modes:=0
  for _,v:=range []bool{*stage,*activate,*recoverUpdate,*history,*prepare!=""}{if v{modes++}}
@@ -32,7 +33,7 @@ func run()error{
   h,err:=updater.ReadHistory(root,state);if err!=nil{return err}
   enc:=json.NewEncoder(os.Stdout);enc.SetIndent("","  ");return enc.Encode(h)
  }
- svc,err:=updater.NewSystemd(*listen);if err!=nil{return err}
+ svc,err:=updater.NewSystemdWithLegacy(*listen,*legacy);if err!=nil{return err}
  if *recoverUpdate{return updater.Recover(ctx,root,state,database,svc)}
  pub,err:=os.ReadFile(*key);if err!=nil{return err}
  var m updater.Manifest;var a updater.Asset;var data []byte
@@ -54,7 +55,7 @@ func run()error{
  if *prepare!=""{return updater.PrepareInstall(*prepare,a,data)}
  if !*stage && !*activate{return nil}
  if err=updater.StageVerified(root,m,a,data);err!=nil{return err}
- if *activate{return updater.Activate(ctx,root,state,database,m.Version,svc)}
+ if *activate{return updater.ActivateSchema(ctx,root,state,database,m.Version,m.Schema,svc)}
  return nil
 }
 func main(){if err:=run();err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}}

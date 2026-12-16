@@ -9,7 +9,7 @@ func TestInterruptedRecoveryAndHistory(t *testing.T){
  }
  if e:=switchRelease(root,"v1.1.0");e!=nil{t.Fatal(e)}
  db:=filepath.Join(state,"live.db");s,e:=store.Open(ctx,db);if e!=nil{t.Fatal(e)};if e=s.Close();e!=nil{t.Fatal(e)}
- tx:=Transaction{Previous:"v1.0.0",Next:"v1.1.0",Phase:"starting",Backup:filepath.Join(state,"backups","sample.db")}
+ tx:=Transaction{Previous:"v1.0.0",Next:"v1.1.0",Phase:"starting",PreviousSchema:store.SchemaVersion,NextSchema:store.SchemaVersion,Backup:filepath.Join(state,"backups","sample.db")}
  if e=saveTransaction(filepath.Join(state,"transaction.json"),tx);e!=nil{t.Fatal(e)}
  h,e:=ReadHistory(root,state);if e!=nil||h.Pending==nil{t.Fatalf("missing transaction: %v",e)}
  if e=Recover(ctx,root,state,db,fakeService{});e!=nil{t.Fatal(e)}

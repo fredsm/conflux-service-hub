@@ -1,75 +1,154 @@
-// Package management exposes the read-only bootstrap management surface.
+// Package management owns the HTTP management plane, separate from service listeners.
 package management
 
 import (
-	"embed"
 	"context"
+	"crypto/rand"
+	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
+	"time"
+
+	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
-	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
+	"github.com/fredsm/conflux-service-hub/internal/schema"
+	"github.com/fredsm/conflux-service-hub/internal/security"
 )
 
 //go:embed index.html
 var ui embed.FS
 
-func Handler(version string) http.Handler {
-	return HandlerWithDatabase(version, nil)
-}
+type Authenticate func(*http.Request) (security.Principal, bool)
 
+func Handler(version string) http.Handler { return HandlerWithDatabase(version, nil) }
 func HandlerWithDatabase(version string, health func(context.Context) error) http.Handler {
-	return HandlerWithCore(version,health,flux.Library,nil)
+	return HandlerWithCore(version, health, flux.Library, nil)
 }
 
-func HandlerWithCore(version string, health func(context.Context) error, catalog func() []flux.Capability, list func(context.Context)([]orchestrator.View,error), journals ...*diagnostics.Journal) http.Handler {
+func HandlerWithCore(version string, health func(context.Context) error, catalog func() []flux.Capability, list func(context.Context) ([]orchestrator.View,error), journals ...*diagnostics.Journal) http.Handler {
+	return HandlerWithSecurity(version, health, catalog, list, nil, nil, journals...)
+}
+
+// HandlerWithSecurity denies requests unless both authentication and a specific
+// permission are provided. Stage 3C deliberately installs neither.
+func HandlerWithSecurity(version string, health func(context.Context) error, catalog func() []flux.Capability, list func(context.Context) ([]orchestrator.View,error), authenticate Authenticate, authorize security.Authorizer, journals ...*diagnostics.Journal) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /management/v1/events",func(w http.ResponseWriter,r *http.Request){
-		if len(journals)==0 || journals[0]==nil {http.Error(w,"events unavailable",http.StatusServiceUnavailable);return}
+	protect := func(permission security.Permission, fn http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if authenticate == nil {
+				writeError(w,r,http.StatusUnauthorized,"authentication_required")
+				return
+			}
+			p, ok := authenticate(r)
+			if !ok || !p.Valid() {
+				writeError(w,r,http.StatusUnauthorized,"authentication_required")
+				return
+			}
+			if authorize == nil || !authorize.Allow(r.Context(), p, permission) {
+				writeError(w,r,http.StatusForbidden,"permission_denied")
+				return
+			}
+			fn(w,r.WithContext(security.WithPrincipal(r.Context(),p)))
+		}
+	}
+	mux.HandleFunc("GET /management/v1/events", protect(security.EventsRead, func(w http.ResponseWriter,r *http.Request) {
+		if len(journals)==0 || journals[0]==nil {writeError(w,r,503,"events_unavailable");return}
 		writeJSON(w,journals[0].Snapshot())
-	})
-	mux.HandleFunc("GET /management/v1/fluxes",func(w http.ResponseWriter,r *http.Request){
-		if list==nil {http.Error(w,"registry unavailable",http.StatusServiceUnavailable);return}
+	}))
+	mux.HandleFunc("GET /management/v1/fluxes", protect(security.FluxRead,func(w http.ResponseWriter,r *http.Request) {
+		if list==nil {writeError(w,r,503,"registry_unavailable");return}
 		views,err:=list(r.Context())
-		if err!=nil {http.Error(w,"registry unavailable",http.StatusServiceUnavailable);return}
-		writeJSON(w,views)
+		if err!=nil {writeError(w,r,503,"registry_unavailable");return}
+		// Runtime detail text is not a public contract; external runtime
+		// adapters may eventually return sensitive errors or payloads.
+		safe:=append(make([]orchestrator.View,0,len(views)),views...)
+		for i:=range safe{safe[i].Observed.Detail=""}
+		writeJSON(w,safe)
+	}))
+	mux.HandleFunc("GET /healthz", healthEndpoint(health))
+	mux.HandleFunc("GET /management/v1/system", protect(security.SystemRead,func(w http.ResponseWriter,r *http.Request) {
+		database := "unavailable"
+		if health != nil && health(r.Context()) == nil { database = "ready" }
+		writeJSON(w,map[string]string{"name":"CONFLUX","version":version,"mode":"bootstrap","database":database})
+	}))
+	mux.HandleFunc("GET /management/v1/library", protect(security.LibraryRead,func(w http.ResponseWriter,r *http.Request) {
+		if catalog == nil {writeError(w,r,503,"library_unavailable");return}
+		writeJSON(w,catalog())
+	}))
+	mux.HandleFunc("GET /{$}",func(w http.ResponseWriter,r *http.Request) {
+		b,err:=ui.ReadFile("index.html")
+		if err!=nil {writeError(w,r,500,"ui_unavailable");return}
+		w.Header().Set("Content-Type","text/html; charset=utf-8")
+		_,_=w.Write(b)
 	})
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		if health != nil && health(r.Context()) != nil {
-			w.Header().Set("Content-Type", "application/json")
+	return middleware(mux)
+}
+
+// ProbeHandler is served only by the separate loopback updater listener.
+func ProbeHandler(version string, health func(context.Context) error) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz",healthEndpoint(health))
+	mux.HandleFunc("GET /internal/ready",func(w http.ResponseWriter,r *http.Request) {
+		if health == nil || health(r.Context()) != nil {writeError(w,r,503,"not_ready");return}
+		writeJSON(w,map[string]any{"status":"ok","version":version,"database_schema":schema.Current})
+	})
+	return middleware(mux)
+}
+
+func healthEndpoint(health func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter,r *http.Request) {
+		if health==nil || health(r.Context())!=nil {
+			w.Header().Set("Content-Type","application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
-			writeJSON(w, map[string]string{"status":"unavailable"})
+			writeJSON(w,map[string]string{"status":"unavailable"})
 			return
 		}
-		writeJSON(w, map[string]string{"status":"ok"})
-	})
-	mux.HandleFunc("GET /management/v1/system", func(w http.ResponseWriter, r *http.Request) {
-		database := "not initialized"
-		if health != nil {
-			database = "ready"
-			if health(r.Context()) != nil { database = "unavailable" }
+		writeJSON(w,map[string]string{"status":"ok"})
+	}
+}
+
+func middleware(mux *http.ServeMux) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request) {
+		w.Header().Set("X-Content-Type-Options","nosniff")
+		w.Header().Set("X-Frame-Options","DENY")
+		w.Header().Set("Cache-Control","no-store")
+		w.Header().Set("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Referrer-Policy","no-referrer")
+		if r.TLS != nil {w.Header().Set("Strict-Transport-Security","max-age=31536000")}
+		var id [16]byte
+		if _,err:=rand.Read(id[:]);err!=nil {writeError(w,r,503,"request_unavailable");return}
+		w.Header().Set("X-Request-ID",hex.EncodeToString(id[:]))
+		r.Body=http.MaxBytesReader(w,r.Body,1<<20)
+		ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second)
+		defer cancel()
+		r=r.WithContext(ctx)
+		_,pattern:=mux.Handler(r)
+		if pattern=="" {
+			// Preserve ServeMux's method/Allow handling, but use the stable
+			// error envelope instead of exposing unstructured error text.
+			methods:=[]string{"GET","POST","PUT","PATCH","DELETE"}
+			for _,method:=range methods {
+				probe:=r.Clone(ctx);probe.Method=method
+				if _,p:=mux.Handler(probe);p!="" {
+					allow:=method;if method=="GET"{allow="GET, HEAD"}
+					w.Header().Set("Allow",allow)
+					writeError(w,r,405,"method_not_allowed");return
+				}
+			}
+			writeError(w,r,404,"not_found");return
 		}
-		writeJSON(w, map[string]string{"name":"CONFLUX","version":version,"mode":"bootstrap","database":database})
-	})
-	mux.HandleFunc("GET /management/v1/library", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, catalog())
-	})
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		b, err := ui.ReadFile("index.html")
-		if err != nil { http.Error(w, "UI unavailable", 500); return }
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(b)
-	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
 		mux.ServeHTTP(w,r)
 	})
 }
 
-func writeJSON(w http.ResponseWriter, value any) {
-	w.Header().Set("Content-Type", "application/json")
+func writeError(w http.ResponseWriter,r *http.Request,status int,code string) {
+	w.Header().Set("Content-Type","application/json")
+	w.WriteHeader(status)
+	writeJSON(w,map[string]any{"error":map[string]string{"code":code,"request_id":w.Header().Get("X-Request-ID")}})
+}
+func writeJSON(w http.ResponseWriter,value any) {
+	w.Header().Set("Content-Type","application/json")
 	_ = json.NewEncoder(w).Encode(value)
 }
