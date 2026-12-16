@@ -19,7 +19,7 @@ var securitySchema = []string{
 	"CREATE TABLE client_identities (id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))",
 	"CREATE TABLE client_credentials (id TEXT PRIMARY KEY, client_id TEXT NOT NULL REFERENCES client_identities(id), token_hash BLOB NOT NULL UNIQUE, expires_at TEXT, revoked_at TEXT)",
 	"CREATE TABLE access_policies (id TEXT PRIMARY KEY, definition BLOB NOT NULL, revision INTEGER NOT NULL CHECK(revision > 0))",
-	"CREATE TABLE vault_records (id TEXT PRIMARY KEY, version INTEGER NOT NULL CHECK(version > 0), key_version INTEGER NOT NULL CHECK(key_version > 0), nonce BLOB NOT NULL, ciphertext BLOB NOT NULL, PRIMARY KEY(id,version))",
+	"CREATE TABLE vault_records (id TEXT NOT NULL, version INTEGER NOT NULL CHECK(version > 0), key_version INTEGER NOT NULL CHECK(key_version > 0), nonce BLOB NOT NULL, ciphertext BLOB NOT NULL, PRIMARY KEY(id,version))",
 	"CREATE TABLE audit_events (id INTEGER PRIMARY KEY, occurred_at TEXT NOT NULL, actor_kind TEXT NOT NULL, actor_id TEXT NOT NULL, action TEXT NOT NULL, target_id TEXT NOT NULL, outcome TEXT NOT NULL)",
 	"INSERT INTO schema_migrations (version, applied_at) VALUES (4, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
 	"PRAGMA user_version = 4",

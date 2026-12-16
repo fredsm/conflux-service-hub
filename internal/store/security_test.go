@@ -50,3 +50,26 @@ func TestAdminBootstrapAndRecovery(t *testing.T) {
 	if e=s.db.QueryRow("SELECT count(*) FROM sessions").Scan(&count);e!=nil||count!=0{t.Fatal("session not revoked")}
 	if e=s.db.QueryRow("SELECT count(*) FROM audit_events").Scan(&count);e!=nil||count!=2{t.Fatalf("audit count %d %v",count,e)}
 }
+
+
+// Versions of one Vault record must coexist while each record/version pair
+// is unique. The schema deliberately uses a composite primary key.
+func TestVaultRecordVersionIdentity(t *testing.T) {
+	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "vault.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	const insert = "INSERT INTO vault_records (id,version,key_version,nonce,ciphertext) VALUES (?,?,1,?,?)"
+	for _, version := range []int{1, 2} {
+		if _, err := s.db.Exec(insert, "record", version, []byte("nonce"), []byte("ciphertext")); err != nil {
+			t.Fatalf("insert version %d: %v", version, err)
+		}
+	}
+	if _, err := s.db.Exec(insert, "record", 1, []byte("nonce"), []byte("ciphertext")); err == nil {
+		t.Fatal("duplicate record version accepted")
+	}
+	if _, err := s.db.Exec(insert, nil, 1, []byte("nonce"), []byte("ciphertext")); err == nil {
+		t.Fatal("null record ID accepted")
+	}
+}
