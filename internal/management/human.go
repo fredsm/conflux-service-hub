@@ -120,7 +120,7 @@ func(h *HumanAuth) storeError(w http.ResponseWriter,r *http.Request,err error,ac
 		writeError(w,r,403,"reauthentication_required")
 	case errors.Is(err,store.ErrNotFound):
 		writeError(w,r,404,"not_found")
-	case errors.Is(err,store.ErrConflict):
+	case errors.Is(err,store.ErrUserConflict):
 		writeError(w,r,409,"conflict")
 	case errors.Is(err,store.ErrSessionLimit):
 		writeError(w,r,409,"session_limit")

@@ -35,7 +35,7 @@ func TestHumanLifecyclePermissionsAndSessions(t *testing.T){
 	if _,e:=s.CreateUser(ctx,viewer,"bad","bad",security.Viewer,"hash",now);!errors.Is(e,ErrDenied){t.Fatalf("viewer created user: %v",e)}
 	if _,e:=s.CreateUser(ctx,sec,"bad","bad",security.Administrator,"hash",now);!errors.Is(e,ErrDenied){t.Fatalf("security admin escalated: %v",e)}
 	disabled:=false
-	if _,e:=s.UpdateUser(ctx,admin,"admin-id",UserUpdate{Enabled:&disabled},now);!errors.Is(e,ErrConflict){t.Fatalf("last admin disabled: %v",e)}
+	if _,e:=s.UpdateUser(ctx,admin,"admin-id",UserUpdate{Enabled:&disabled},now);!errors.Is(e,ErrUserConflict){t.Fatalf("last admin disabled: %v",e)}
 	if _,e:=s.UpdateUser(ctx,sec,"admin-id",UserUpdate{Enabled:&disabled},now);!errors.Is(e,ErrDenied){t.Fatalf("security admin disabled administrator: %v",e)}
 	adminRole:=security.Administrator
 	if _,e:=s.UpdateUser(ctx,sec,"viewer",UserUpdate{Role:&adminRole},now);!errors.Is(e,ErrDenied){t.Fatalf("role escalation: %v",e)}

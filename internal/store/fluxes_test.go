@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -12,11 +14,19 @@ import (
 func TestUpgradeFromSchemaOne(t *testing.T){
 	ctx:=context.Background()
 	path:=filepath.Join(t.TempDir(),"conflux.db")
-	s,err:=Open(ctx,path)
+	// Build a genuine schema-1 fixture rather than opening the latest schema
+	// and deleting newer tables. This stays valid as migrations are added.
+	if err:=os.WriteFile(path,nil,0600);err!=nil{t.Fatal(err)}
+	legacy,err:=sql.Open("sqlite",path)
 	if err!=nil{t.Fatal(err)}
-	if _,err=s.db.Exec("DROP TABLE flux_revisions; DROP TABLE flux_drafts; DROP TABLE resources; DROP TABLE fluxes; DELETE FROM schema_migrations WHERE version>=2; PRAGMA user_version=1; INSERT INTO platform_settings VALUES ('old','value')");err!=nil{t.Fatal(err)}
-	if err=s.Close();err!=nil{t.Fatal(err)}
-	s,err=Open(ctx,path)
+	if _,err=legacy.Exec(`
+CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+CREATE TABLE platform_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO schema_migrations VALUES (1,'legacy');
+INSERT INTO platform_settings VALUES ('old','value');
+PRAGMA user_version=1;`);err!=nil{legacy.Close();t.Fatal(err)}
+	if err=legacy.Close();err!=nil{t.Fatal(err)}
+	s,err:=Open(ctx,path)
 	if err!=nil{t.Fatal(err)}
 	defer s.Close()
 	var value string

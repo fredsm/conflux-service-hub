@@ -12,7 +12,7 @@ import (
 var (
 	ErrDenied = errors.New("access denied")
 	ErrNotFound = errors.New("not found")
-	ErrConflict = errors.New("conflict")
+	ErrUserConflict = errors.New("conflict")
 	ErrReauthenticate = errors.New("reauthentication required")
 	ErrSessionLimit = errors.New("active session limit reached")
 )
@@ -177,13 +177,13 @@ func manageable(actor,target string)bool{
 	return actor==security.Administrator || actor==security.SecurityAdministrator&&(target==security.Viewer||target==security.Operator)
 }
 func(s *Store) CreateUser(ctx context.Context,a SessionActor,id,name,role,passwordHash string,now time.Time)(User,error){
-	if !security.ValidUsername(name)||!security.ValidRole(role)||id==""||passwordHash==""{return User{},ErrConflict}
+	if !security.ValidUsername(name)||!security.ValidRole(role)||id==""||passwordHash==""{return User{},ErrUserConflict}
 	tx,err:=s.db.BeginTx(ctx,nil);if err!=nil{return User{},err};defer tx.Rollback()
 	if _,err=requireActor(ctx,tx,a,security.UserWrite,true,now);err!=nil{return User{},err}
 	actor,err:=userByID(ctx,tx,a.UserID);if err!=nil||!manageable(actor.Role,role){return User{},ErrDenied}
 	var exists int
 	if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM users WHERE username=? OR id=?)",name,id).Scan(&exists);err!=nil{return User{},err}
-	if exists==1{return User{},ErrConflict}
+	if exists==1{return User{},ErrUserConflict}
 	if _,err=tx.ExecContext(ctx,"INSERT INTO users(id,username,password_hash,enabled,created_at) VALUES (?,?,?,1,?)",id,name,passwordHash,now.UTC().Format(time.RFC3339Nano));err!=nil{return User{},err}
 	if _,err=tx.ExecContext(ctx,"INSERT INTO user_roles VALUES (?,?)",id,role);err!=nil{return User{},err}
 	if err=audit(ctx,tx,now,"human",a.UserID,"user.create",id,"success");err!=nil{return User{},err}
@@ -204,19 +204,19 @@ func(s *Store) UpdateUser(ctx context.Context,a SessionActor,id string,update Us
 	role,enabled,name:=u.Role,u.Enabled,u.Username
 	if update.Role!=nil{
 		if !hasPermission(ctx,tx,a.UserID,security.RoleWrite){return User{},ErrDenied}
-		if !security.ValidRole(*update.Role){return User{},ErrConflict};role=*update.Role
+		if !security.ValidRole(*update.Role){return User{},ErrUserConflict};role=*update.Role
 	}
 	if update.Enabled!=nil{enabled=*update.Enabled}
 	if update.Username!=nil{
-		if !security.ValidUsername(*update.Username){return User{},ErrConflict}
+		if !security.ValidUsername(*update.Username){return User{},ErrUserConflict}
 		var exists int
 		if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM users WHERE username=? AND id<>?)",*update.Username,id).Scan(&exists);err!=nil{return User{},err}
-		if exists==1{return User{},ErrConflict};name=*update.Username
+		if exists==1{return User{},ErrUserConflict};name=*update.Username
 	}
 	if u.Role==security.Administrator&&u.Enabled&&(!enabled||role!=security.Administrator){
 		var count int
 		if err=tx.QueryRowContext(ctx,"SELECT count(*) FROM users u JOIN user_roles r ON u.id=r.user_id WHERE u.enabled=1 AND r.role_id=? AND u.id<>?",security.Administrator,id).Scan(&count);err!=nil{return User{},err}
-		if count==0{return User{},ErrConflict}
+		if count==0{return User{},ErrUserConflict}
 	}
 	if _,err=tx.ExecContext(ctx,"UPDATE users SET username=?,enabled=? WHERE id=?",name,enabled,id);err!=nil{return User{},err}
 	if role!=u.Role{
