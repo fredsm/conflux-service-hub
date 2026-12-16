@@ -27,8 +27,7 @@ installation. A partial installation requires administrator inspection before re
 - Logs: systemd journal.
 
 The application runs as the non-root conflux account. Management remains
-loopback-only; optional HTTPS is available in 3C, but authenticated management
-is not yet implemented. The dedicated updater probe is loopback port 8444.
+loopback-only; HTTPS is required for authenticated human management (3D–3F). The dedicated updater probe is loopback port 8444.
 See [Stage 3 management](stage-3-management.md) for local administrator setup. Do not expose
 it through a public proxy. LXC sandbox compatibility must be tested on a real
 container; do not disable isolation automatically if startup fails.
@@ -37,3 +36,5 @@ For self-updates use a stable signed release ID matching the binary version.
 See updater.md for verified offline installation. Native integration is exercised
 by the CI - Native deployment workflow on a disposable Ubuntu runner; validation
 on a real Debian/Proxmox LXC remains a separate deployment gate.
+
+For sign-in, configure a trusted management TLS certificate and key and provision the administrator as documented in [human security](stage-3-human-security.md).

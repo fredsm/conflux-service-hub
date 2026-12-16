@@ -47,7 +47,7 @@ func TestSchemaUpgradePreservesBackupAndDoesNotDowngrade(t *testing.T) {
 			for _,table:=range []string{"sessions","client_credentials","client_identities","user_roles","permissions","roles","users","access_policies","vault_records","audit_events"}{
 				if _,e=legacy.Exec("DROP TABLE "+table);e!=nil{t.Fatal(e)}
 			}
-			if _,e=legacy.Exec("DELETE FROM schema_migrations WHERE version=4; PRAGMA user_version=3; INSERT INTO platform_settings VALUES ('legacy','retained')");e!=nil{t.Fatal(e)}
+			if _,e=legacy.Exec("DELETE FROM schema_migrations WHERE version>=4; PRAGMA user_version=3; INSERT INTO platform_settings VALUES ('legacy','retained')");e!=nil{t.Fatal(e)}
 			if e=legacy.Close();e!=nil{t.Fatal(e)}
 			svc:=&migratingService{database:path,running:true,fail:fail}
 			e=ActivateSchema(ctx,root,state,path,"v1.1.0",schema.Current,svc)

@@ -7,9 +7,9 @@ does not trust a source address, forwarded header, user-supplied identity, or
 the fact that a request originates within an LXC container. Human, machine
 client, Flux and internal identities have distinct principal kinds. Management
 handlers require both an authenticated principal and an explicit action grant.
-The production handler currently supplies neither authenticator nor authorizer:
-all system, Flux, library and event APIs are locked (401). Login, sessions,
-account management and RBAC arrive in 3D–3F. There is no HTTP setup endpoint,
+At 3A–3C the production handler supplied neither authenticator nor authorizer.
+At 3D–3F authenticated human sessions and RBAC are available over HTTPS; see
+[human security](stage-3-human-security.md). Anonymous access remains denied. There is no HTTP setup endpoint,
 default password, public signup or trusted-proxy bypass.
 
 The management server binds exclusively to loopback. Optional TLS is validated
@@ -61,8 +61,8 @@ Argon2id hashes. Password policy at this checkpoint is 12–1024 bytes.
 Recovery is local only, for an existing enabled administrator; it replaces the
 password hash and removes existing sessions in a single audited transaction.
 Use the same stopped-service and lock procedure, substituting
--recover-admin admin for -bootstrap-admin admin. Neither command enables
-network login yet. No privilege elevation or password reset is exposed over HTTP.
+-recover-admin admin for -bootstrap-admin admin. Provisioning remains local. Stage 3D–3F adds HTTPS login and authenticated,
+permission-checked password management for existing accounts.
 
 ## Listener configuration
 
@@ -87,6 +87,6 @@ resources, revisions and drafts.
 
 See [updater](updater.md) and [recovery](update-recovery.md) for the Stage 2 to
 Stage 3 bridge. The native CI builds the last Stage 2 binary, installs it
-with the compatible independent updater, then tests schema 3 → 4 migration,
+with the compatible independent updater, then tests schema 3 → 5 migration,
 persistence and same-schema rollback. Final production deployment remains
 gated on Stage 3 authentication, TLS, Vault and privilege-boundary tests.

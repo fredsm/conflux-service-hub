@@ -1,4 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Conflux</title>
-<style>body{margin:0;background:#101827;color:#e4ecf8;font:16px system-ui,sans-serif}main{max-width:720px;margin:12vh auto;padding:32px}h1{color:#72dbc8}p{line-height:1.6}code{background:#182438;padding:3px 5px}a{color:#72dbc8}</style></head>
-<body><main><h1>Conflux Service Hub</h1><p>Management access is locked until authentication is available. Initial administrator provisioning is performed locally through the Conflux CLI.</p><p><a href="/healthz">Health check</a></p></main></body></html>
+<style>body{margin:0;background:#101827;color:#e4ecf8;font:16px system-ui,sans-serif}main{max-width:420px;margin:12vh auto;padding:32px}h1{color:#72dbc8}p{line-height:1.6}label{display:block;margin:16px 0 5px}input,button{box-sizing:border-box;width:100%;padding:12px;border:1px solid #54647a;border-radius:6px;font:inherit}input{color:#e4ecf8;background:#172438}button{margin-top:20px;background:#72dbc8;color:#101827;font-weight:600;cursor:pointer}button:disabled{opacity:.5}a{color:#72dbc8}#status{min-height:1.5em;color:#e6bd82} [hidden]{display:none!important}</style></head>
+<body><main><h1>Conflux Service Hub</h1><p id="status" role="status"></p>
+<form id="login" hidden><label for="username">Username</label><input id="username" autocomplete="username" required maxlength="64"><label for="password">Password</label><input id="password" type="password" autocomplete="current-password" required maxlength="1024"><button type="submit">Sign in</button></form>
+<section id="account" hidden><p id="identity"></p><button id="logout">Sign out</button></section>
+<p><a href="/healthz">Health check</a></p></main><script src="/auth.js" defer></script></body></html>

@@ -1,0 +1,48 @@
+package security
+
+const (
+	UserRead Permission = "management.users.read"
+	UserWrite Permission = "management.users.write"
+	RoleWrite Permission = "management.roles.write"
+	SessionRead Permission = "management.sessions.read"
+	SessionRevoke Permission = "management.sessions.revoke"
+	AuditRead Permission = "management.audit.read"
+	FluxWrite Permission = "management.flux.write"
+	ClientWrite Permission = "management.clients.write"
+	PolicyWrite Permission = "management.policies.write"
+	VaultWrite Permission = "management.vault.write"
+	SystemWrite Permission = "management.system.write"
+)
+
+const (
+	Administrator = "administrator"
+	Operator = "operator"
+	Viewer = "viewer"
+	SecurityAdministrator = "security-administrator"
+)
+
+type Role struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Permissions []Permission `json:"permissions"`
+}
+
+// Roles are built-in and explicit. No wildcard permission or custom role
+// editing exists; future actions must be assigned deliberately.
+func Roles() []Role {
+	read := []Permission{SystemRead, LibraryRead, FluxRead, EventsRead}
+	combine := func(extra ...Permission) []Permission {
+		return append(append([]Permission{}, read...), extra...)
+	}
+	return []Role{
+		{Administrator, "Administrator", combine(UserRead, UserWrite, RoleWrite, SessionRead, SessionRevoke, AuditRead, FluxWrite, ClientWrite, PolicyWrite, VaultWrite, SystemWrite)},
+		{Operator, "Operator", combine(FluxWrite)},
+		{Viewer, "Viewer", combine()},
+		{SecurityAdministrator, "Security Administrator", combine(UserRead, UserWrite, SessionRead, SessionRevoke, AuditRead, ClientWrite, PolicyWrite, VaultWrite)},
+	}
+}
+
+func ValidRole(id string) bool {
+	for _, r := range Roles() { if r.ID == id { return true } }
+	return false
+}

@@ -33,7 +33,7 @@ PRAGMA user_version=3;`)
 	if e=s.db.QueryRow("SELECT value FROM platform_settings WHERE key='test'").Scan(&value);e!=nil||value!="retained"{t.Fatalf("%q %v",value,e)}
 	var count int
 	if e=s.db.QueryRow("SELECT count(*) FROM flux_revisions").Scan(&count);e!=nil||count!=1{t.Fatalf("lost revision: %d %v",count,e)}
-	if e=s.db.QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count);e!=nil||count!=4{t.Fatalf("migration history: %d %v",count,e)}
+	if e=s.db.QueryRow("SELECT count(*) FROM schema_migrations").Scan(&count);e!=nil||count!=SchemaVersion{t.Fatalf("migration history: %d %v",count,e)}
 }
 
 func TestAdminBootstrapAndRecovery(t *testing.T) {
@@ -41,7 +41,7 @@ func TestAdminBootstrapAndRecovery(t *testing.T) {
 	s,e:=Open(ctx,filepath.Join(t.TempDir(),"db"));if e!=nil{t.Fatal(e)};defer s.Close()
 	if e=s.BootstrapAdmin(ctx,"id","admin","hash1");e!=nil{t.Fatal(e)}
 	if e=s.BootstrapAdmin(ctx,"other","other","hash2");e==nil{t.Fatal("duplicate bootstrap")}
-	if _,e=s.db.Exec("INSERT INTO sessions VALUES ('token','id','tomorrow','today')");e!=nil{t.Fatal(e)}
+	if _,e=s.db.Exec("INSERT INTO sessions VALUES ('token','id',100,1,'session',1,1)");e!=nil{t.Fatal(e)}
 	if e=s.RecoverAdmin(ctx,"unknown","hash2");e==nil{t.Fatal("recovered unknown admin")}
 	if e=s.RecoverAdmin(ctx,"admin","hash2");e!=nil{t.Fatal(e)}
 	var hash string

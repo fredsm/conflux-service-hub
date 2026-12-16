@@ -1,0 +1,72 @@
+package management
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/fredsm/conflux-service-hub/internal/flux"
+	"github.com/fredsm/conflux-service-hub/internal/security"
+	"github.com/fredsm/conflux-service-hub/internal/store"
+)
+
+func TestHumanHTTPSBoundaryAndRBAC(t *testing.T){
+	ctx:=context.Background()
+	db,e:=store.Open(ctx,filepath.Join(t.TempDir(),"db"));if e!=nil{t.Fatal(e)};defer db.Close()
+	hash,e:=security.HashPassword([]byte("test administrator password"));if e!=nil{t.Fatal(e)}
+	if e=db.BootstrapAdmin(ctx,"admin-id","admin",hash);e!=nil{t.Fatal(e)}
+	h,e:=NewHumanAuth(db);if e!=nil{t.Fatal(e)}
+	now:=time.Unix(1700000000,0);h.now=func()time.Time{return now}
+	handler:=HandlerWithHumanSecurity("test",db.Health,flux.Library,nil,h)
+	req:=func(method,path,body string,c *http.Cookie,csrf,origin string,tls bool)*httptest.ResponseRecorder{
+		t.Helper()
+		url:="http://localhost";if tls{url="https://localhost"}
+		r:=httptest.NewRequest(method,url+"/management/v1"+path,strings.NewReader(body))
+		if body!=""{r.Header.Set("Content-Type","application/json")}
+		if c!=nil{r.AddCookie(c)}
+		if csrf!=""{r.Header.Set("X-CSRF-Token",csrf)}
+		if origin!=""{r.Header.Set("Origin",origin)}
+		w:=httptest.NewRecorder();handler.ServeHTTP(w,r);return w
+	}
+	adminJSON:=`{"username":"admin","password":"test administrator password"}`
+	if w:=req("POST","/auth/login",adminJSON,nil,"","",false);w.Code!=426{t.Fatalf("HTTP login: %d",w.Code)}
+	if w:=req("POST","/auth/login",adminJSON,nil,"","https://evil.test",true);w.Code!=403{t.Fatalf("cross origin: %d",w.Code)}
+	if w:=req("POST","/auth/login",`{"username":"admin","password":"wrong"}`,nil,"","",true);w.Code!=401{t.Fatalf("invalid password: %d",w.Code)}
+	w:=req("POST","/auth/login",adminJSON,nil,"","https://localhost",true)
+	if w.Code!=200{t.Fatalf("login: %d %s",w.Code,w.Body.String())}
+	cookies:=w.Result().Cookies();if len(cookies)!=1{t.Fatal("missing session cookie")}
+	c:=cookies[0]
+	if c.Name!=sessionCookie||!c.Secure||!c.HttpOnly||c.SameSite!=http.SameSiteStrictMode||c.Domain!=""||c.Path!="/"{t.Fatalf("unsafe cookie: %+v",c)}
+	if strings.Contains(w.Body.String(),c.Value)||strings.Contains(w.Body.String(),hash){t.Fatal("credential leaked")}
+	var response struct{CSRF string `json:"csrf_token"`}
+	if e=json.Unmarshal(w.Body.Bytes(),&response);e!=nil||response.CSRF==""{t.Fatal("missing CSRF")}
+	proof:=response.CSRF
+	if w=req("GET","/system","",nil,"","",true);w.Code!=401{t.Fatal("anonymous system access")}
+	if w=req("GET","/system","",c,"","",false);w.Code!=401{t.Fatal("HTTP session accepted")}
+	if w=req("GET","/system","",c,"","",true);w.Code!=200{t.Fatalf("authorized system: %d %s",w.Code,w.Body.String())}
+	create:=`{"username":"viewer","role":"viewer","password":"viewer test password"}`
+	if w=req("POST","/users",create,c,"","",true);w.Code!=403{t.Fatal("missing CSRF accepted")}
+	if w=req("POST","/users",create,c,proof,"https://evil.test",true);w.Code!=403{t.Fatal("cross-origin mutation accepted")}
+	if w=req("POST","/users",create,c,proof,"https://localhost",true);w.Code!=201{t.Fatalf("create viewer: %d %s",w.Code,w.Body.String())}
+	var viewer store.User
+	if e=json.Unmarshal(w.Body.Bytes(),&viewer);e!=nil||viewer.ID==""{t.Fatalf("viewer response: %v",e)}
+	w=req("POST","/auth/login",`{"username":"viewer","password":"viewer test password"}`,nil,"","",true)
+	if w.Code!=200{t.Fatalf("viewer login: %d %s",w.Code,w.Body.String())}
+	vc:=w.Result().Cookies()[0]
+	if w=req("GET","/system","",vc,"","",true);w.Code!=200{t.Fatal("viewer cannot view system")}
+	if w=req("GET","/users","",vc,"","",true);w.Code!=403{t.Fatal("viewer listed users")}
+	if w=req("GET","/audit","",vc,"","",true);w.Code!=403{t.Fatal("viewer read audit")}
+	now=now.Add(6*time.Minute)
+	if w=req("PATCH","/users/"+viewer.ID,`{"enabled":false}`,c,proof,"",true);w.Code!=403||!strings.Contains(w.Body.String(),"reauthentication_required"){t.Fatalf("reauth gate: %d %s",w.Code,w.Body.String())}
+	if w=req("POST","/auth/reauthenticate",`{"password":"test administrator password"}`,c,proof,"",true);w.Code!=204{t.Fatalf("reauth: %d %s",w.Code,w.Body.String())}
+	if w=req("PATCH","/users/"+viewer.ID,`{"enabled":false}`,c,proof,"",true);w.Code!=200{t.Fatalf("disable: %d %s",w.Code,w.Body.String())}
+	if w=req("GET","/system","",vc,"","",true);w.Code!=401{t.Fatal("disabled user session active")}
+	if w=req("GET","/audit?limit=2","",c,"","",true);w.Code!=200||strings.Contains(w.Body.String(),"password\"")||strings.Contains(w.Body.String(),c.Value){t.Fatalf("audit: %d %s",w.Code,w.Body.String())}
+	if w=req("POST","/auth/logout","",c,proof,"",true);w.Code!=204{t.Fatalf("logout: %d %s",w.Code,w.Body.String())}
+	if w=req("GET","/system","",c,"","",true);w.Code!=401{t.Fatal("logged out cookie accepted")}
+}

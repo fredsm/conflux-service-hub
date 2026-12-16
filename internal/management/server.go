@@ -17,7 +17,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/security"
 )
 
-//go:embed index.html
+//go:embed index.html auth.js
 var ui embed.FS
 
 type Authenticate func(*http.Request) (security.Principal, bool)
@@ -32,8 +32,18 @@ func HandlerWithCore(version string, health func(context.Context) error, catalog
 }
 
 // HandlerWithSecurity denies requests unless both authentication and a specific
-// permission are provided. Stage 3C deliberately installs neither.
+// permission are provided. HandlerWithCore installs neither; production
+// uses HandlerWithHumanSecurity.
 func HandlerWithSecurity(version string, health func(context.Context) error, catalog func() []flux.Capability, list func(context.Context) ([]orchestrator.View,error), authenticate Authenticate, authorize security.Authorizer, journals ...*diagnostics.Journal) http.Handler {
+	return managementHandler(version,health,catalog,list,authenticate,authorize,nil,journals...)
+}
+
+func HandlerWithHumanSecurity(version string, health func(context.Context)error, catalog func()[]flux.Capability,list func(context.Context)([]orchestrator.View,error), h *HumanAuth,journals ...*diagnostics.Journal)http.Handler{
+	if h==nil{return HandlerWithCore(version,health,catalog,list,journals...)}
+	return managementHandler(version,health,catalog,list,h.Authenticate,h.db,h,journals...)
+}
+
+func managementHandler(version string, health func(context.Context)error, catalog func()[]flux.Capability,list func(context.Context)([]orchestrator.View,error),authenticate Authenticate,authorize security.Authorizer,h *HumanAuth,journals ...*diagnostics.Journal)http.Handler{
 	mux := http.NewServeMux()
 	protect := func(permission security.Permission, fn http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -46,13 +56,17 @@ func HandlerWithSecurity(version string, health func(context.Context) error, cat
 				writeError(w,r,http.StatusUnauthorized,"authentication_required")
 				return
 			}
-			if authorize == nil || !authorize.Allow(r.Context(), p, permission) {
+			if permission!="" && (authorize == nil || !authorize.Allow(r.Context(), p, permission)) {
+				if h!=nil && h.db.AuditDenied(r.Context(),p.ID,"permission."+string(permission),h.now())!=nil{
+					writeError(w,r,503,"security_store_unavailable");return
+				}
 				writeError(w,r,http.StatusForbidden,"permission_denied")
 				return
 			}
 			fn(w,r.WithContext(security.WithPrincipal(r.Context(),p)))
 		}
 	}
+	if h!=nil{h.register(mux,protect)}
 	mux.HandleFunc("GET /management/v1/events", protect(security.EventsRead, func(w http.ResponseWriter,r *http.Request) {
 		if len(journals)==0 || journals[0]==nil {writeError(w,r,503,"events_unavailable");return}
 		writeJSON(w,journals[0].Snapshot())
@@ -71,7 +85,7 @@ func HandlerWithSecurity(version string, health func(context.Context) error, cat
 	mux.HandleFunc("GET /management/v1/system", protect(security.SystemRead,func(w http.ResponseWriter,r *http.Request) {
 		database := "unavailable"
 		if health != nil && health(r.Context()) == nil { database = "ready" }
-		writeJSON(w,map[string]string{"name":"CONFLUX","version":version,"mode":"bootstrap","database":database})
+		writeJSON(w,map[string]string{"name":"CONFLUX","version":version,"mode":"management","database":database})
 	}))
 	mux.HandleFunc("GET /management/v1/library", protect(security.LibraryRead,func(w http.ResponseWriter,r *http.Request) {
 		if catalog == nil {writeError(w,r,503,"library_unavailable");return}
@@ -82,6 +96,10 @@ func HandlerWithSecurity(version string, health func(context.Context) error, cat
 		if err!=nil {writeError(w,r,500,"ui_unavailable");return}
 		w.Header().Set("Content-Type","text/html; charset=utf-8")
 		_,_=w.Write(b)
+	})
+	mux.HandleFunc("GET /auth.js",func(w http.ResponseWriter,r *http.Request){
+		b,err:=ui.ReadFile("auth.js");if err!=nil{writeError(w,r,500,"ui_unavailable");return}
+		w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=w.Write(b)
 	})
 	return middleware(mux)
 }
@@ -114,7 +132,7 @@ func middleware(mux *http.ServeMux) http.Handler {
 		w.Header().Set("X-Content-Type-Options","nosniff")
 		w.Header().Set("X-Frame-Options","DENY")
 		w.Header().Set("Cache-Control","no-store")
-		w.Header().Set("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy","default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		w.Header().Set("Referrer-Policy","no-referrer")
 		if r.TLS != nil {w.Header().Set("Strict-Transport-Security","max-age=31536000")}
 		var id [16]byte

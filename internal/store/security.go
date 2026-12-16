@@ -35,7 +35,7 @@ func (s *Store) BootstrapAdmin(ctx context.Context, id, username, passwordHash s
 	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&count); err != nil { return err }
 	if count != 0 { return errors.New("initial administrator already provisioned") }
 	now := time.Now().UTC().Format(time.RFC3339Nano)
-	if _, err = tx.ExecContext(ctx, "INSERT INTO users VALUES (?,?,?,1,?)", id, username, passwordHash, now); err != nil { return err }
+	if _, err = tx.ExecContext(ctx, "INSERT INTO users(id,username,password_hash,enabled,created_at) VALUES (?,?,?,1,?)", id, username, passwordHash, now); err != nil { return err }
 	if _, err = tx.ExecContext(ctx, "INSERT INTO user_roles VALUES (?,'administrator')", id); err != nil { return err }
 	if err = auditLocal(ctx, tx, now, "administrator.bootstrap", id); err != nil { return err }
 	return tx.Commit()
@@ -51,13 +51,13 @@ func (s *Store) RecoverAdmin(ctx context.Context, username, passwordHash string)
 	err = tx.QueryRowContext(ctx, "SELECT u.id FROM users u JOIN user_roles r ON u.id=r.user_id WHERE u.username=? AND u.enabled=1 AND r.role_id='administrator'", username).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) { return errors.New("active administrator not found") }
 	if err != nil { return err }
-	if _, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=? WHERE id=?", passwordHash, id); err != nil { return err }
+	if _, err = tx.ExecContext(ctx, "UPDATE users SET password_hash=?,failed_logins=0 WHERE id=?", passwordHash, id); err != nil { return err }
 	if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE user_id=?", id); err != nil { return err }
 	if err = auditLocal(ctx, tx, time.Now().UTC().Format(time.RFC3339Nano), "administrator.recover", id); err != nil { return err }
 	return tx.Commit()
 }
 
 func auditLocal(ctx context.Context, tx *sql.Tx, now, action, target string) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO audit_events(occurred_at,actor_kind,actor_id,action,target_id,outcome) VALUES (?,'internal','local-provisioning',?,?,'success')", now, action, target)
-	return err
+	at,err:=time.Parse(time.RFC3339Nano,now);if err!=nil{return err}
+	return audit(ctx,tx,at,"internal","local-provisioning",action,target,"success")
 }

@@ -13,7 +13,7 @@ Capability descriptors advertise protocol, configuration schema, execution modes
 Distinguish stream passthrough (opaque TCP/TLS, UDP) from HTTP application processing. Resolve listener and route, enforce mandatory authentication/authorization and resource limits, run bounded request steps, invoke handler (relay, local processing, CDN), run response steps. Steps declare streaming or bounded buffering requirements. No arbitrary code execution; restricted expressions, schema validation and deterministic mappings. Upstream retries only when safe. TLS termination and verified upstream TLS are independent; mTLS identifies clients and services but authorization remains required.
 
 ## Security
-Management listener separate from service ingress. Bootstrap is loopback-only with optional management TLS; management APIs deny access until authentication and authorization are wired. A dedicated loopback updater readiness listener exposes only health/version/schema; no production exposure before authentication and TLS. Vault master-key provisioning, rotation and recovery require explicit design. Scope secrets to runtime/service. Protect against SSRF, path traversal, header smuggling, cache leaks, unsafe archive extraction and resource exhaustion. No privileged core; transparent interception and deployment operations use narrowly scoped helpers. Logging redacts credentials and sensitive payloads. Threat model and security testing precede exposure.
+Management listener separate from service ingress. Management is loopback-only; authenticated management access requires HTTPS, and all protected operations enforce permissions. A dedicated loopback updater readiness listener exposes only health/version/schema; no production exposure before the final deployment gate. Vault master-key provisioning, rotation and recovery require explicit design. Scope secrets to runtime/service. Protect against SSRF, path traversal, header smuggling, cache leaks, unsafe archive extraction and resource exhaustion. No privileged core; transparent interception and deployment operations use narrowly scoped helpers. Logging redacts credentials and sensitive payloads. Threat model and security testing precede exposure.
 
 ## Observability
 Per-Flux lifecycle, connections, request count, errors, latency, bytes, cache and step timings; per-module log levels, request correlation and audit. OS metrics per worker; distinguish estimates for embedded instances. Bounded retention. No SQLite write per request.
@@ -35,3 +35,6 @@ Schema 3 adds transactional Flux revision history (backfilled from the latest sc
 
 ## Stage 3A–3C checkpoint
 See [management foundation](stage-3-management.md) for the security contracts, schema 4, local administrator provisioning and independent schema-aware updater probe. No service data plane or authenticated management session is delivered at this checkpoint.
+
+## Stage 3D–3F checkpoint
+See [human identity and security](stage-3-human-security.md) for schema 5, HTTPS sessions, RBAC and audit.

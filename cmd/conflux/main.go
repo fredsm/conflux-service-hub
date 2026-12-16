@@ -33,7 +33,7 @@ func loopback(address string) error {
 	host,_,err:=net.SplitHostPort(address)
 	if err!=nil{return err}
 	ip:=net.ParseIP(host)
-	if ip==nil||!ip.IsLoopback(){return errors.New("Stage 3C listeners must bind to a loopback IP")}
+	if ip==nil||!ip.IsLoopback(){return errors.New("Stage 3 management listeners must bind to a loopback IP")}
 	return nil
 }
 
@@ -53,7 +53,9 @@ func run() error {
 	bootstrap:=flag.String("bootstrap-admin","","provision first administrator locally")
 	recoverAdmin:=flag.String("recover-admin","","reset an existing administrator locally")
 	stdin:=flag.Bool("password-stdin",false,"read provisioning password from stdin")
+	minimum:=flag.Int("password-min-length",12,"minimum new password length in bytes (12-128)")
 	flag.Parse()
+	if *minimum<12||*minimum>128{return errors.New("password minimum must be between 12 and 128 bytes")}
 	if flag.NArg()!=0||(*bootstrap!=""&&*recoverAdmin!="")||(*stdin&&*bootstrap==""&&*recoverAdmin==""){return errors.New("conflicting arguments")}
 	if *buildInfo {return json.NewEncoder(os.Stdout).Encode(map[string]any{"version":version,"commit":commit,"build_date":buildDate,"os":runtime.GOOS,"arch":runtime.GOARCH,"database_schema":schema.Current,"release_format":1})}
 	if *showVersion {fmt.Println(version);return nil}
@@ -61,7 +63,7 @@ func run() error {
 	if *bootstrap!=""||*recoverAdmin!="" {
 		ctx:=context.Background()
 		username:=*bootstrap;if *recoverAdmin!=""{username=*recoverAdmin}
-		if err:=localAdmin(ctx,*database,username,*recoverAdmin!="",*stdin);err!=nil{return err}
+		if err:=localAdmin(ctx,*database,username,*recoverAdmin!="",*stdin,*minimum);err!=nil{return err}
 		fmt.Println("Administrator credentials provisioned locally.")
 		return nil
 	}
@@ -76,7 +78,8 @@ func run() error {
 	startup,cancelStartup:=context.WithTimeout(context.Background(),15*time.Second)
 	app,err:=core.Open(startup,*database);cancelStartup();if err!=nil{return err}
 	defer app.Close()
-	managementServer:=server(management.HandlerWithCore(version,app.Store.Health,app.Library.Catalog,app.Orchestrator.List,app.Orchestrator.Events))
+	human,err:=management.NewHumanAuth(app.Store,*minimum);if err!=nil{return err}
+	managementServer:=server(management.HandlerWithHumanSecurity(version,app.Store.Health,app.Library.Catalog,app.Orchestrator.List,human,app.Orchestrator.Events))
 	probeServer:=server(management.ProbeHandler(version,app.Store.Health))
 	if *cert!=""{managementServer.TLSConfig.Certificates=[]tls.Certificate{pair}}
 	ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()

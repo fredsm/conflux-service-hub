@@ -15,3 +15,5 @@ The stable branch is main; code development is dev. Release packaging and authen
 Stage 1D–1G: schema 2 adds the Flux registry. GET /management/v1/fluxes returns desired and observed state once authentication and permission enforcement are enabled. The production bootstrap registers no executable capabilities yet; lifecycle tests inject a fake factory. No management mutations are exposed before authentication.
 
 Stage 3A–3C: management is locked pending authentication, with optional loopback HTTPS, a separate readiness endpoint on 8444, schema 4 and local administrator provisioning. See [management foundation](stage-3-management.md).
+
+Stage 3D–3F: HTTPS-only human sessions, user administration, role permissions, persistent audit and schema 5. See [human security](stage-3-human-security.md). The HTTP listener provides health only and a setup page.

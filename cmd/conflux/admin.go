@@ -22,7 +22,7 @@ import (
 // Only the owner of a private trusted state directory can provision or
 // recover an administrator. Installed systems use the conflux service account
 // via a root-authorized runuser invocation, not a root-owned database.
-func localAdmin(ctx context.Context, database, username string, recover, stdin bool) error {
+func localAdmin(ctx context.Context, database, username string, recover, stdin bool, minimum int) error {
 	if !security.ValidUsername(username) {return errors.New("invalid administrator username")}
 	dir:=filepath.Dir(database)
 	info,err:=os.Stat(dir)
@@ -56,6 +56,7 @@ func localAdmin(ctx context.Context, database, username string, recover, stdin b
 		if e!=nil||!bytes.Equal(password,confirm){clear(password);return errors.New("password confirmation failed")}
 	}
 	defer clear(password)
+	if len(password)<minimum{return fmt.Errorf("password must contain at least %d bytes",minimum)}
 	hash,err:=security.HashPassword(password)
 	if err!=nil{return err}
 	ctx,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()

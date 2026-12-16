@@ -3,7 +3,7 @@ package schema
 
 const (
 	Legacy = 3
-	Current = 4
+	Current = 5
 )
 
-func Supported(version int) bool { return version == Legacy || version == Current }
+func Supported(version int) bool { return version >= Legacy && version <= Current }

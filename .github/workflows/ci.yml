@@ -50,18 +50,11 @@ jobs:
           pid=$!
           trap 'kill "$pid" 2>/dev/null || true; cat smoke.log' EXIT
           curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:18443/healthz | grep '"status":"ok"'
-          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":4'
+          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":5'
           for path in system library fluxes events; do
             test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18443/management/v1/$path)" = 401
           done
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18444/management/v1/system)" = 404
-          kill -TERM "$pid"
-          wait "$pid"
-          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1' -keyout "$RUNNER_TEMP/conflux-tls.key" -out "$RUNNER_TEMP/conflux-tls.pem"
-          ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-smoke.db" -listen 127.0.0.1:18443 -health-listen 127.0.0.1:18444 -tls-cert "$RUNNER_TEMP/conflux-tls.pem" -tls-key "$RUNNER_TEMP/conflux-tls.key" >> smoke.log 2>&1 &
-          pid=$!
-          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --cacert "$RUNNER_TEMP/conflux-tls.pem" https://127.0.0.1:18443/healthz | grep '"status":"ok"'
-          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":4'
           kill -TERM "$pid"
           wait "$pid"
           install -d -m 0700 "$RUNNER_TEMP/conflux-admin"
@@ -69,6 +62,22 @@ jobs:
           if printf '%s\n' 'second test password' | ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-admin/db" -bootstrap-admin second -password-stdin; then
             echo "Duplicate bootstrap succeeded"; exit 1
           fi
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1' -keyout "$RUNNER_TEMP/conflux-tls.key" -out "$RUNNER_TEMP/conflux-tls.pem"
+          ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-admin/db" -listen 127.0.0.1:18443 -health-listen 127.0.0.1:18444 -tls-cert "$RUNNER_TEMP/conflux-tls.pem" -tls-key "$RUNNER_TEMP/conflux-tls.key" >> smoke.log 2>&1 &
+          pid=$!
+          cert="$RUNNER_TEMP/conflux-tls.pem"
+          jar="$RUNNER_TEMP/conflux-admin/cookies"
+          base=https://127.0.0.1:18443
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 --cacert "$cert" "$base/healthz" | grep '"status":"ok"'
+          curl --fail --silent http://127.0.0.1:18444/internal/ready | grep '"database_schema":5'
+          result=$(curl --fail --silent --show-error --cacert "$cert" -c "$jar" -H 'Content-Type: application/json' -d '{"username":"admin","password":"test bootstrap password"}' "$base/management/v1/auth/login")
+          csrf=$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')
+          curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/system" | grep '"database":"ready"'
+          test "$(curl --silent --cacert "$cert" -b "$jar" -X POST -o /dev/null -w '%{http_code}' "$base/management/v1/auth/logout")" = 403
+          curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -X POST "$base/management/v1/auth/logout"
+          test "$(curl --silent --cacert "$cert" -b "$jar" -o /dev/null -w '%{http_code}' "$base/management/v1/system")" = 401
+          kill -TERM "$pid"
+          wait "$pid"
           printf '%s\n' 'test recovery password' | ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-admin/db" -recover-admin admin -password-stdin
       - uses: actions/upload-artifact@v4
         with:

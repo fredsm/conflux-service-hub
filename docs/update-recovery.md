@@ -8,7 +8,7 @@ Run conflux-updater -recover after an interrupted transaction; recovery stops th
 service, validates the database, switches to the previous binary and verifies it.
 Completed journals are archived on the next activation or recovery.
 Recovery is explicit, not automatically invoked on boot. Database snapshots are
-never automatically restored, to preserve writes. A schema 3 → 4 upgrade
+never automatically restored, to preserve writes. A cross-schema upgrade to the current schema
 first backs up the stopped database and runs migration against a disposable
 copy. If the new release fails after changing the live schema, rollback stops
 and leaves the transaction pending; neither the old binary nor an older

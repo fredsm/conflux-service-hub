@@ -1,5 +1,6 @@
 // Package security defines management trust boundaries. Authentication is
-// supplied by the next stage; unspecified identities and permissions deny.
+// supplied by management or future service adapters; unspecified identities
+// and permissions deny.
 package security
 
 import "context"

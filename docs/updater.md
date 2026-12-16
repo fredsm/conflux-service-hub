@@ -11,9 +11,9 @@ Run conflux-updater -stage to download and stage its application binary.
 Staging leaves the current symlink and running service unchanged. Activation
 uses the guarded transaction and explicit recovery described in update-recovery.md.
 
-Release format 1 and database schemas 3 and 4 are accepted by the Stage 3C
+Release format 1 and database schemas 3 through 5 are accepted by the Stage 3F
 updater. Downloads are bounded but currently buffered in memory. No automatic
-updater replacement is implemented. Schema 3 → 4 activation requires the
+updater replacement is implemented. Schema 3 or 4 → 5 activation requires the
 compatible updater; it verifies a stopped backup and previews migration on a
 disposable copy before switching the release. Downgrades are rejected.
 The root installation directories and trusted key must not be writable by the
@@ -46,7 +46,7 @@ known archive members. Stage and activation do not replace the updater.
 
 ## Stage 2 to Stage 3 bridge
 
-The old Stage 2 updater intentionally rejects a schema-4 manifest. Before
+The old Stage 2 updater intentionally rejects a newer-schema manifest. Before
 attempting Stage 3 activation, independently obtain the newer updater from
 a trusted, verified build or package. Do not bypass signature verification or
 install an updater directly from an unverified archive. With no interrupted
@@ -56,6 +56,7 @@ update lock and an atomic rename on the same filesystem. The application,
 database and service unit remain unchanged. Then verify/stage/activate the
 signed Stage 3 release with the upgraded updater as above.
 
+The schema-4 updater also must be independently upgraded before schema-5 activation.
 The new updater defaults to the private probe at 127.0.0.1:8444 and can verify
 the existing schema-3 server through its legacy loopback endpoint on port 8443.
 For custom addresses use -health-address and -legacy-health-address respectively.
