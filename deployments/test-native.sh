@@ -124,6 +124,16 @@ service_code() {
 test "$(service_code /maps)" = 401
 test "$(service_code /management/v1/system)" = 404
 test "$(service_code /internal/ready)" = 404
+# Stage 4M–O: protected status, route preview and no-network upstream checks.
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/ui/connectivity.js" -o "$work/connectivity.js"
+grep -q "ConnectivityListeners" "$work/connectivity.js"
+test "$(curl --silent --cacert "$cert" -o /dev/null -w '%{http_code}' "$base/management/v1/connectivity-diagnostics")" = 401
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity-diagnostics" | python3 -c 'import json,sys;d=json.load(sys.stdin);r=next(x for x in d["listeners"] if x["id"]=="native-edge");assert r["state"]=="running" and r["counters"]["authentication_denied"]>=1 and r["counters"]["no_route"]>=2,r'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"listener_id":"native-edge","host":"edge.internal","path":"/maps/tile","method":"GET"}' "$base/management/v1/connectivity-route-preview" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["matched"] and d["route_id"]=="native-route" and d["host_declared"] and d["required_scope"]["resource"]=="flux:native-draft" and d["target_desired"]=="missing",d'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"protected-upstream","name":"Protected upstream","kind":"upstream","upstream":{"origin":"http://127.0.0.1:8443","allow_plain_http":true,"allowed_cidrs":["127.0.0.1/32"],"allow_loopback":true}},"expected_revision":0}' "$base/management/v1/connectivity/protected-upstream" >/dev/null
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/protected-upstream/transport-status" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert not d["valid"] and d["code"]=="egress_denied" and not d["network_tested"],d'
+# Refuse service-side diagnostics even with a configured wildcard route.
+test "$(service_code /management/v1/connectivity-diagnostics)" = 404
 # Enabling an address reserved for the actual management endpoint is rejected.
 test "$(curl --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"protected","name":"Protected","kind":"listener","listener":{"address":"127.0.0.1:8443","protocol":"http","enabled":true}},"expected_revision":0}' --output /dev/null --write-out '%{http_code}' "$base/management/v1/connectivity/protected")" = 409
 # Valid signed package whose binary reports the wrong version: health gate must roll back.

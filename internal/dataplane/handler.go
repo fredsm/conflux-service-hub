@@ -42,44 +42,39 @@ func canonicalPath(r *http.Request)bool{
 	return true
 }
 
-func reservedPath(p string)bool{
-	for _,prefix:=range []string{"/management","/internal","/healthz","/ui","/auth.js"}{
-		if p==prefix||strings.HasPrefix(p,prefix+"/"){return true}
-	}
-	return false
-}
-
-func(m *Manager) handler(p store.ListenerPlan)http.Handler{
+func(m *Manager) handler(p store.ListenerPlan,counter *listenerCounters)http.Handler{
 	return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+		counter.beginRequest();defer dec(&counter.activeRequests)
+		fail:=func(status int,code string){counter.rejected(code);serviceError(w,status,code)}
 		w.Header().Set("X-Content-Type-Options","nosniff")
-		if !canonicalPath(r){serviceError(w,400,"invalid_path");return}
-		if reservedPath(r.URL.Path){serviceError(w,404,"route_not_found");return}
-		host,valid:=requestHost(r.Host);if !valid{serviceError(w,400,"invalid_host");return}
-		if !security.ValidMethod(r.Method)||len(r.Header.Values("Upgrade"))!=0||len(r.Header.Values("Proxy-Authorization"))!=0{serviceError(w,405,"method_not_allowed");return}
+		if !canonicalPath(r){fail(400,"invalid_path");return}
+		if connectivity.ReservedServicePath(r.URL.Path){fail(404,"route_not_found");return}
+		host,valid:=requestHost(r.Host);if !valid{fail(400,"invalid_host");return}
+		if !security.ValidMethod(r.Method)||len(r.Header.Values("Upgrade"))!=0||len(r.Header.Values("Proxy-Authorization"))!=0{fail(405,"method_not_allowed");return}
 		// No cookie authentication and no credentials on plaintext transport.
-		if r.TLS==nil{serviceError(w,426,"https_required");return}
+		if r.TLS==nil{fail(426,"https_required");return}
 		values:=r.Header.Values("Authorization")
-		if _,err:=r.Cookie("__Host-conflux-session");err==nil{serviceError(w,401,"authentication_required");return}
+		if _,err:=r.Cookie("__Host-conflux-session");err==nil{fail(401,"authentication_required");return}
 		var hash []byte
 		if len(values)>0{
-			if len(values)!=1||p.Listener.ClientTrustProfileID!=""{serviceError(w,401,"authentication_required");return}
+			if len(values)!=1||p.Listener.ClientTrustProfileID!=""{fail(401,"authentication_required");return}
 			scheme,raw,ok:=strings.Cut(values[0]," ")
-			if !ok||!strings.EqualFold(scheme,"Bearer"){serviceError(w,401,"authentication_required");return}
-			hash,ok=security.ClientTokenHash(raw);if !ok{serviceError(w,401,"authentication_required");return}
+			if !ok||!strings.EqualFold(scheme,"Bearer"){fail(401,"authentication_required");return}
+			hash,ok=security.ClientTokenHash(raw);if !ok{fail(401,"authentication_required");return}
 		}
 		ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second)
 		admission,err:=m.vault.AdmitService(ctx,p.ID,p.Generation,host,r.URL.Path,r.Method,r.TLS,hash,time.Now())
 		cancel();clear(hash)
-		if err!=nil{serviceError(w,503,"unavailable");return}
+		if err!=nil{fail(503,"unavailable");return}
 		switch admission.Code{
-		case "allowed":
-		case "route_not_found":serviceError(w,404,admission.Code);return
-		case "invalid_host":serviceError(w,421,admission.Code);return
-		case "method_not_allowed":serviceError(w,405,admission.Code);return
-		case "authentication_required":serviceError(w,401,admission.Code);return
-		case "permission_denied":serviceError(w,403,admission.Code);return
-		case "https_required":serviceError(w,426,admission.Code);return
-		default:serviceError(w,503,"unavailable");return
+		case "allowed":counter.admitted.Add(1)
+		case "route_not_found":fail(404,admission.Code);return
+		case "invalid_host":fail(421,admission.Code);return
+		case "method_not_allowed":fail(405,admission.Code);return
+		case "authentication_required":fail(401,admission.Code);return
+		case "permission_denied":fail(403,admission.Code);return
+		case "https_required":fail(426,admission.Code);return
+		default:fail(503,"unavailable");return
 		}
 		// Give the handler only server-established identity, not the gateway
 		// credential or attacker-controlled forwarded identity headers.
@@ -89,6 +84,7 @@ func(m *Manager) handler(p store.ListenerPlan)http.Handler{
 			if n=="authorization"||n=="cookie"||n=="forwarded"||n=="x-real-ip"||n=="x-client-cert"||n=="proxy-authorization"||strings.HasPrefix(n,"x-forwarded-")||strings.HasPrefix(n,"x-conflux-"){r.Header.Del(name)}
 		}
 		r.Body=http.MaxBytesReader(w,r.Body,1<<20)
-		if !m.dispatch.DispatchHTTP(admission.Route.FluxID,admission.FluxRevision,w,r){serviceError(w,503,"flux_unavailable")}
+		if !m.dispatch.DispatchHTTP(admission.Route.FluxID,admission.FluxRevision,w,r){fail(503,"flux_unavailable");return}
+		counter.dispatched.Add(1)
 	})
 }

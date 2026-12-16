@@ -8,11 +8,15 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/dataplane"
 	"github.com/fredsm/conflux-service-hub/internal/security"
+	"github.com/fredsm/conflux-service-hub/internal/store"
 )
 
 func (h *HumanAuth) AttachServicePlane(m *dataplane.Manager){h.plane=m}
 
 func (h *HumanAuth) registerConnectivity(mux *http.ServeMux, protect protectFunc) {
+	mux.HandleFunc("GET /management/v1/connectivity-diagnostics",protect(security.ConnectivityRead,h.connectivityDiagnostics))
+	mux.HandleFunc("POST /management/v1/connectivity-route-preview",protect(security.ConnectivityRead,h.connectivityRoutePreview))
+	mux.HandleFunc("GET /management/v1/connectivity/{id}/transport-status",protect(security.ConnectivityRead,h.connectivityTransportStatus))
 	mux.HandleFunc("GET /management/v1/connectivity", protect(security.ConnectivityRead, h.connectivityList))
 	mux.HandleFunc("GET /management/v1/connectivity/{id}", protect(security.ConnectivityRead, h.connectivityGet))
 	mux.HandleFunc("GET /management/v1/connectivity/{id}/runtime-status", protect(security.ConnectivityRead,h.connectivityRuntimeStatus))
@@ -105,4 +109,26 @@ func(h *HumanAuth) connectivityRuntimeStatus(w http.ResponseWriter,r *http.Reque
 		st=dataplane.Status{ID:rec.Definition.ID,Address:l.Address,Protocol:l.Protocol,DesiredEnabled:l.Enabled,DesiredRevision:rec.Revision,ObservedRevision:observed,State:"pending",Code:"reconcile_pending"}
 	}
 	writeJSON(w,st)
+}
+
+
+func(h *HumanAuth) connectivityDiagnostics(w http.ResponseWriter,r *http.Request){
+	if h.plane==nil{writeError(w,r,503,"service_plane_unavailable");return}
+	writeJSON(w,h.plane.Diagnostics())
+}
+
+func(h *HumanAuth) connectivityTransportStatus(w http.ResponseWriter,r *http.Request){
+	if h.plane==nil{writeError(w,r,503,"service_plane_unavailable");return}
+	status,err:=h.plane.UpstreamStatus(r.Context(),r.PathValue("id"),h.now())
+	if err!=nil{h.connectivityError(w,r,err,"connectivity.transport.status");return}
+	writeJSON(w,status)
+}
+
+func(h *HumanAuth) connectivityRoutePreview(w http.ResponseWriter,r *http.Request){
+	if !csrf(w,r){return}
+	var in store.RoutePreviewRequest
+	if status,code:=DecodeJSON(w,r,&in);status!=0{writeError(w,r,status,code);return}
+	out,err:=h.db.PreviewRoute(r.Context(),in)
+	if err!=nil{h.connectivityError(w,r,err,"connectivity.route.preview");return}
+	writeJSON(w,out)
 }

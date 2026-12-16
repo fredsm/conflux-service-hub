@@ -37,3 +37,22 @@ func (r *Router) Match(listener, host, p string) (Route, bool) {
 	}
 	return best, found
 }
+
+
+// ReservedServicePath identifies the disjoint management/probe namespaces.
+// The same predicate is used by actual admission and configuration preview.
+func ReservedServicePath(p string)bool{
+	for _,prefix:=range []string{"/management","/internal","/healthz","/ui","/auth.js"}{
+		if pathMatches(prefix,p){return true}
+	}
+	return false
+}
+
+// MethodAllowed is the route action boundary, in addition to client policy.
+func(r Route) MethodAllowed(method string)bool{
+	switch method{
+	case "GET","HEAD","OPTIONS":return r.Action=="read"||r.Action=="invoke"
+	case "POST","PUT","PATCH","DELETE":return r.Action=="write"||r.Action=="invoke"
+	default:return false
+	}
+}

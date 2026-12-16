@@ -52,6 +52,10 @@ type Manager struct{
 	mu sync.Mutex
 	live map[string]*liveListener
 	status map[string]Status
+	metrics map[string]*listenerCounters
+	upstream upstreamCounters
+	startedAt,lastAttempt,lastSuccess time.Time
+	reconcileAttempts,reconcileErrors uint64
 	wake chan struct{}
 	closed bool
 }
@@ -59,7 +63,7 @@ type Manager struct{
 func New(v *store.Vault,d Dispatcher,j *diagnostics.Journal,protected []netip.AddrPort)(*Manager,error){
 	if v==nil||d==nil||len(protected)<2||len(protected)>64{return nil,connectivity.ErrInvalid}
 	for _,a:=range protected{if !a.IsValid()||a.Port()==0||a.Addr().Zone()!=""||a.Addr().Is4In6(){return nil,connectivity.ErrInvalid}}
-	return &Manager{vault:v,dispatch:d,events:j,protected:append([]netip.AddrPort(nil),protected...),live:map[string]*liveListener{},status:map[string]Status{},wake:make(chan struct{},1)},nil
+	return &Manager{vault:v,dispatch:d,events:j,protected:append([]netip.AddrPort(nil),protected...),live:map[string]*liveListener{},status:map[string]Status{},metrics:map[string]*listenerCounters{},startedAt:time.Now().UTC(),wake:make(chan struct{},1)},nil
 }
 
 func(m *Manager) Notify(){select{case m.wake<-struct{}{}:default:}}
@@ -90,9 +94,11 @@ func(m *Manager) retire(id string){
 	m.Record(id,"close",true)
 }
 
-func(m *Manager) Reconcile(ctx context.Context)error{
+func(m *Manager) Reconcile(ctx context.Context)(result error){
 	m.mu.Lock();defer m.mu.Unlock()
 	if m.closed{return errors.New("service plane closed")}
+	m.reconcileAttempts++;m.lastAttempt=time.Now().UTC()
+	defer func(){if result!=nil{m.reconcileErrors++}else{m.lastSuccess=time.Now().UTC()}}()
 	plans,err:=m.vault.ActiveListenerPlans(ctx,time.Now())
 	if err!=nil{
 		if errors.Is(err,context.Canceled){return err}
@@ -111,6 +117,7 @@ func(m *Manager) Reconcile(ctx context.Context)error{
 	}
 	next:=make(map[string]Status,len(plans))
 	for _,p:=range plans{
+		counter:=m.metrics[p.ID];if counter==nil{counter=&listenerCounters{};m.metrics[p.ID]=counter}
 		s:=Status{ID:p.ID,Address:p.Listener.Address,Protocol:p.Listener.Protocol,DesiredEnabled:p.Listener.Enabled,DesiredRevision:p.Revision,State:"disabled",Code:p.Code}
 		if p.Listener.Enabled{
 			switch{
@@ -118,24 +125,25 @@ func(m *Manager) Reconcile(ctx context.Context)error{
 			case m.Reserved(p.Listener):s.State="failed";s.Code="protected_address"
 			default:
 				if m.live[p.ID]==nil{
-					if err:=m.start(ctx,p);err!=nil{s.State="failed";s.Code="bind_failed"}else{s.State="running";s.Code="ready";s.ObservedRevision=p.Revision}
+					if err:=m.start(ctx,p,counter);err!=nil{s.State="failed";s.Code="bind_failed"}else{s.State="running";s.Code="ready";s.ObservedRevision=p.Revision}
 				}else{s.State="running";s.Code="ready";s.ObservedRevision=p.Revision}
 			}
 		}
 		if old,ok:=m.status[p.ID];!ok||old.State!=s.State||old.Code!=s.Code||old.ObservedRevision!=s.ObservedRevision{m.Record(p.ID,"reconcile",s.State!="failed")}
 		next[p.ID]=s
 	}
+	for id:=range m.metrics{if _,ok:=desired[id];!ok{delete(m.metrics,id)}}
 	m.status=next
 	return nil
 }
 
-func(m *Manager) start(ctx context.Context,p store.ListenerPlan)error{
+func(m *Manager) start(ctx context.Context,p store.ListenerPlan,counter *listenerCounters)error{
 	address,err:=netip.ParseAddrPort(p.Listener.Address);if err!=nil{return err}
 	network:="tcp4";if address.Addr().Is6(){network="tcp6"}
 	l,err:=(&net.ListenConfig{}).Listen(ctx,network,p.Listener.Address);if err!=nil{return err}
-	limited:=newBoundedListener(l,maxConnections)
+	limited:=newBoundedListener(l,maxConnections,counter)
 	srv:=&http.Server{
-		Handler:m.handler(p),
+		Handler:m.handler(p,counter),
 		ReadHeaderTimeout:5*time.Second,ReadTimeout:30*time.Second,WriteTimeout:30*time.Second,IdleTimeout:30*time.Second,MaxHeaderBytes:32<<10,
 		// Avoid logging attacker-controlled TLS errors or request material.
 		ErrorLog:log.New(io.Discard,"",0),
@@ -148,8 +156,8 @@ func(m *Manager) start(ctx context.Context,p store.ListenerPlan)error{
 		original:=cfg.GetConfigForClient
 		cfg.GetConfigForClient=func(hello *tls.ClientHelloInfo)(*tls.Config,error){
 			check,cancel:=context.WithTimeout(hello.Context(),3*time.Second);defer cancel()
-			if err:=m.vault.CheckServiceListener(check,p.ID,p.Generation,time.Now());err!=nil{return nil,connectivity.ErrTLSMaterial}
-			if original!=nil{return original(hello)}
+			if err:=m.vault.CheckServiceListener(check,p.ID,p.Generation,time.Now());err!=nil{counter.tlsGuardRejected.Add(1);return nil,connectivity.ErrTLSMaterial}
+			if original!=nil{next,err:=original(hello);if err!=nil{counter.tlsGuardRejected.Add(1)};return next,err}
 			return nil,nil
 		}
 		srv.TLSConfig=cfg
@@ -205,12 +213,14 @@ type boundedListener struct{
 	slots chan struct{}
 	done chan struct{}
 	once sync.Once
+	counter *listenerCounters
 }
-func newBoundedListener(l net.Listener,n int)*boundedListener{return &boundedListener{Listener:l,slots:make(chan struct{},n),done:make(chan struct{})}}
+func newBoundedListener(l net.Listener,n int,counter *listenerCounters)*boundedListener{return &boundedListener{Listener:l,slots:make(chan struct{},n),done:make(chan struct{}),counter:counter}}
 func(l *boundedListener) Accept()(net.Conn,error){
 	select{case l.slots<-struct{}{}:case <-l.done:return nil,net.ErrClosed}
 	c,err:=l.Listener.Accept();if err!=nil{<-l.slots;return nil,err}
-	return &boundedConn{Conn:c,release:func(){<-l.slots}},nil
+	l.counter.beginConnection()
+	return &boundedConn{Conn:c,release:func(){dec(&l.counter.activeConnections);<-l.slots}},nil
 }
 func(l *boundedListener) Close()error{l.once.Do(func(){close(l.done)});return l.Listener.Close()}
 type boundedConn struct{net.Conn;once sync.Once;release func()}

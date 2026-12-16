@@ -1,0 +1,176 @@
+"use strict";
+
+// The embedded console's typed connectivity views. All mutation and TLS
+// validation uses the existing authenticated management API; there is no
+// browser-side network probe, private key store, or alternate security gate.
+
+const connectivityLabels={upstream:"Upstream",storage:"Storage root",listener:"Listener",route:"Route","certificate-profile":"Certificate profile",trust:"Trust profile"};
+const connectivityCodes={
+ ready:"Ready",disabled:"Disabled",reconcile_pending:"Waiting for reconciliation",bind_failed:"Address could not be bound",protected_address:"Management or readiness address",tls_material_invalid:"TLS material invalid or unavailable",registry_unavailable:"Registry unavailable",shutdown:"Stopped during shutdown",valid:"Validated",configuration_valid:"Configuration valid",egress_allowlist_required:"Explicit destination CIDRs required",egress_denied:"Literal destination denied by egress policy",invalid_egress:"Invalid egress configuration",matched:"Configured route matched",route_not_found:"No matching configured route",reserved_path:"Reserved management or readiness path"
+};
+function connectivityCode(code){return connectivityCodes[code]||fmt(code)}
+function definitionName(r){return h(React.Fragment,null,h("strong",null,r.definition.name),h("div",{className:"muted small"},r.definition.id))}
+function recordDetail(...pairs){return h("dl",{className:"details"},pairs.flatMap(([label,value])=>[h("dt",{key:label+"-label"},label),h("dd",{key:label+"-value"},value??"—")]))}
+function profileOptions(records,predicate,blank,current){
+ const result=records.filter(r=>predicate(r.definition)).map(r=>({value:r.definition.id,label:r.definition.name+" · "+r.definition.id}));
+ if(current&&!result.some(o=>o.value===current))result.push({value:current,label:current+" (unavailable)"});
+ return blank===null?result:[{value:"",label:blank},...result];
+}
+function useConnectivityRegistry(api,refresh){
+ const [state,setState]=useState({items:[],loading:true,error:""});
+ useEffect(()=>{
+  let live=true;setState({items:[],loading:true,error:""});
+  (async()=>{let items=[],after="";const seen=new Set();
+   for(let page=0;page<7;page++){
+    const part=await api("/connectivity?limit=100"+(after?"&after="+encoded(after):""));
+    if(!Array.isArray(part.items))throw new Error("Invalid connectivity registry response.");
+    for(const r of part.items){if(seen.has(r.definition.id))throw new Error("Registry changed during pagination. Refresh and retry.");seen.add(r.definition.id);items.push(r)}
+    if(items.length>512)throw new Error("Connectivity registry limit exceeded.");
+    if(!part.next_cursor){if(live)setState({items,loading:false,error:""});return}
+    if(part.next_cursor===after)throw new Error("Invalid connectivity registry cursor.");
+    after=part.next_cursor;
+    if(!live)return;
+   }
+   throw new Error("Connectivity registry pagination limit exceeded.");
+  })().catch(e=>{if(live)setState({items:[],loading:false,error:e.message})});
+  return()=>{live=false};
+ },[api,refresh]);
+ return state;
+}
+function useServiceDiagnostics(api,refresh){
+ const [state,setState]=useState({data:null,error:"",loading:true});
+ useEffect(()=>{
+  let live=true,timer;setState({data:null,error:"",loading:true});
+  const sample=async()=>{
+   if(!live)return;
+   if(document.visibilityState!=="hidden"){
+    try{const data=await api("/connectivity-diagnostics");if(live)setState({data,error:"",loading:false})}
+    catch(e){if(live)setState(old=>({...old,error:e.message,loading:false}))}
+   }
+   if(live)timer=setTimeout(sample,5000);
+  };
+  sample();return()=>{live=false;clearTimeout(timer)};
+ },[api,refresh]);
+ return state;
+}
+function registryTable(registry,kind,columns,actions){
+ const rows=registry.items.filter(r=>r.definition.kind===kind);
+ return h(React.Fragment,null,registry.error&&h("div",{className:"notice error",role:"alert"},registry.error),registry.loading?h(Empty,null,"Loading configuration…"):h(Table,{rows,keyFor:r=>r.definition.id,columns,actions}));
+}
+function editConnectivity(api,open,registry,kind,record){
+ const d=record?.definition||{}, cfg=d[kind==="certificate-profile"?"certificate":kind]||{}, adminFields=[
+  field("id",connectivityLabels[kind]+" ID","text",{value:d.id||"",disabled:!!record,maxLength:63,placeholder:"local-service"}),
+  field("name","Name","text",{value:d.name||"",maxLength:128})
+ ];
+ const refs=(k,usage,blank,current)=>profileOptions(registry.items,x=>x.kind===k&&(!usage||(k==="trust"?x.trust?.mode===usage:x.certificate?.usage===usage)),blank,current);
+ const https=v=>v.protocol==="https", originHTTPS=v=>v.origin.startsWith("https://"), originHTTP=v=>v.origin.startsWith("http://");
+ let specific=[],describe="";
+ switch(kind){
+ case "upstream":
+  describe="Register an origin, not a full request URL. Destination CIDRs restrict every DNS answer; the origin is not contacted when saving.";
+  specific=[field("origin","Origin","text",{value:cfg.origin||"https://",placeholder:"https://routing.home:9443",maxLength:512}),field("cidrs","Allowed destination CIDRs","textarea",{value:(cfg.allowed_cidrs||[]).join("\n"),required:false,placeholder:"192.168.20.15/32\nfd12:3456::15/128"}),field("allow_loopback","Allow explicitly listed loopback destinations","checkbox",{value:!!cfg.allow_loopback}),field("allow_plain_http","Allow plain HTTP","checkbox",{value:!!cfg.allow_plain_http,show:originHTTP}),field("trust_profile_id","Upstream trust","select",{value:cfg.trust_profile_id||"",options:refs("trust",null,"System CA store (default)",cfg.trust_profile_id),required:false,show:originHTTPS}),field("client_certificate_profile_id","Client certificate (optional)","select",{value:cfg.client_certificate_profile_id||"",options:refs("certificate-profile","client","None",cfg.client_certificate_profile_id),required:false,show:originHTTPS})];
+  break;
+ case "storage":
+  describe="Register a pre-mounted absolute Linux path. This does not mount storage or verify filesystem access.";
+  specific=[field("root","Absolute storage root","text",{value:cfg.root||"",placeholder:"/srv/conflux/maps",maxLength:1024}),field("writable","Allow writes at the resource level","checkbox",{value:!!cfg.writable})];break;
+ case "listener":
+  describe="Enabled listeners bind real sockets. Editing an enabled listener can close existing connections. Plain HTTP is loopback-only and cannot authenticate service requests.";
+  specific=[field("address","Bind address and port","text",{value:cfg.address||"127.0.0.1:9443",placeholder:"192.168.1.20:9443 or [::1]:9443"}),field("protocol","Protocol","select",{value:cfg.protocol||"https",options:options("https","http")}),field("certificate_profile_id","Server certificate profile","select",{value:cfg.certificate_profile_id||"",options:refs("certificate-profile","server","None (disabled HTTPS only)",cfg.certificate_profile_id),required:false,show:https}),field("client_trust_profile_id","Client trust for mTLS (optional)","select",{value:cfg.client_trust_profile_id||"",options:refs("trust","custom","None · bearer authentication",cfg.client_trust_profile_id),required:false,show:https}),field("enabled","Enable listener and bind socket","checkbox",{value:!!cfg.enabled})];break;
+ case "route":
+  describe="The route selects a Flux and required access scope. Exact hosts take priority over wildcard hosts, then the longest matching segment prefix.";
+  specific=[field("listener_id","Listener","select",{value:cfg.listener_id||"",options:refs("listener",null,"Select listener",cfg.listener_id)}),field("host","Host (or *)","text",{value:cfg.host||"*",placeholder:"maps.home"}),field("path_prefix","Path prefix","text",{value:cfg.path_prefix||"/",maxLength:1024}),field("flux_id","Target Flux ID","text",{value:cfg.flux_id||"",placeholder:"maps",maxLength:63}),field("action","Required scope action","select",{value:cfg.action||"read",options:options("read","write","invoke")})];break;
+ case "trust":
+  describe="Pin specific Vault CA bundle versions. Inbound client identity trust must use custom-only CA mode.";
+  specific=[field("mode","Trust mode","select",{value:cfg.mode||"custom",options:options("custom","system","system-and-custom")}),field("authorities","CA Vault version pins (one per line)","textarea",{value:(cfg.authorities||[]).map(p=>p.ref+"@"+p.version).join("\n"),placeholder:"vault://private-ca@1",required:false,show:v=>v.mode!=="system"})];break;
+ case "certificate-profile":
+  describe="Pin an existing atomic TLS keypair and trust profile. Rotating a Vault secret does not repin the certificate; edit this profile only after staging the new version.";
+  specific=[field("usage","Certificate usage","select",{value:cfg.usage||"server",options:options("server","client")}),field("material_ref","Vault keypair reference","text",{value:cfg.material?.ref||"",placeholder:"vault://edge-keypair"}),field("material_version","Vault keypair version","number",{value:cfg.material?.version||1,min:1}),field("trust_profile_id","Verification trust profile","select",{value:cfg.trust_profile_id||"",options:refs("trust",null,"Select trust profile",cfg.trust_profile_id)}),field("names","Declared server names / IPs","textarea",{value:(cfg.names||[]).join("\n"),placeholder:"maps.home\n192.168.1.20",required:false,show:v=>v.usage==="server"})];break;
+ default:return;
+ }
+ const pin=(ref,version)=>{if(!/^vault:\/\/[a-z][a-z0-9-]{0,62}$/.test(ref)||number(version)<1)throw new Error("Enter a vault://id reference and positive pinned version.");return {ref,version:number(version)}};
+ const submit=v=>{
+  let config,key=kind==="certificate-profile"?"certificate":kind;
+  switch(kind){
+  case "upstream":
+   config={origin:v.origin,allowed_cidrs:parseList(v.cidrs),allow_loopback:v.allow_loopback,...(originHTTP(v)?{allow_plain_http:v.allow_plain_http}:{trust_profile_id:v.trust_profile_id,client_certificate_profile_id:v.client_certificate_profile_id})};break;
+  case "storage":config={root:v.root,writable:v.writable};break;
+  case "listener":config={address:v.address,protocol:v.protocol,enabled:v.enabled,...(https(v)?{certificate_profile_id:v.certificate_profile_id,client_trust_profile_id:v.client_trust_profile_id}:{})};break;
+  case "route":config={listener_id:v.listener_id,host:v.host,path_prefix:v.path_prefix,flux_id:v.flux_id,action:v.action};break;
+  case "trust":config={mode:v.mode,authorities:v.mode==="system"?[]:parseList(v.authorities).map(line=>{const m=/^(vault:\/\/[a-z][a-z0-9-]{0,62})@([1-9][0-9]*)$/.exec(line);if(!m)throw new Error("Enter each authority as vault://id@version.");return pin(m[1],m[2])})};break;
+  case "certificate-profile":config={usage:v.usage,material:pin(v.material_ref,v.material_version),trust_profile_id:v.trust_profile_id,names:v.usage==="server"?parseList(v.names):[]};break;
+  }
+  return api("/connectivity/"+encoded(v.id),"PUT",{definition:{id:v.id,name:v.name,kind,[key]:config},expected_revision:record?.revision||0});
+ };
+ open({title:(record?"Edit ":"New ")+connectivityLabels[kind].toLowerCase(),description:describe,fields:[...adminFields,...specific],submit,success:kind==="listener"?"Desired listener saved. Check observed runtime status.":"Configuration saved."});
+}
+function editActions(api,open,registry,record,canEdit,extra=[]){
+ return [...extra, ...(canEdit?[
+  h(Button,{key:"edit",onClick:()=>editConnectivity(api,open,registry,record.definition.kind,record)},"Edit"),
+  h(Button,{key:"delete",danger:true,onClick:()=>askConfirm(open,"Delete "+connectivityLabels[record.definition.kind].toLowerCase(),"Delete "+record.definition.id+"? References may block removal. Enabled listener sockets will be closed.",()=>api("/connectivity/"+encoded(record.definition.id)+"?expected_revision="+record.revision,"DELETE"),true)},"Delete")
+ ]:[])];
+}
+function ConnectivityResources({api,refresh,open,run,role}){
+ const registry=useConnectivityRegistry(api,refresh),canEdit=role==="administrator";
+ const newResource=(kind,label)=>canEdit&&h(Button,{primary:true,disabled:registry.loading||!!registry.error,onClick:()=>editConnectivity(api,open,registry,kind,null)},label);
+ const check=r=>run(async()=>{
+  const result=await api("/connectivity/"+encoded(r.definition.id)+"/transport-status");
+  open({title:"Upstream configuration · "+r.definition.id,content:h(React.Fragment,null,h(Pill,{state:result.valid?"good":"bad"},connectivityCode(result.code)),recordDetail(["Revision",result.revision],["Checked",date(result.checked_at)],["Network tested","No · DNS and connection are not attempted"]))});
+ },false);
+ return h(React.Fragment,null,h(PageHeading,{title:"Resources",description:"Registered upstream origins and pre-mounted storage roots"}),h(Panel,{title:"Upstreams",actions:newResource("upstream","New upstream")},registryTable(registry,"upstream",[["Upstream",definitionName],["Origin",r=>h(Text,{value:r.definition.upstream.origin})],["Destination CIDRs",r=>r.definition.upstream.allowed_cidrs?.length?h("div",{className:"stacked-values"},r.definition.upstream.allowed_cidrs.map(x=>h("code",{key:x},x))):h(State,{value:"Not configured"})],["TLS / client identity",r=>h("div",null,r.definition.upstream.trust_profile_id|| (r.definition.upstream.allow_plain_http?"Plain HTTP":"System CA"),h("div",{className:"small muted"},r.definition.upstream.client_certificate_profile_id||"No client certificate"))],["Revision",r=>r.revision]],r=>editActions(api,open,registry,r,canEdit,[h(Button,{key:"check",onClick:()=>check(r)},"Check configuration")]))),h(Panel,{title:"Storage roots",actions:newResource("storage","New storage root")},registryTable(registry,"storage",[["Storage",definitionName],["Root",r=>h(Text,{value:r.definition.storage.root})],["Access",r=>r.definition.storage.writable?"Read / write":"Read only"],["Revision",r=>r.revision]],r=>editActions(api,open,registry,r,canEdit))));
+}
+function listenerAuth(l){return l.protocol==="http"?"HTTPS required":l.client_trust_profile_id?"mTLS":"Bearer · TLS"}
+function listenerObserved(rec,sample){
+ if(sample.error)return {state:"unavailable",code:"Status unavailable"};
+ if(!sample.data)return {state:"pending",code:"Waiting for status"};
+ const row=sample.data.listeners.find(s=>s.id===rec.definition.id);
+ if(!row||row.desired_revision!==rec.revision)return {state:"pending",code:"Waiting for reconciliation"};
+ return {state:row.state,code:connectivityCode(row.code),revision:row.observed_revision};
+}
+function ConnectivityListeners({api,refresh,open,role}){
+ const registry=useConnectivityRegistry(api,refresh),sample=useServiceDiagnostics(api,refresh),canEdit=role==="administrator";
+ const toggle=r=>{const enabled=!r.definition.listener.enabled;askConfirm(open,enabled?"Enable listener":"Disable listener",enabled?"Bind "+r.definition.listener.address+" and expose the configured service routes?":"Close the listener socket and existing connections?",()=>api("/connectivity/"+encoded(r.definition.id),"PUT",{definition:{...r.definition,listener:{...r.definition.listener,enabled}},expected_revision:r.revision}),!enabled)};
+ return h(React.Fragment,null,h(PageHeading,{title:"Listeners",description:"Desired configuration and observed service sockets",actions:canEdit&&h(Button,{primary:true,onClick:()=>editConnectivity(api,open,registry,"listener",null),disabled:registry.loading||!!registry.error},"New listener")}),sample.error&&h("div",{className:"notice error",role:"alert"},sample.error),h(Panel,{title:"Service listeners",actions:sample.data&&h("span",{className:"small muted"},"Sampled "+date(sample.data.sampled_at))},registryTable(registry,"listener",[["Listener",definitionName],["Bind",r=>h(React.Fragment,null,h(Text,{value:r.definition.listener.address}),h("div",{className:"small muted"},r.definition.listener.protocol.toUpperCase()))],["Authentication",r=>listenerAuth(r.definition.listener)],["Desired",r=>h(React.Fragment,null,h(State,{value:r.definition.listener.enabled?"Enabled":"Disabled"}),h("div",{className:"small muted"},"r"+r.revision))],["Observed",r=>{const st=listenerObserved(r,sample);return h(React.Fragment,null,h(State,{value:st.state}),h("div",{className:"small muted"},st.revision?"r"+st.revision+" · "+st.code:st.code))}],["TLS profile",r=>r.definition.listener.certificate_profile_id||"—"]],r=>editActions(api,open,registry,r,canEdit,canEdit?[h(Button,{key:"toggle",primary:!r.definition.listener.enabled,onClick:()=>toggle(r),disabled:!r.definition.listener.enabled&&r.definition.listener.protocol==="https"&&!r.definition.listener.certificate_profile_id},r.definition.listener.enabled?"Disable":"Enable")]:[]))));
+}
+function routePreviewDialog(api,open,registry){
+ const listeners=profileOptions(registry.items,d=>d.kind==="listener","Select listener");
+ open({title:"Preview route",description:"Configuration match only. This does not establish TLS, authenticate a client, or send traffic.",fields:[field("listener_id","Listener","select",{options:listeners,value:""}),field("host","Host without port","text",{placeholder:"maps.home"}),field("path","Canonical path","text",{value:"/maps"}),field("method","HTTP method","select",{value:"GET",options:options("GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS")})],confirm:"Preview",submit:v=>api("/connectivity-route-preview","POST",v),onResult:r=>open({title:"Route preview",content:h(React.Fragment,null,h(Pill,{state:r.matched?"good":"bad"},connectivityCode(r.code)),recordDetail(["Listener desired",r.listener_enabled?"Enabled":"Disabled"],["Authentication",r.authentication],["Host declared in TLS profile",r.host_declared?"Yes":"No"],["Matched route",r.route_id||"—"],["Matched prefix",r.route?.path_prefix],["Required scope",r.required_scope?r.required_scope.resource+" · "+r.required_scope.action:"—"],["Method allowed by route",r.matched?(r.method_allowed?"Yes":"No"):"—"],["Target desired",r.target_desired||"—"],["Target desired revision",r.target_revision]),h("p",{className:"small muted"},"No client policy, certificate handshake, or running Flux was tested."))})});
+}
+function ConnectivityRoutes({api,refresh,open,role}){
+ const registry=useConnectivityRegistry(api,refresh),canEdit=role==="administrator";
+ const ready=!registry.loading&&!registry.error&&registry.items.some(r=>r.definition.kind==="listener");
+ return h(React.Fragment,null,h(PageHeading,{title:"Routes",description:"Host and segment-prefix routing to Flux targets",actions:[h(Button,{key:"preview",onClick:()=>routePreviewDialog(api,open,registry),disabled:!ready},"Preview route"),canEdit&&h(Button,{key:"new",primary:true,onClick:()=>editConnectivity(api,open,registry,"route",null),disabled:!ready},"New route")]}),h(Panel,{title:"Route definitions"},registryTable(registry,"route",[["Route",definitionName],["Listener",r=>r.definition.route.listener_id],["Host",r=>h(Text,{value:r.definition.route.host})],["Path prefix",r=>h(Text,{value:r.definition.route.path_prefix})],["Target / action",r=>h("div",null,r.definition.route.flux_id,h("div",{className:"small muted"},r.definition.route.action))],["Revision",r=>r.revision]],r=>editActions(api,open,registry,r,canEdit))));
+}
+function tlsVaultEditor(api,open,type,record){
+ const isPair=type==="tls-keypair";
+ const materialFields=[field("certificate_pem",isPair?"Public certificate chain (PEM)":"CA bundle (PEM)","textarea",{maxLength:65536,placeholder:"-----BEGIN CERTIFICATE-----"})];
+ if(isPair)materialFields.push(field("key_file","Private key PEM file","file",{accept:".pem,.key,.txt"}));
+ open({title:record?(isPair?"Rotate TLS keypair":"Rotate CA bundle"):(isPair?"Import TLS keypair":"Import CA bundle"),description:"The material is submitted through HTTPS and stored as a new encrypted Vault value. Private keys are read from the selected local file and are never displayed or returned. Existing profile pins do not change.",fields:[...(!record?[field("id","Vault record ID","text",{maxLength:63}),field("name","Name","text",{maxLength:128})]:[]),...materialFields],confirm:record?"Rotate":"Import",submit:async v=>{
+  let value=v.certificate_pem;
+  if(isPair){if(!v.key_file||v.key_file.size===0||v.key_file.size>65536)throw new Error("Select a private key PEM file no larger than 64 KiB.");value={certificate_pem:v.certificate_pem,private_key_pem:await v.key_file.text()}}
+  if(record)return api("/vault/"+encoded(record.id)+"/rotate","POST",{value,expected_revision:record.revision});
+  return api("/vault","POST",{id:v.id,name:v.name,type,value});
+ },success:record?"New Vault version saved. Existing profile pins are unchanged.":"TLS material imported into Vault."});
+}
+function TLSStatusDetails({status}){
+ const cert=status.certificate,trust=status.trust;
+ return h(React.Fragment,null,h(Pill,{state:status.valid?"good":"bad"},connectivityCode(status.code)),recordDetail(["Profile revision",status.revision],...(cert?[["SHA-256 fingerprint",h(Text,{value:cert.sha256})],["Valid from",date(cert.not_before)],["Expires",date(cert.not_after)],["Chain length",cert.chain_length]]:[]),...(trust?[["Mode",trust.mode],["Custom authorities",trust.custom_authority_count],["Earliest custom expiry",date(trust.earliest_custom_expiry)]]:[])),h("p",{className:"small muted"},"Validation checks current pinned material; it is not a running connection."));
+}
+function ConnectivityCertificates({api,refresh,open,run,role}){
+ const registry=useConnectivityRegistry(api,refresh),canEdit=role==="administrator",canImport=canEdit||role==="security-administrator";
+ const check=r=>run(async()=>{const status=await api("/connectivity/"+encoded(r.definition.id)+"/tls-status");open({title:"TLS status · "+r.definition.id,content:h(TLSStatusDetails,{status})})},false);
+ const newProfile=(kind,label)=>canEdit&&h(Button,{primary:true,onClick:()=>editConnectivity(api,open,registry,kind,null),disabled:registry.loading||!!registry.error||(kind==="certificate-profile"&&!registry.items.some(r=>r.definition.kind==="trust"))},label);
+ const actions=r=>editActions(api,open,registry,r,canEdit,[h(Button,{key:"check",onClick:()=>check(r)},"Check TLS")]);
+ return h(React.Fragment,null,h(PageHeading,{title:"Certificates & trust",description:"Vault-pinned TLS identities and CA trust profiles",actions:canImport&&[h(Button,{key:"ca",onClick:()=>tlsVaultEditor(api,open,"certificate")},"Import CA"),h(Button,{key:"pair",onClick:()=>tlsVaultEditor(api,open,"tls-keypair")},"Import TLS keypair")]}),h(Panel,{title:"Trust profiles",actions:newProfile("trust","New trust profile")},registryTable(registry,"trust",[["Name",definitionName],["Mode",r=>r.definition.trust.mode],["Pinned authorities",r=>r.definition.trust.authorities?.length?h("div",{className:"stacked-values"},r.definition.trust.authorities.map(p=>h("code",{key:p.ref},p.ref+" @"+p.version))):"System only"],["Revision",r=>r.revision]],actions)),h(Panel,{title:"Certificate profiles",actions:newProfile("certificate-profile","New certificate profile")},registryTable(registry,"certificate-profile",[["Name",definitionName],["Usage",r=>r.definition.certificate.usage],["Keypair pin",r=>h(Text,{value:r.definition.certificate.material.ref+" @"+r.definition.certificate.material.version})],["Trust",r=>r.definition.certificate.trust_profile_id],["Names",r=>r.definition.certificate.names?.join(", ")||"—"],["Revision",r=>r.revision]],actions)));
+}
+function ClientCertificates({api,refresh,open,client}){
+ const path="/clients/"+encoded(client.id)+"/certificates",list=useList(api,path,refresh),registry=useConnectivityRegistry(api,refresh);
+ const trusts=profileOptions(registry.items,d=>d.kind==="trust"&&d.trust.mode==="custom","Select private trust profile");
+ const enroll=()=>open({title:"Enroll client certificate",description:"Enroll a public leaf-first chain for this enabled client. Keep the private key on the client device. The CA signature is not sufficient without scopes and an allow policy.",fields:[field("label","Label"),field("trust_profile_id","Private trust profile","select",{options:trusts,value:""}),field("certificate_pem","Public client certificate chain (PEM)","textarea",{maxLength:65536,placeholder:"-----BEGIN CERTIFICATE-----"}),field("scopes","Service scopes (JSON)","textarea",{value:json([{resource:"flux:maps",action:"read"}])}),field("days","Maximum lifetime (days)","number",{value:30,min:1,max:365})],confirm:"Enroll",submit:v=>api(path,"POST",{label:v.label,trust_profile_id:v.trust_profile_id,certificate_pem:v.certificate_pem,scopes:parseObject(v.scopes),expires_in_seconds:number(v.days)*86400})});
+ return h(Panel,{title:"Client certificates · "+client.name,actions:h(Button,{primary:true,onClick:enroll,disabled:!client.enabled||registry.loading||trusts.length<2},"Enroll certificate")},registry.error&&h("div",{className:"notice error"},registry.error),!registry.loading&&trusts.length<2&&h("p",{className:"small muted"},"Create a custom-only trust profile before enrollment."),h(Listing,{list,keyFor:r=>r.fingerprint,columns:[["Label",r=>r.label],["Fingerprint",r=>h(Text,{value:r.fingerprint})],["Trust",r=>r.trust_profile_id],["Credential expiry",r=>date(r.expires_at)],["Certificate expiry",r=>date(r.certificate_not_after)],["Status",r=>h(Pill,{state:r.revoked_at||r.expires_at*1000<=Date.now()?"bad":"good"},r.revoked_at?"Revoked":r.expires_at*1000<=Date.now()?"Expired":"Active")],["Scopes",r=>(r.scopes||[]).map(s=>s.resource+" · "+s.action).join(", ")],["Last used",r=>date(r.last_used_at)]],actions:r=>!r.revoked_at&&h(Button,{danger:true,onClick:()=>askConfirm(open,"Revoke client certificate","This fingerprint cannot be used again. Enroll a new leaf certificate to rotate.",()=>api(path+"/"+encoded(r.fingerprint),"DELETE"),true)},"Revoke")}));
+}
+function ConnectivityDiagnostics({api,refresh}){
+ const sample=useServiceDiagnostics(api,refresh),d=sample.data;
+ const total=(key)=>d.listeners.reduce((n,s)=>n+(s.counters?.[key]||0),0);
+ const metrics=d?[["Running listeners",d.listeners.filter(l=>l.state==="running").length],["Failed listeners",d.listeners.filter(l=>l.state==="failed").length],["Active connections",total("active_connections")],["Requests received",total("requests")]]:[];
+ return h(React.Fragment,null,h(PageHeading,{title:"Connectivity diagnostics",description:"Process-local listener and transport counters",actions:d&&h("span",{className:"small muted"},(sample.error?"Last successful sample ":"Sampled ")+date(d.sampled_at))}),sample.error&&h("div",{className:"notice error",role:"alert"},sample.error),!d?h(Empty,null,sample.loading?"Loading diagnostics…":"Diagnostics unavailable."):h(React.Fragment,null,h("div",{className:"grid"},metrics.map(([label,value])=>h("div",{key:label,className:"card"},h("div",{className:"muted"},label),h("div",{className:"metric"},fmt(value))))),h(Panel,{title:"Listener activity"},h(Table,{rows:d.listeners,columns:[["Listener",r=>h("div",null,h("strong",null,r.id),h("div",{className:"small muted"},r.address))],["Observed",r=>h(React.Fragment,null,h(State,{value:r.state}),h("div",{className:"small muted"},connectivityCode(r.code)))],["Revision",r=>"r"+r.desired_revision+" / "+(r.observed_revision?"r"+r.observed_revision:"—")],["Connections",r=>h("div",null,r.counters.active_connections+" active",h("div",{className:"muted small"},r.counters.connections+" total · "+r.counters.peak_connections+" peak"))],["Requests",r=>h("div",null,r.counters.requests+" total",h("div",{className:"small muted"},r.counters.active_requests+" active · "+r.counters.peak_requests+" peak"))],["Admission",r=>h("div",null,r.counters.admitted+" admitted",h("div",{className:"small muted"},r.counters.dispatched+" dispatched"))],["Rejections",r=>h("div",{className:"stacked-values"},h("span",null,r.counters.authentication_denied+" auth · "+r.counters.policy_denied+" policy"),h("span",null,r.counters.invalid_requests+" invalid · "+r.counters.no_route+" no route"),h("span",null,r.counters.unavailable+" unavailable · "+r.counters.tls_guard_rejected+" TLS guard"))]]})),h(Panel,{title:"Reconciliation"},recordDetail(["Process started",date(d.started_at)],["Last attempt",date(d.last_reconcile_attempt)],["Last successful sweep",date(d.last_reconcile_success)],["Attempts / registry errors",d.reconcile_attempts+" / "+d.reconcile_errors],["Protected management and readiness binds",h("div",{className:"stacked-values"},d.protected_addresses.map(a=>h("code",{key:a},a)))])),h(Panel,{title:"Outbound transport"},recordDetail(["Operations attempted",d.upstream.attempts],["Configuration rejected",d.upstream.configuration_rejected],["Transport failures",d.upstream.transport_failed],["Responses opened",d.upstream.responses_opened]),h("p",{className:"small muted"},"Counters reset on process restart. A dispatched request or opened response is not a guarantee of application success; TLS guard rejections are not a count of every TLS handshake failure."))));
+}

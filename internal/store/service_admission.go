@@ -135,10 +135,9 @@ func(v *Vault) AdmitService(ctx context.Context,id,generation,host,path,method s
 	for _,name:=range profile.Names{if name==host{declared=true;break}}
 	if !declared{out.Code="invalid_host";return out,nil}
 	router,err:=connectivity.CompileRouter(t.definitions());if err!=nil{return out,err}
+	if connectivity.ReservedServicePath(path){out.Code="route_not_found";return out,nil}
 	route,ok:=router.Match(id,host,path);if !ok{out.Code="route_not_found";return out,nil}
-	if !security.ValidMethod(method){out.Code="method_not_allowed";return out,nil}
-	if route.Action=="read"&&method!="GET"&&method!="HEAD"&&method!="OPTIONS"{out.Code="method_not_allowed";return out,nil}
-	if route.Action=="write"&&(method=="GET"||method=="HEAD"||method=="OPTIONS"){out.Code="method_not_allowed";return out,nil}
+	if !route.MethodAllowed(method){out.Code="method_not_allowed";return out,nil}
 	req:=security.AccessRequest{Scope:security.Scope{Resource:"flux:"+route.FluxID,Action:route.Action},Method:method}
 	var p security.Principal;var decision security.Decision
 	if l.ClientTrustProfileID!=""{

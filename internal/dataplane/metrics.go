@@ -1,0 +1,99 @@
+package dataplane
+
+import (
+	"sort"
+	"sync/atomic"
+	"time"
+)
+
+// All counters are process-local and bounded by the registered listeners.
+// No per-client, URL, host, credential, request payload or raw error labels.
+type listenerCounters struct {
+	requests, admitted, dispatched atomic.Uint64
+	invalid, authDenied, policyDenied, noRoute, unavailable atomic.Uint64
+	activeRequests, peakRequests atomic.Uint64
+	connections, activeConnections, peakConnections atomic.Uint64
+	tlsGuardRejected atomic.Uint64
+}
+
+type ListenerCounters struct {
+	Requests uint64 `json:"requests"`
+	Admitted uint64 `json:"admitted"`
+	Dispatched uint64 `json:"dispatched"`
+	InvalidRequests uint64 `json:"invalid_requests"`
+	AuthenticationDenied uint64 `json:"authentication_denied"`
+	PolicyDenied uint64 `json:"policy_denied"`
+	NoRoute uint64 `json:"no_route"`
+	Unavailable uint64 `json:"unavailable"`
+	ActiveRequests uint64 `json:"active_requests"`
+	PeakRequests uint64 `json:"peak_requests"`
+	Connections uint64 `json:"connections"`
+	ActiveConnections uint64 `json:"active_connections"`
+	PeakConnections uint64 `json:"peak_connections"`
+	TLSGuardRejected uint64 `json:"tls_guard_rejected"`
+}
+
+func peak(active, high *atomic.Uint64){
+	n:=active.Add(1)
+	for previous:=high.Load();n>previous;previous=high.Load(){if high.CompareAndSwap(previous,n){break}}
+}
+func dec(active *atomic.Uint64){active.Add(^uint64(0))}
+func(c *listenerCounters) beginRequest(){c.requests.Add(1);peak(&c.activeRequests,&c.peakRequests)}
+func(c *listenerCounters) beginConnection(){c.connections.Add(1);peak(&c.activeConnections,&c.peakConnections)}
+func(c *listenerCounters) rejected(code string){
+	switch code {
+	case "authentication_required":c.authDenied.Add(1)
+	case "permission_denied":c.policyDenied.Add(1)
+	case "route_not_found":c.noRoute.Add(1)
+	case "unavailable","flux_unavailable":c.unavailable.Add(1)
+	default:c.invalid.Add(1)
+	}
+}
+func(c *listenerCounters) snapshot()ListenerCounters{
+	if c==nil{return ListenerCounters{}}
+	return ListenerCounters{
+		Requests:c.requests.Load(),Admitted:c.admitted.Load(),Dispatched:c.dispatched.Load(),InvalidRequests:c.invalid.Load(),
+		AuthenticationDenied:c.authDenied.Load(),PolicyDenied:c.policyDenied.Load(),NoRoute:c.noRoute.Load(),Unavailable:c.unavailable.Load(),
+		ActiveRequests:c.activeRequests.Load(),PeakRequests:c.peakRequests.Load(),Connections:c.connections.Load(),ActiveConnections:c.activeConnections.Load(),
+		PeakConnections:c.peakConnections.Load(),TLSGuardRejected:c.tlsGuardRejected.Load(),
+	}
+}
+
+type ListenerDiagnostics struct {
+	Status
+	Counters ListenerCounters `json:"counters"`
+}
+type UpstreamCounters struct {
+	Attempts uint64 `json:"attempts"`
+	ConfigurationRejected uint64 `json:"configuration_rejected"`
+	TransportFailed uint64 `json:"transport_failed"`
+	ResponsesOpened uint64 `json:"responses_opened"`
+}
+type Diagnostics struct {
+	StartedAt time.Time `json:"started_at"`
+	SampledAt time.Time `json:"sampled_at"`
+	LastReconcileAttempt *time.Time `json:"last_reconcile_attempt,omitempty"`
+	LastReconcileSuccess *time.Time `json:"last_reconcile_success,omitempty"`
+	ReconcileAttempts uint64 `json:"reconcile_attempts"`
+	ReconcileErrors uint64 `json:"reconcile_errors"`
+	ProtectedAddresses []string `json:"protected_addresses"`
+	Listeners []ListenerDiagnostics `json:"listeners"`
+	Upstream UpstreamCounters `json:"upstream"`
+}
+type upstreamCounters struct{
+	attempts,configRejected,transportFailed,responsesOpened atomic.Uint64
+}
+
+// Snapshot returns a bounded copy of observed state. Counters are sampled
+// independently while requests run; no per-request event journal is kept.
+func(m *Manager) Diagnostics()Diagnostics{
+	m.mu.Lock();defer m.mu.Unlock()
+	d:=Diagnostics{StartedAt:m.startedAt,SampledAt:time.Now().UTC(),ReconcileAttempts:m.reconcileAttempts,ReconcileErrors:m.reconcileErrors,Listeners:[]ListenerDiagnostics{},ProtectedAddresses:[]string{}}
+	if !m.lastAttempt.IsZero(){t:=m.lastAttempt;d.LastReconcileAttempt=&t}
+	if !m.lastSuccess.IsZero(){t:=m.lastSuccess;d.LastReconcileSuccess=&t}
+	for _,addr:=range m.protected{d.ProtectedAddresses=append(d.ProtectedAddresses,addr.String())}
+	for id,s:=range m.status{d.Listeners=append(d.Listeners,ListenerDiagnostics{Status:s,Counters:m.metrics[id].snapshot()})}
+	sort.Slice(d.Listeners,func(i,j int)bool{return d.Listeners[i].ID<d.Listeners[j].ID})
+	d.Upstream=UpstreamCounters{Attempts:m.upstream.attempts.Load(),ConfigurationRejected:m.upstream.configRejected.Load(),TransportFailed:m.upstream.transportFailed.Load(),ResponsesOpened:m.upstream.responsesOpened.Load()}
+	return d
+}

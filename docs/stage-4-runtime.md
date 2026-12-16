@@ -103,3 +103,5 @@ lease draining, and a native production binary listener smoke test across
 install/upgrade/rollback. Real application data handlers, general protocol
 upgrades, live TLS hot-swap without reconnecting, throughput tuning, and
 the connectivity console are future work.
+
+**Stage 4M–4O follow-up:** [connectivity console and diagnostics](stage-4-console.md) adds protected operational status, bounded process counters, UI configuration and certificate enrollment, route preview and offline upstream validation.

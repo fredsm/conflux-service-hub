@@ -62,6 +62,12 @@ func(t *tlsValidator) inboundTLS(ctx context.Context,listenerID string)(*tls.Con
 func(v *Vault) BuildUpstreamClient(ctx context.Context,upstreamID string,protected []netip.AddrPort,now time.Time)(*http.Client,error){
 	tx,err:=v.s.db.BeginTx(ctx,nil);if err!=nil{return nil,err};defer tx.Rollback()
 	t,err:=newTLSValidator(ctx,v,tx,nil,now);if err!=nil{return nil,err}
+	client,err:=t.upstreamClient(ctx,upstreamID,protected);if err!=nil{return nil,err}
+	if err=tx.Commit();err!=nil{client.CloseIdleConnections();return nil,err}
+	return client,nil
+}
+
+func(t *tlsValidator) upstreamClient(ctx context.Context,upstreamID string,protected []netip.AddrPort)(*http.Client,error){
 	d,ok:=t.defs[upstreamID]
 	if !ok||d.Upstream==nil{return nil,connectivity.ErrReference}
 	u:=*d.Upstream
@@ -72,7 +78,7 @@ func(v *Vault) BuildUpstreamClient(ctx context.Context,upstreamID string,protect
 		if u.TrustProfileID!=""{
 			trust,err:=t.trust(ctx,u.TrustProfileID);if err!=nil{return nil,err};roots=trust.pool
 		}else{
-			roots,_,err=tlsmaterial.BuildTrust("system",nil,now);if err!=nil{return nil,connectivity.ErrTLSMaterial}
+			roots,_,err=tlsmaterial.BuildTrust("system",nil,t.now);if err!=nil{return nil,connectivity.ErrTLSMaterial}
 		}
 		var pair *tls.Certificate
 		if u.ClientCertificateProfileID!=""{
@@ -80,7 +86,5 @@ func(v *Vault) BuildUpstreamClient(ctx context.Context,upstreamID string,protect
 		}
 		tlsCfg,err=transport.OutboundTLS(origin.Hostname(),roots,pair);if err!=nil{return nil,err}
 	}
-	client,err:=transport.UpstreamClient(u,tlsCfg,protected,nil);if err!=nil{return nil,err}
-	if err=tx.Commit();err!=nil{client.CloseIdleConnections();return nil,err}
-	return client,nil
+	return transport.UpstreamClient(u,tlsCfg,protected,nil)
 }

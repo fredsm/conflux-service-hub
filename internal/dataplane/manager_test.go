@@ -88,6 +88,9 @@ func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T){
 		return &http.Client{Transport:tr,Timeout:4*time.Second}
 	}
 	client:=newClient(nil)
+	wrong:=&http.Client{Transport:&http.Transport{TLSClientConfig:&tls.Config{RootCAs:roots,ServerName:"wrong.internal",MinVersion:tls.VersionTLS12}},Timeout:4*time.Second}
+	if resp,e:=wrong.Get("https://"+l.Listener.Address+"/maps");e==nil{resp.Body.Close();t.Fatal("wrong SNI accepted")}
+	wrong.CloseIdleConnections()
 	url:="https://"+l.Listener.Address
 	check:=func(cl *http.Client,method,path,token,host string,want int){
 		t.Helper();req,e:=http.NewRequest(method,url+path,nil);if e!=nil{t.Fatal(e)}
@@ -139,12 +142,18 @@ func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T){
 	reconcile();status("edge","failed","tls_material_invalid");checkClosed(t,l.Listener.Address)
 	keypair,e=v.Update(ctx,a,keypair.ID,store.VaultUpdate{Enabled:&on,ExpectedRevision:keypair.Revision},now);if e!=nil{t.Fatal(e)}
 	reconcile();status("edge","running","ready")
+	// Counters persist across listener generations and distinguish admission outcomes.
+	diag:=m.Diagnostics();var counters ListenerCounters
+	for _,row:=range diag.Listeners{if row.ID=="edge"{counters=row.Counters}}
+	if counters.Requests<18||counters.Admitted<4||counters.Dispatched!=counters.Admitted||counters.AuthenticationDenied<4||counters.PolicyDenied<2||counters.NoRoute<1||counters.InvalidRequests<3||counters.Unavailable<2||counters.Connections<2||counters.TLSGuardRejected<1||counters.ActiveRequests!=0{t.Fatalf("unexpected listener counters: %+v",counters)}
+	if diag.ReconcileAttempts<5||diag.ReconcileErrors!=0||diag.LastReconcileSuccess==nil||len(diag.ProtectedAddresses)!=2{t.Fatalf("unexpected reconcile diagnostics: %+v",diag)}
 	// New manager reconstructs persisted enabled listeners after shutdown.
 	closeCtx,cancel:=context.WithTimeout(ctx,3*time.Second);defer cancel();if e=m.Close(closeCtx);e!=nil{t.Fatal(e)}
 	checkClosed(t,l.Listener.Address)
 	m2,e:=New(v,orch,orch.Events,protected);if e!=nil{t.Fatal(e)};defer m2.Close(ctx)
 	if e=m2.Reconcile(ctx);e!=nil{t.Fatal(e)}
 	if st,_:=m2.Status("edge");st.State!="running"{t.Fatal(st)}
+	for _,row:=range m2.Diagnostics().Listeners{if row.Counters.Requests!=0||row.Counters.Connections!=0{t.Fatal("process counters reused after restart")}}
 	l.Listener.Enabled=false;put(l,3);if e=m2.Reconcile(ctx);e!=nil{t.Fatal(e)};checkClosed(t,l.Listener.Address)
 	// Even an explicitly allowlisted upstream cannot contact the actual
 	// non-default management address protected by this manager.
@@ -152,4 +161,7 @@ func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T){
 	put(up,0);req,_:=http.NewRequest("GET",up.Upstream.Origin,strings.NewReader(""))
 	dialCtx,dc:=context.WithTimeout(ctx,time.Second);defer dc()
 	if resp,e:=m2.DoUpstream(dialCtx,up.ID,req);e==nil{resp.Body.Close();t.Fatal("protected management upstream connected")}
+	if u:=m2.Diagnostics().Upstream;u.Attempts!=1||u.TransportFailed!=1||u.ResponsesOpened!=0{t.Fatalf("outbound counters: %+v",u)}
+	statusCheck,e:=m2.UpstreamStatus(ctx,up.ID,now);if e!=nil||statusCheck.Valid||statusCheck.Code!="egress_denied"||statusCheck.NetworkTested{t.Fatalf("protected status: %+v %v",statusCheck,e)}
+	if u:=m2.Diagnostics().Upstream;u.Attempts!=1{t.Fatal("configuration check initiated an outbound operation")}
 }

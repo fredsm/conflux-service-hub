@@ -29,6 +29,7 @@ jobs:
           npm ci --prefix web --ignore-scripts --no-audit --no-fund
           bash web/verify-assets.sh
           node --check internal/management/web/app.js
+          node --check internal/management/web/connectivity.js
           (cd web && npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.58.2 && npx playwright install --with-deps chromium && node smoke-ui.cjs)
       - name: Formatting report (baseline cleanup pending)
         run: gofmt -l cmd internal

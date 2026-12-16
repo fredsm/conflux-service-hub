@@ -33,3 +33,5 @@ Stage 4D–4F: [certificate and trust profiles, Vault-backed TLS material, valid
 Stage 4G–4I: [secure TLS/mTLS transport, client certificate credentials and explicit outbound egress](stage-4-transport.md) on schema 10.
 
 Stage 4J–4L: [live service listener lifecycle, route authorization, revision-safe dispatch and reconciliation](stage-4-runtime.md) on schema 11. Stage 4M–4O will add connectivity management UI, diagnostics and integration/acceptance gates.
+
+Stage 4M–4O: [connectivity console, listener activity, route preview, offline upstream validation and integration gates](stage-4-console.md). Stage 4 implementation is complete at this checkpoint; actual service Flux adapters begin in Stage 5. Native CI and real LXC acceptance are distinct gates.

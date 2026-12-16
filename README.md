@@ -59,3 +59,5 @@ Stage 4D–4F adds [certificate and trust management](docs/stage-4-tls.md) on sc
 Stage 4G–4I adds [secure service transport](docs/stage-4-transport.md) on schema 10: inbound TLS/mTLS snapshots, scoped certificate identities and live policy admission, verified outbound TLS and explicit CIDR/DNS egress rules. Integration tests open test listeners; production listener lifecycle and dispatch follow in Stage 4J–4L.
 
 Stage 4J–4L adds [live service listener lifecycle, route admission and revision-safe dispatch](docs/stage-4-runtime.md) on schema 11. Listeners remain disabled until explicitly enabled; existing management/readiness sockets are protected, and unavailable Flux adapters fail closed.
+
+Stage 4M–4O completes the [connectivity management console, operational diagnostics, route preview and validation gates](docs/stage-4-console.md) on schema 11. Service capabilities are not available until their own implementation stages; real LXC acceptance remains separate from CI.
