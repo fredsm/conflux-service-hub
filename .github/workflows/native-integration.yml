@@ -1,0 +1,20 @@
+name: CI - Native deployment
+on:
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - run: go mod tidy && go mod verify
+      - name: Native installation, offline upgrade and rollback
+        run: bash deployments/test-native.sh

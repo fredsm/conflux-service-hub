@@ -1,5 +1,5 @@
 package updater
-import("fmt";"os";"strings";"strconv";"syscall";"path/filepath";"encoding/json")
+import("bytes";"fmt";"os";"strings";"strconv";"syscall";"path/filepath";"encoding/json")
 func checkUpgrade(old,next string)error{
  parse:=func(v string)([3]uint64,error){
  var a [3]uint64
@@ -12,7 +12,7 @@ func checkUpgrade(old,next string)error{
 }
 func checkSpace(database,dest string)error{
  var need uint64=16<<20
- for _,p:=range []string{database,database+"-wal"}{s,e:=os.Stat(p);if os.IsNotExist(e)&&p!=database{continue};if e!=nil{return e};need+=uint64(s.Size())*2}
+ for _,p:=range []string{database,database+"-wal"}{s,e:=os.Stat(p);if os.IsNotExist(e)&&p!=database{continue};if e!=nil{return e};need+=uint64(s.Size())*3}
  var fs syscall.Statfs_t
  if e:=syscall.Statfs(dest,&fs);e!=nil{return e}
  if uint64(fs.Bavail)*uint64(fs.Bsize)<need{return fmt.Errorf("insufficient backup space")}
@@ -25,7 +25,7 @@ func archiveCompleted(state string)error{
  if e=json.Unmarshal(b,&t);e!=nil{return e}
  if t.Phase!="committed"&&t.Phase!="rolled-back"{return fmt.Errorf("interrupted transaction requires recovery")}
  dest:=filepath.Join(state,"updates",filepath.Base(t.Backup)+".json")
- if e=os.Link(p,dest);e!=nil&&!os.IsExist(e){return e}
+ if e=os.Link(p,dest);e!=nil{if !os.IsExist(e){return e};old,err:=os.ReadFile(dest);if err!=nil||!bytes.Equal(old,b){return fmt.Errorf("archive collision")}}
  if e=syncDir(filepath.Dir(dest));e!=nil{return e}
  if e=os.Remove(p);e!=nil{return e};return syncDir(state)
 }

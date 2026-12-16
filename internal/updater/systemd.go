@@ -12,7 +12,7 @@ func systemctl(ctx context.Context,args ...string)(string,error){
  if e!=nil{return "",fmt.Errorf("systemctl: %w: %s",e,b)};return strings.TrimSpace(string(b)),nil
 }
 func(Systemd)Stop(ctx context.Context)error{_,e:=systemctl(ctx,"stop","conflux.service");return e}
-func(Systemd)Start(ctx context.Context)error{_,e:=systemctl(ctx,"start","conflux.service");return e}
+func(Systemd)Start(ctx context.Context)error{_,_ = systemctl(ctx,"reset-failed","conflux.service");_,e:=systemctl(ctx,"start","conflux.service");return e}
 func(s Systemd)Healthy(ctx context.Context,version string)error{
  ctx,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()
  client:=&http.Client{Timeout:2*time.Second,Transport:&http.Transport{},CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}

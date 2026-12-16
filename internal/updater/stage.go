@@ -1,11 +1,8 @@
 package updater
 
 import (
- "archive/tar"
  "bytes"
- "compress/gzip"
  "errors"
- "io"
  "os"
  "path/filepath"
  "syscall"
@@ -13,7 +10,12 @@ import (
 
 // Stage installs only the application executable. Deployment configuration and
 // the independent updater are deliberately not overwritten by a staged release.
-func Stage(root string,m Manifest,a Asset,data []byte) error {
+func Stage(root string,m Manifest,a Asset,data []byte) error { return stage(root,m,a,data,false) }
+
+// StageVerified permits reuse only when the staged executable exactly matches the newly verified package.
+func StageVerified(root string,m Manifest,a Asset,data []byte) error { return stage(root,m,a,data,true) }
+
+func stage(root string,m Manifest,a Asset,data []byte,reuse bool) error {
  if !versionPattern.MatchString(m.Version) || len(m.Version)>80{return errors.New("invalid release version")}
  if err:=CheckPackage(a,data);err!=nil{return err}
  releases:=filepath.Join(root,"releases")
@@ -22,27 +24,18 @@ func Stage(root string,m Manifest,a Asset,data []byte) error {
  if err=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{return err}
  defer syscall.Flock(int(lock.Fd()),syscall.LOCK_UN)
  target:=filepath.Join(releases,m.Version)
- if _,err=os.Lstat(target);!os.IsNotExist(err){return errors.New("release already exists or cannot be inspected")}
+ if !reuse {if _,err=os.Lstat(target);!os.IsNotExist(err){return errors.New("release already exists or cannot be inspected")}}
  dir,err:=os.MkdirTemp(releases,".stage-")
  if err!=nil{return err};defer os.RemoveAll(dir)
- gz,err:=gzip.NewReader(bytes.NewReader(data))
- if err!=nil{return err};defer gz.Close()
- tr:=tar.NewReader(io.LimitReader(gz,MaxPackage+1))
- found:=false
- for {
-  h,err:=tr.Next()
-  if err==io.EOF{break};if err!=nil{return err}
-  if h.Name!="conflux"{continue}
-  if found || h.Typeflag!=tar.TypeReg || h.Size<=0 || h.Size>MaxPackage{return errors.New("invalid executable entry")}
-  f,err:=os.OpenFile(filepath.Join(dir,"conflux"),os.O_CREATE|os.O_EXCL|os.O_WRONLY,0755)
-  if err!=nil{return err}
-  _,err=io.CopyN(f,tr,h.Size)
-  if err==nil{err=f.Sync()}
-  closeErr:=f.Close()
-  if err!=nil{return err};if closeErr!=nil{return closeErr}
-  found=true
- }
- if !found{return errors.New("missing executable")}
+ if err=extractPackage(dir,data,false);err!=nil{return err}
+ if info,e:=os.Lstat(target);e==nil{
+  if !reuse||!info.IsDir(){return errors.New("invalid existing release")}
+  old,e:=readBounded(filepath.Join(target,"conflux"),MaxPackage);if e!=nil{return e}
+  candidate,e:=readBounded(filepath.Join(dir,"conflux"),MaxPackage);if e!=nil{return e}
+  if !bytes.Equal(old,candidate){return errors.New("staged release differs from verified package")}
+  return nil
+ }else if !os.IsNotExist(e){return e}
+ if err=syncDir(dir);err!=nil{return err}
  if err=os.Chmod(dir,0755);err!=nil{return err}
  if err=os.Rename(dir,target);err!=nil{return err}
  return syncDir(releases)
@@ -50,8 +43,7 @@ func Stage(root string,m Manifest,a Asset,data []byte) error {
 
 func syncDir(path string)error{ f,err:=os.Open(path);if err!=nil{return err};defer f.Close();return f.Sync() }
 
-// switchRelease is reserved for the future stopped-service transaction.
-// It is intentionally not exposed by the updater CLI before backup and recovery.
+// switchRelease is used by the guarded stopped-service transaction.
 func switchRelease(root,version string)error{
  if !versionPattern.MatchString(version)||len(version)>80{return errors.New("invalid release")}
  target:=filepath.Join("releases",version)

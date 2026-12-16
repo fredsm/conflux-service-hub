@@ -3,9 +3,11 @@
 set -euo pipefail
 umask 077
 [[ $EUID == 0 ]] || { echo "Run as root" >&2; exit 1; }
-[[ $# == 2 ]] || { echo "Usage: $0 BINARY RELEASE_ID" >&2; exit 2; }
+[[ $# == 2 || $# == 3 ]] || { echo "Usage: $0 BINARY RELEASE_ID [UPDATER_BINARY]" >&2; exit 2; }
 binary=$(realpath "$1")
 release=$2
+updater=${3:-}
+if [[ -n $updater ]]; then updater=$(realpath "$updater"); [[ -f $updater && -x $updater ]] || exit 2; fi
 [[ $release =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$ && -f $binary && -x $binary ]] || exit 2
 [[ $(uname -s) == Linux && -d /run/systemd/system ]] || { echo "Linux with systemd required" >&2; exit 1; }
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -30,6 +32,9 @@ if [[ ! -e /etc/conflux/conflux.env ]]; then
   install -o root -g conflux -m 0640 "$here/conflux.env" /etc/conflux/conflux.env
 fi
 install -o root -g root -m 0644 "$here/systemd/conflux.service" /etc/systemd/system/conflux.service
+if [[ -n $updater ]]; then
+  install -o root -g root -m 0755 "$updater" /opt/conflux/updater/conflux-updater
+fi
 ln -s "releases/$release" /opt/conflux/current
 systemctl daemon-reload
 echo "Installed. Start explicitly with: systemctl enable --now conflux"

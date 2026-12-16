@@ -6,7 +6,7 @@ Signed release verification and upgrades are subsequent Stage 2 work.
 
 From a checked-out repository, build with make build, then run:
 
-    sudo bash deployments/install.sh bin/conflux 0.0.1-dev
+    sudo bash deployments/install.sh bin/conflux 0.0.1-dev bin/conflux-updater
     sudo systemctl enable --now conflux
     curl --fail http://127.0.0.1:8443/healthz
     journalctl -u conflux
@@ -30,3 +30,8 @@ The application runs as the non-root conflux account. Management remains
 loopback-only HTTP until authenticated management is implemented. Do not expose
 it through a public proxy. LXC sandbox compatibility must be tested on a real
 container; do not disable isolation automatically if startup fails.
+
+For self-updates use a stable signed release ID matching the binary version.
+See updater.md for verified offline installation. Native integration is exercised
+by the CI - Native deployment workflow on a disposable Ubuntu runner; validation
+on a real Debian/Proxmox LXC remains a separate deployment gate.

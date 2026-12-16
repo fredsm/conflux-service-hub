@@ -2,6 +2,7 @@ package main
 
 import (
  "context"
+ "encoding/json"
  "flag"
  "fmt"
  "os"
@@ -14,24 +15,46 @@ func run()error{
  stage:=flag.Bool("stage",false,"stage verified release without activation")
  activate:=flag.Bool("activate",false,"stage and activate verified release")
  recoverUpdate:=flag.Bool("recover",false,"recover interrupted transaction")
+ history:=flag.Bool("history",false,"show local update history as JSON")
+ offline:=flag.String("offline","","directory containing signed manifest and package")
+ prepare:=flag.String("prepare-install","","extract a verified full installation into a new directory")
  listen:=flag.String("health-address","127.0.0.1:8443","loopback management address")
  flag.Parse()
+ modes:=0
+ for _,v:=range []bool{*stage,*activate,*recoverUpdate,*history,*prepare!=""}{if v{modes++}}
+ if modes>1||flag.NArg()!=0||((*recoverUpdate||*history)&&*offline!=""){return fmt.Errorf("conflicting updater options")}
  if os.Geteuid()!=0{return fmt.Errorf("run updater as root")}
- svc,err:=updater.NewSystemd(*listen);if err!=nil{return err}
+ const root="/opt/conflux"
+ const state="/var/lib/conflux-updater"
+ const database="/var/lib/conflux/conflux.db"
  ctx:=context.Background()
- if *recoverUpdate{return updater.Recover(ctx,"/opt/conflux","/var/lib/conflux-updater","/var/lib/conflux/conflux.db",svc)}
+ if *history{
+  h,err:=updater.ReadHistory(root,state);if err!=nil{return err}
+  enc:=json.NewEncoder(os.Stdout);enc.SetIndent("","  ");return enc.Encode(h)
+ }
+ svc,err:=updater.NewSystemd(*listen);if err!=nil{return err}
+ if *recoverUpdate{return updater.Recover(ctx,root,state,database,svc)}
  pub,err:=os.ReadFile(*key);if err!=nil{return err}
- g:=updater.GitHub{Repository:*repo,Token:os.Getenv("CONFLUX_GITHUB_TOKEN")}
- r,err:=g.Latest(ctx);if err!=nil{return err}
- raw,err:=g.Download(ctx,r,"manifest.json",1<<20);if err!=nil{return err}
- sig,err:=g.Download(ctx,r,"manifest.sig",64);if err!=nil{return err}
- m,a,err:=updater.Verify(raw,sig,pub);if err!=nil{return err}
- if m.Version!=r.Tag{return fmt.Errorf("release tag mismatch")}
+ var m updater.Manifest;var a updater.Asset;var data []byte
+ if *offline!=""{
+  m,a,data,err=updater.LoadOffline(*offline,pub)
+  if err!=nil{return err}
+ }else{
+  g:=updater.GitHub{Repository:*repo,Token:os.Getenv("CONFLUX_GITHUB_TOKEN")}
+  r,e:=g.Latest(ctx);if e!=nil{return e}
+  raw,e:=g.Download(ctx,r,"manifest.json",1<<20);if e!=nil{return e}
+  sig,e:=g.Download(ctx,r,"manifest.sig",64);if e!=nil{return e}
+  m,a,err=updater.Verify(raw,sig,pub);if err!=nil{return err}
+  if m.Version!=r.Tag{return fmt.Errorf("release tag mismatch")}
+  if *stage||*activate||*prepare!=""{
+   data,err=g.Download(ctx,r,a.Name,a.Size);if err!=nil{return err}
+  }
+ }
  fmt.Printf("Verified release %s: %s\n",m.Version,a.Name)
+ if *prepare!=""{return updater.PrepareInstall(*prepare,a,data)}
  if !*stage && !*activate{return nil}
- data,err:=g.Download(ctx,r,a.Name,a.Size);if err!=nil{return err}
- if err=updater.Stage("/opt/conflux",m,a,data);err!=nil{return err}
- if *activate{return updater.Activate(ctx,"/opt/conflux","/var/lib/conflux-updater","/var/lib/conflux/conflux.db",m.Version,svc)}
+ if err=updater.StageVerified(root,m,a,data);err!=nil{return err}
+ if *activate{return updater.Activate(ctx,root,state,database,m.Version,svc)}
  return nil
 }
 func main(){if err:=run();err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}}

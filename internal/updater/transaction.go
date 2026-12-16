@@ -41,7 +41,7 @@ func currentVersion(root string)(string,error){
 
 // Activate is restricted to same-schema releases. It never restores a database
 // automatically: a candidate may have accepted writes before a health failure.
-func Activate(ctx context.Context,root,state,database,next string,svc Service)error{
+func Activate(ctx context.Context,root,state,database,next string,svc Service)(result error){
  if !versionPattern.MatchString(next){return errors.New("invalid candidate version")}
  lock,err:=os.OpenFile(filepath.Join(root,".update.lock"),os.O_CREATE|os.O_RDWR,0600);if err!=nil{return err};defer lock.Close()
  if err=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{return err};defer syscall.Flock(int(lock.Fd()),syscall.LOCK_UN)
@@ -50,33 +50,31 @@ func Activate(ctx context.Context,root,state,database,next string,svc Service)er
  previous,err:=currentVersion(root);if err!=nil{return err}
  if err=checkUpgrade(previous,next);err!=nil{return err}
  if err=checkSpace(database,filepath.Join(state,"backups"));err!=nil{return err}
+ for _,v:=range []string{previous,next}{
+  info,e:=os.Lstat(filepath.Join(root,"releases",v,"conflux"));if e!=nil{return e}
+  if !info.Mode().IsRegular()||info.Mode().Perm()&0111==0{return errors.New("invalid release executable")}
+ }
+ if err=svc.Healthy(ctx,previous);err!=nil{return fmt.Errorf("current service is not healthy: %w",err)}
  t:=Transaction{Previous:previous,Next:next,Backup:filepath.Join(state,"backups",fmt.Sprintf("%d.db",time.Now().UnixNano())),Phase:"stopping"}
  if err=saveTransaction(journal,t);err!=nil{return err}
+ // Any failure after recording intent attempts recovery, including backup,
+ // journal writes and switching. A durable journal remains if recovery fails.
+ defer func(){
+  if result==nil{return}
+  recovery,cancel:=context.WithTimeout(context.Background(),150*time.Second);defer cancel()
+  result=errors.Join(result,rollback(recovery,root,database,journal,t,svc))
+ }()
  if err=svc.Stop(ctx);err!=nil{return err}
  t.Phase="backup"
  if err=saveTransaction(journal,t);err!=nil{return err}
- if err=Backup(ctx,database,t.Backup);err!=nil{return err}
+ if err=backupStopped(ctx,database,t.Backup);err!=nil{return err}
  t.Phase="switching"
  if err=saveTransaction(journal,t);err!=nil{return err}
  if err=switchRelease(root,next);err!=nil{return err}
  t.Phase="starting"
  if err=saveTransaction(journal,t);err!=nil{return err}
- err=svc.Start(ctx)
- if err==nil{err=svc.Healthy(ctx,next)}
- if err!=nil{
-  cause:=err
-  recovery,cancel:=context.WithTimeout(context.Background(),90*time.Second);defer cancel()
-  t.Phase="rollback"
-  if e:=saveTransaction(journal,t);e!=nil{return errors.Join(cause,e)}
-  if e:=svc.Stop(recovery);e!=nil{return errors.Join(cause,e)}
-  schema,e:=inspect(recovery,database)
-  if e!=nil||schema!=3{return errors.Join(cause,errors.New("database requires manual recovery"),e)}
-  if e=switchRelease(root,previous);e!=nil{return errors.Join(cause,e)}
-  if e=svc.Start(recovery);e!=nil{return errors.Join(cause,e)}
-  if e=svc.Healthy(recovery,previous);e!=nil{return errors.Join(cause,e)}
-  t.Phase="rolled-back"
-  return errors.Join(cause,saveTransaction(journal,t))
- }
+ if err=svc.Start(ctx);err!=nil{return err}
+ if err=svc.Healthy(ctx,next);err!=nil{return err}
  t.Phase="committed"
  return saveTransaction(journal,t)
 }

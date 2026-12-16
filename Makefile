@@ -1,6 +1,7 @@
 .PHONY: build test vet check
 build:
 	go build -o bin/conflux ./cmd/conflux
+	go build -o bin/conflux-updater ./cmd/conflux-updater
 test:
 	go test -race ./...
 vet:
