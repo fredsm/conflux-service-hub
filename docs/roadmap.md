@@ -25,3 +25,5 @@ Stage 3 checkpoints: 3A–3C security contracts, schema migration, local bootstr
 Stage 3J–3L: [Vault encryption, metadata administration and scoped internal references](stage-3-vault.md). Runtime secret injection and React screens remain later milestones.
 
 Stage 3M–3R: [Flux management, embedded React console and native deployment gate](stage-3-console.md). CI and actual LXC acceptance are required before declaring Stage 3 fully verified.
+
+Stage 4A–4C: [typed connectivity configuration, resource registry, listener and route validation, and protected management API](stage-4-connectivity.md) on schema 8. Socket binding, TLS/mTLS enforcement and live data-plane activation remain future checkpoints.

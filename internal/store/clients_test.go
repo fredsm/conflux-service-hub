@@ -71,6 +71,7 @@ func TestSchema5ClientMigrationPreservesHumanSession(t *testing.T){
 	token:=[]byte("human-session")
 	if _,e=s.CompleteLogin(ctx,c,"human-session",token,now);e!=nil{t.Fatal(e)}
 	for _,stmt:=range []string{
+		 "DROP TABLE connectivity_managed",
 		 "DROP TABLE vault_grants",
 		"DROP TABLE vault_entries",
 		"DROP TABLE vault_state",

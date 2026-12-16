@@ -51,3 +51,5 @@ Stage 3G–3I adds [client identities, credentials and policy enforcement](docs/
 Stage 3J–3L adds [Vault encryption, versioned secrets and scoped Flux references](docs/stage-3-vault.md) on schema 7.
 
 Stage 3M–3R adds the [management console and native deployment runbook](docs/stage-3-console.md): Flux draft/lifecycle API, embedded React UI, security administration, and native TLS integration tests. Planned services remain unavailable until their implementation stages.
+
+Stage 4A–4C adds [typed connectivity configuration](docs/stage-4-connectivity.md) on schema 8: shared upstream/storage resources, service listener and route definitions, conflict validation, and protected management API. No service sockets or traffic are activated at this checkpoint.

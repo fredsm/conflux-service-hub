@@ -64,3 +64,11 @@ The Stage 3 service automatically opens its dedicated probe using the default
 when the existing Stage 2 systemd unit starts the new application.
 After the schema changes, a failed activation is left stopped for manual
 recovery instead of silently overwriting the live database. See recovery.
+
+## Stage 3 to Stage 4 bridge
+
+The Stage 4A–4C updater supports schema 8 and the schema-7 readiness probe.
+Independently install the compatible trusted updater before schema-8 activation;
+older schema-7 updaters intentionally reject the new manifest. The existing
+configuration, Vault keys and session records remain persistent. The migration
+preview and explicit cross-schema recovery rules remain unchanged.

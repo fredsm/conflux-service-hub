@@ -149,6 +149,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current < 7 {
 		if err := migrateVault(ctx,tx); err != nil { return fmt.Errorf("migration 7: %w",err) }
 	}
+	if current < 8 {
+		if err := migrateConnectivity(ctx, tx); err != nil { return fmt.Errorf("migration 8: %w", err) }
+	}
 	return tx.Commit()
 }
 

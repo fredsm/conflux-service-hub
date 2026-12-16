@@ -19,7 +19,7 @@ var resourceID=regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$")
 func (r Resource) Validate()error{
 	if !resourceID.MatchString(r.ID)||r.Name==""{return fmt.Errorf("invalid resource identity")}
 	switch r.Kind{
-	case "storage","upstream","profile","policy","pipeline","trust","secret-ref":
+	case "storage","upstream","profile","policy","pipeline","trust","secret-ref","listener","route":
 	default:return fmt.Errorf("unknown resource kind")
 	}
 	if len(r.Settings)>0&&!json.Valid(r.Settings){return fmt.Errorf("invalid resource settings")}
@@ -32,8 +32,8 @@ func(s *Store) PutResource(ctx context.Context,r Resource)error{
 	if err:=r.Validate();err!=nil{return err}
 	b,err:=json.Marshal(r)
 	if err!=nil{return err}
-	_,err=s.db.ExecContext(ctx,"INSERT INTO resources(id,definition) VALUES(?,?)",r.ID,b)
-	return err
+	result,err:=s.db.ExecContext(ctx,"INSERT INTO resources(id,definition) SELECT ?,? WHERE NOT EXISTS (SELECT 1 FROM connectivity_managed WHERE id=?)",r.ID,b,r.ID)
+	if err!=nil{return err};n,err:=result.RowsAffected();if err!=nil{return err};if n!=1{return ErrConflict};return nil
 }
 
 func(s *Store) Resource(ctx context.Context,id string)(Resource,error){

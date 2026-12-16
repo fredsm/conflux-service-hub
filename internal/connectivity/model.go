@@ -1,0 +1,222 @@
+// Package connectivity defines configuration-only contracts for the service data
+// plane. Validation never binds a socket, resolves DNS, or opens a storage path.
+package connectivity
+
+import (
+	"errors"
+	"net/netip"
+	"net/url"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"unicode"
+)
+
+const (
+	UpstreamKind = "upstream"
+	StorageKind = "storage"
+	ListenerKind = "listener"
+	RouteKind = "route"
+	MaxDefinitions = 512
+)
+
+var (
+	ErrInvalid = errors.New("invalid connectivity definition")
+	ErrConflict = errors.New("conflicting connectivity definition")
+	ErrReference = errors.New("missing or incompatible connectivity reference")
+	idPattern = regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$")
+	dnsLabel = regexp.MustCompile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
+	pathPart = regexp.MustCompile("^[a-zA-Z0-9._~-]+$")
+)
+
+func ValidID(id string) bool { return idPattern.MatchString(id) }
+
+type Upstream struct {
+	Origin string `json:"origin"`
+	AllowPlainHTTP bool `json:"allow_plain_http,omitempty"`
+}
+
+type Storage struct {
+	Root string `json:"root"`
+	Writable bool `json:"writable,omitempty"`
+}
+
+type Listener struct {
+	Address string `json:"address"`
+	Protocol string `json:"protocol"`
+}
+
+type Route struct {
+	ListenerID string `json:"listener_id"`
+	Host string `json:"host"`
+	PathPrefix string `json:"path_prefix"`
+	FluxID string `json:"flux_id"`
+	Action string `json:"action"`
+}
+
+// Configuration is a closed union. New types must explicitly add validation
+// and safe serialization; arbitrary settings and credential values are forbidden.
+type Configuration struct {
+	Upstream *Upstream `json:"upstream,omitempty"`
+	Storage *Storage `json:"storage,omitempty"`
+	Listener *Listener `json:"listener,omitempty"`
+	Route *Route `json:"route,omitempty"`
+}
+
+type Definition struct {
+	ID string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	Configuration
+}
+
+func ValidKind(kind string) bool {
+	switch kind {
+	case UpstreamKind, StorageKind, ListenerKind, RouteKind:
+		return true
+	}
+	return false
+}
+
+func (d Definition) Validate() error {
+	if !ValidID(d.ID) || strings.TrimSpace(d.Name) == "" || len(d.Name) > 128 || strings.IndexFunc(d.Name, unicode.IsControl) >= 0 {
+		return ErrInvalid
+	}
+	n := 0
+	for _, exists := range []bool{d.Upstream != nil, d.Storage != nil, d.Listener != nil, d.Route != nil} {
+		if exists { n++ }
+	}
+	if n != 1 { return ErrInvalid }
+	switch d.Kind {
+	case UpstreamKind:
+		if d.Upstream == nil || !validOrigin(*d.Upstream) { return ErrInvalid }
+	case StorageKind:
+		if d.Storage == nil || !validRoot(d.Storage.Root) { return ErrInvalid }
+	case ListenerKind:
+		if d.Listener == nil || !validListener(*d.Listener) { return ErrInvalid }
+	case RouteKind:
+		if d.Route == nil || !validRoute(*d.Route) { return ErrInvalid }
+	default:
+		return ErrInvalid
+	}
+	return nil
+}
+
+func validHost(host string) bool {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Zone() == "" && !addr.Is4In6() && !addr.IsUnspecified() && !addr.IsMulticast()
+	}
+	if host == "" || len(host) > 253 || host != strings.ToLower(host) { return false }
+	for _, label := range strings.Split(host, ".") {
+		if !dnsLabel.MatchString(label) { return false }
+	}
+	return true
+}
+
+func validOrigin(u Upstream) bool {
+	if len(u.Origin) > 512 || strings.ContainsAny(u.Origin, "%\\?#") { return false }
+	v, err := url.Parse(u.Origin)
+	if err != nil || v.User != nil || v.Opaque != "" || !validHost(v.Hostname()) || (v.Path != "" && v.Path != "/") || v.RawQuery != "" || v.Fragment != "" { return false }
+	switch v.Scheme {
+	case "https":
+		if u.AllowPlainHTTP { return false }
+	case "http":
+		if !u.AllowPlainHTTP { return false }
+	default:
+		return false
+	}
+	host := v.Hostname()
+	authority := host
+	if strings.Contains(host, ":") { authority = "[" + host + "]" }
+	if port := v.Port(); port != "" {
+		p, e := strconv.ParseUint(port, 10, 16)
+		if e != nil || p == 0 || strconv.FormatUint(p, 10) != port { return false }
+		authority += ":" + port
+	}
+	return v.Host == authority
+}
+
+// Storage roots describe pre-mounted local paths, not a mount request. This
+// lexical check does not establish filesystem safety or establish permission.
+func validRoot(root string) bool {
+	return len(root) <= 1024 && strings.HasPrefix(root, "/") && root != "/" &&
+		path.Clean(root) == root && !strings.Contains(root, "\\") &&
+		strings.IndexFunc(root, unicode.IsControl) < 0
+}
+
+func validListener(l Listener) bool {
+	addr, err := netip.ParseAddrPort(l.Address)
+	if err != nil || addr.Port() == 0 || addr.Addr().Zone() != "" || addr.Addr().Is4In6() || addr.Addr().IsMulticast() || addr.String() != l.Address { return false }
+	switch l.Protocol {
+	case "https":
+		return true
+	case "http":
+		// Plain service listeners are intentionally restricted to loopback.
+		return addr.Addr().IsLoopback()
+	default:
+		return false
+	}
+}
+
+// ValidPath rejects ambiguous encodings, dot segments, and empty segments.
+// It is a deliberately narrow canonical path contract for the first router.
+func ValidPath(p string) bool {
+	if p == "/" { return true }
+	if len(p) > 1024 || !strings.HasPrefix(p, "/") || strings.HasSuffix(p, "/") { return false }
+	for _, part := range strings.Split(p[1:], "/") {
+		if part == "." || part == ".." || !pathPart.MatchString(part) { return false }
+	}
+	return true
+}
+
+func validRoute(r Route) bool {
+	if !ValidID(r.ListenerID) || !ValidID(r.FluxID) || (r.Host != "*" && !validHost(r.Host)) || !ValidPath(r.PathPrefix) { return false }
+	switch r.Action {
+	case "read", "write", "invoke":
+		return true
+	}
+	return false
+}
+
+// BindConflict conservatively reserves wildcard addresses on both families.
+// Both HTTP and HTTPS require the same TCP socket namespace.
+func BindConflict(a, b Listener) bool {
+	x, e := netip.ParseAddrPort(a.Address)
+	y, f := netip.ParseAddrPort(b.Address)
+	if e != nil || f != nil { return true }
+	return x.Port() == y.Port() && (x.Addr() == y.Addr() || x.Addr().IsUnspecified() || y.Addr().IsUnspecified())
+}
+
+// ValidateGraph validates the complete configured registry before persistence.
+// A route may name a future Flux, but its listener must already exist.
+// This never means the route is active or that its Flux is runnable.
+func ValidateGraph(defs []Definition) error {
+	if len(defs) > MaxDefinitions { return ErrInvalid }
+	byID := make(map[string]Definition, len(defs))
+	var listeners []Listener
+	type routeKey struct { listener, host, prefix string }
+	routes := make(map[routeKey]bool)
+	for _, d := range defs {
+		if d.Validate() != nil { return ErrInvalid }
+		if _, ok := byID[d.ID]; ok { return ErrConflict }
+		byID[d.ID] = d
+		if d.Listener != nil {
+			for _, other := range listeners {
+				if BindConflict(other, *d.Listener) { return ErrConflict }
+			}
+			listeners = append(listeners, *d.Listener)
+		}
+		if d.Route != nil {
+			key := routeKey{d.Route.ListenerID, d.Route.Host, d.Route.PathPrefix}
+			if routes[key] { return ErrConflict }
+			routes[key] = true
+		}
+	}
+	for _, d := range defs {
+		if d.Route != nil {
+			if target, ok := byID[d.Route.ListenerID]; !ok || target.Kind != ListenerKind { return ErrReference }
+		}
+	}
+	return nil
+}

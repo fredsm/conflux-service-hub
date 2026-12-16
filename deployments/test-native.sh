@@ -42,7 +42,7 @@ sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.
 sudo install -m 0644 "$work/public.pem" /etc/conflux/release-public.pem
 sudo systemctl start conflux
 health() {
-  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==7,d' "$1"
+  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==8,d' "$1"
 }
 source_health() {
   if [[ $source_schema == 3 ]]; then
@@ -86,6 +86,10 @@ session=$(curl --fail --silent --cacert "$cert" -c "$jar" -H 'Content-Type: appl
 csrf=$(printf '%s' "$session" | python3 -c 'import json,sys;print(json.load(sys.stdin)["csrf_token"])')
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-draft","name":"Native draft","type":"cdn","runtime":"embedded","enabled":false},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/native-draft" | grep '"token"'
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"id":"native-secret","type":"api-key","name":"Native secret","value":"native-test-value"}' "$base/management/v1/vault" | grep '"version":1'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-edge","name":"Native edge","kind":"listener","listener":{"address":"127.0.0.1:19443","protocol":"https"}},"expected_revision":0}' "$base/management/v1/connectivity/native-edge" | grep '"revision":1'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-route","name":"Native route","kind":"route","route":{"listener_id":"native-edge","host":"*","path_prefix":"/maps","flux_id":"native-draft","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-route" | grep '"revision":1'
+# Stage 4A–C registry metadata must not open a data-plane socket.
+python3 -c 'import socket; s=socket.socket(); s.settimeout(2); assert s.connect_ex(("127.0.0.1",19443)) != 0, "configuration-only listener unexpectedly active"; s.close()'
 # Valid signed package whose binary reports the wrong version: health gate must roll back.
 bundle v0.3.0 "$work/candidate"
 if sudo "$updater" -offline "$work/v0.3.0" -activate; then
@@ -95,5 +99,6 @@ health v0.2.0
 test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" = "$key_hash"
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/flux-drafts/native-draft" | grep "native-draft"
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/vault/native-secret" | python3 -c 'import sys,json;d=json.load(sys.stdin);assert d["version"]==1 and "value" not in d'
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-route" | grep '"listener_id":"native-edge"'
 sudo "$updater" -recover
 sudo "$updater" -history | python3 -c 'import json,sys; h=json.load(sys.stdin); assert h["current"]=="v0.2.0"; assert {t["phase"] for t in h["history"]} >= {"committed","rolled-back"}'
