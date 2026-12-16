@@ -15,6 +15,7 @@ import (
 const sessionCookie="__Host-conflux-session"
 
 type HumanAuth struct {
+ vault *store.Vault
 	db *store.Store
 	limiter *security.PasswordLimiter
 	machineLimiter *security.MachineLimiter
@@ -122,9 +123,9 @@ func(h *HumanAuth) storeError(w http.ResponseWriter,r *http.Request,err error,ac
 		writeError(w,r,403,"reauthentication_required")
 	case errors.Is(err,store.ErrNotFound):
 		writeError(w,r,404,"not_found")
-	case errors.Is(err,store.ErrClientInvalid):
+	case errors.Is(err,store.ErrClientInvalid),errors.Is(err,store.ErrVaultInvalid):
 		writeError(w,r,400,"invalid_configuration")
-	case errors.Is(err,store.ErrUserConflict),errors.Is(err,store.ErrClientConflict):
+	case errors.Is(err,store.ErrUserConflict),errors.Is(err,store.ErrClientConflict),errors.Is(err,store.ErrVaultConflict):
 		writeError(w,r,409,"conflict")
 	case errors.Is(err,store.ErrSessionLimit):
 		writeError(w,r,409,"session_limit")

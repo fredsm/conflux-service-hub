@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+ "time"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 )
@@ -42,8 +43,10 @@ func (s *Store) SaveDraft(ctx context.Context,d flux.Definition,base uint64)erro
 	if err:=d.Validate();err!=nil{return err}
 	b,err:=json.Marshal(d)
 	if err!=nil{return err}
-	_,err=s.db.ExecContext(ctx,"INSERT INTO flux_drafts(id,base_revision,definition) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET base_revision=excluded.base_revision,definition=excluded.definition",d.ID,base,b)
-	return err
+	tx,err:=s.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ for _,ref:=range d.SecretRefs{if _,err=validateVaultReference(ctx,tx,d.ID,ref,time.Now());err!=nil{return err}}
+ _,err=tx.ExecContext(ctx,"INSERT INTO flux_drafts(id,base_revision,definition) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET base_revision=excluded.base_revision,definition=excluded.definition",d.ID,base,b)
+	if err!=nil{return err};return tx.Commit()
 }
 
 func (s *Store) Draft(ctx context.Context,id string)(FluxRecord,error){

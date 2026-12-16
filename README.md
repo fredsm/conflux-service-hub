@@ -48,3 +48,4 @@ Default deny, verified upstream TLS, scoped identities and secrets, bounded bodi
 This is an early foundation, not a production-ready gateway. The stable branch is main; active development is dev. See the development branch for architecture, roadmap, source and tests.
 
 Stage 3G–3I adds [client identities, credentials and policy enforcement](docs/stage-3-client-security.md) on schema 6.
+Stage 3J–3L adds [Vault encryption, versioned secrets and scoped Flux references](docs/stage-3-vault.md) on schema 7.

@@ -3,6 +3,7 @@ package orchestrator
 import (
 	"context"
 	"fmt"
+ "time"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/store"
@@ -10,7 +11,8 @@ import (
 
 // ValidateReferences checks existence and type, but does not authorize use.
 func (m *Manager) ValidateReferences(ctx context.Context,d flux.Definition) error {
-	for _,id:=range d.ResourceRefs {
+	for _,ref:=range d.SecretRefs{if err:=m.store.ValidateVaultReference(ctx,d.ID,ref,time.Now());err!=nil{return fmt.Errorf("vault reference unavailable: %w",err)}}
+ for _,id:=range d.ResourceRefs {
 		if _,err:=m.store.Resource(ctx,id);err!=nil{return fmt.Errorf("resource reference %q: %w",id,err)}
 	}
 	for _,ref:=range []struct{id,kind string}{{d.PolicyRef,"policy"},{d.RequestPipeline,"pipeline"},{d.ResponsePipeline,"pipeline"}} {

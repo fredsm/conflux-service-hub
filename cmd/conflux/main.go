@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+ "path/filepath"
 	"net/http"
 	"os"
 	"os/signal"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/core"
+ "github.com/fredsm/conflux-service-hub/internal/vault"
+ "github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/management"
 	"github.com/fredsm/conflux-service-hub/internal/schema"
 )
@@ -47,7 +50,10 @@ func run() error {
 	cert:=flag.String("tls-cert","","management TLS certificate")
 	key:=flag.String("tls-key","","management TLS private key")
 	database:=flag.String("database","data/conflux.db","local SQLite database path")
-	showVersion:=flag.Bool("version",false,"print version")
+	keyDir:=flag.String("vault-key-dir","","private Vault key directory (default: database path + .vault-keys)")
+ rotateVault:=flag.Bool("vault-rotate-key",false,"rotate Vault master key locally with service stopped")
+ checkVault:=flag.Bool("vault-check",false,"check Vault keys locally")
+ showVersion:=flag.Bool("version",false,"print version")
 	buildInfo:=flag.Bool("build-info",false,"print JSON build metadata")
 	schemaOnly:=flag.Bool("schema-version",false,"print database schema version")
 	bootstrap:=flag.String("bootstrap-admin","","provision first administrator locally")
@@ -57,7 +63,10 @@ func run() error {
 	flag.Parse()
 	if *minimum<12||*minimum>128{return errors.New("password minimum must be between 12 and 128 bytes")}
 	if flag.NArg()!=0||(*bootstrap!=""&&*recoverAdmin!="")||(*stdin&&*bootstrap==""&&*recoverAdmin==""){return errors.New("conflicting arguments")}
-	if *buildInfo {return json.NewEncoder(os.Stdout).Encode(map[string]any{"version":version,"commit":commit,"build_date":buildDate,"os":runtime.GOOS,"arch":runtime.GOARCH,"database_schema":schema.Current,"release_format":1})}
+	if (*rotateVault||*checkVault)&&(*bootstrap!=""||*recoverAdmin!=""||*showVersion||*buildInfo||*schemaOnly||(*rotateVault&&*checkVault)){return errors.New("conflicting vault arguments")}
+ if *keyDir==""{*keyDir=vault.DefaultKeyDir(*database)}
+ if *rotateVault||*checkVault{if e:=privateVaultDatabase(*database);e!=nil{return e};ctx:=context.Background();s,e:=store.Open(ctx,*database);if e!=nil{return e};defer s.Close();v,e:=store.OpenVault(ctx,s,vault.NewKeyring(*keyDir),time.Now());if e!=nil{return e};if *rotateVault{n,e:=v.RotateKey(ctx,time.Now());if e!=nil{return e};fmt.Printf("Active Vault key version: %d\n",n);return nil};st,e:=v.Status(ctx);if e!=nil{return e};return json.NewEncoder(os.Stdout).Encode(st)}
+ if *buildInfo {return json.NewEncoder(os.Stdout).Encode(map[string]any{"version":version,"commit":commit,"build_date":buildDate,"os":runtime.GOOS,"arch":runtime.GOARCH,"database_schema":schema.Current,"release_format":1})}
 	if *showVersion {fmt.Println(version);return nil}
 	if *schemaOnly {fmt.Println(schema.Current);return nil}
 	if *bootstrap!=""||*recoverAdmin!="" {
@@ -76,11 +85,12 @@ func run() error {
 	var pair tls.Certificate
 	if *cert!="" {pair,err=tls.LoadX509KeyPair(*cert,*key);if err!=nil{return err}}
 	startup,cancelStartup:=context.WithTimeout(context.Background(),15*time.Second)
-	app,err:=core.Open(startup,*database);cancelStartup();if err!=nil{return err}
+	app,err:=core.OpenWithVault(startup,*database,*keyDir);cancelStartup();if err!=nil{return err}
 	defer app.Close()
 	human,err:=management.NewHumanAuth(app.Store,*minimum);if err!=nil{return err}
-	managementServer:=server(management.HandlerWithHumanSecurity(version,app.Store.Health,app.Library.Catalog,app.Orchestrator.List,human,app.Orchestrator.Events))
-	probeServer:=server(management.ProbeHandler(version,app.Store.Health))
+	human.AttachVault(app.Vault)
+ managementServer:=server(management.HandlerWithHumanSecurity(version,app.Health,app.Library.Catalog,app.Orchestrator.List,human,app.Orchestrator.Events))
+	probeServer:=server(management.ProbeHandler(version,app.Health))
 	if *cert!=""{managementServer.TLSConfig.Certificates=[]tls.Certificate{pair}}
 	ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
 	done:=make(chan error,2)
@@ -91,4 +101,14 @@ func run() error {
 	select{case result=<-done:if errors.Is(result,http.ErrServerClosed){result=nil};case <-ctx.Done():}
 	shutdown,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
 	return errors.Join(result,managementServer.Shutdown(shutdown),probeServer.Shutdown(shutdown))
+}
+
+func privateVaultDatabase(database string)error{
+ for _,path:=range []string{filepath.Dir(database),database}{
+  info,e:=os.Lstat(path);if e!=nil{return e}
+  st,ok:=info.Sys().(*syscall.Stat_t)
+  if !ok||st.Uid!=uint32(os.Geteuid())||info.Mode().Perm()&0077!=0{return errors.New("Vault database and directory must be private and owned by the invoking account")}
+  if path==database&&!info.Mode().IsRegular()||path!=database&&!info.IsDir(){return errors.New("invalid Vault database location")}
+ }
+ return nil
 }

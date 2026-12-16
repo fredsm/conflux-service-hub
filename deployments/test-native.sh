@@ -42,7 +42,7 @@ sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.
 sudo install -m 0644 "$work/public.pem" /etc/conflux/release-public.pem
 sudo systemctl start conflux
 health() {
-  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==6,d' "$1"
+  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==7,d' "$1"
 }
 source_health() {
   if [[ $source_schema == 3 ]]; then
@@ -62,6 +62,10 @@ sudo "$updater" -offline "$work/v0.2.0" -stage
 source_health
 sudo "$updater" -offline "$work/v0.2.0" -activate
 health v0.2.0
+sudo test -f /var/lib/conflux/conflux.db.vault-keys/key-0000000001
+sudo stat -c %a /var/lib/conflux/conflux.db.vault-keys | grep -x 700
+sudo stat -c %a /var/lib/conflux/conflux.db.vault-keys/key-0000000001 | grep -x 600
+key_hash=$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)
 test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8443/management/v1/system)" = 401
 sudo systemctl stop conflux
 sudo -u conflux python3 -c 'import sqlite3; c=sqlite3.connect("/var/lib/conflux/conflux.db"); assert c.execute("SELECT value FROM platform_settings WHERE key=?",("native-check",)).fetchone()==("retained",); c.close()'
@@ -73,5 +77,6 @@ if sudo "$updater" -offline "$work/v0.3.0" -activate; then
   echo "Unhealthy release unexpectedly activated"; exit 1
 fi
 health v0.2.0
+test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" = "$key_hash"
 sudo "$updater" -recover
 sudo "$updater" -history | python3 -c 'import json,sys; h=json.load(sys.stdin); assert h["current"]=="v0.2.0"; assert {t["phase"] for t in h["history"]} >= {"committed","rolled-back"}'

@@ -1,0 +1,78 @@
+// Package vault provides the cryptographic primitives, key files and typed
+// secret references. Authorization and persistence are owned by the store.
+package vault
+
+import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+var ErrKey=errors.New("vault key unavailable or invalid")
+var ErrValue=errors.New("invalid vault secret")
+var ErrCiphertext=errors.New("vault ciphertext authentication failed")
+const MaxValue=64<<10
+
+var idPattern=regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
+func ValidID(id string)bool{return idPattern.MatchString(id)}
+func ReferenceID(ref string)(string,bool){
+	id,ok:=strings.CutPrefix(ref,"vault://")
+	return id,ok&&ValidID(id)
+}
+func Fingerprint(key []byte)[]byte{
+	h:=sha256.New();h.Write([]byte("conflux/vault/key/v1:"));h.Write(key);return h.Sum(nil)
+}
+func aad(id,kind string,version,keyVersion int64)[]byte{
+	// The identifiers are validated and types fixed; NUL is not permitted.
+	return []byte(fmt.Sprintf("conflux/vault/v1\x00%s\x00%s\x00%d\x00%d",id,kind,version,keyVersion))
+}
+func Seal(key []byte,id,kind string,version,keyVersion int64,value []byte)([]byte,[]byte,error){
+	if len(key)!=32{return nil,nil,ErrKey}
+	if !ValidID(id)||version<1||keyVersion<1||ValidateValue(kind,value)!=nil{return nil,nil,ErrValue}
+	block,e:=aes.NewCipher(key);if e!=nil{return nil,nil,ErrKey}
+	gcm,e:=cipher.NewGCM(block);if e!=nil{return nil,nil,ErrKey}
+	nonce:=make([]byte,gcm.NonceSize());if _,e=rand.Read(nonce);e!=nil{return nil,nil,e}
+	return nonce,gcm.Seal(nil,nonce,value,aad(id,kind,version,keyVersion)),nil
+}
+func Open(key []byte,id,kind string,version,keyVersion int64,nonce,ciphertext []byte)([]byte,error){
+	if len(key)!=32{return nil,ErrKey}
+	if !ValidID(id)||version<1||keyVersion<1||len(nonce)!=12||len(ciphertext)<16||len(ciphertext)>MaxValue+16{return nil,ErrCiphertext}
+	block,e:=aes.NewCipher(key);if e!=nil{return nil,ErrKey}
+	gcm,e:=cipher.NewGCM(block);if e!=nil{return nil,ErrKey}
+	value,e:=gcm.Open(nil,nonce,ciphertext,aad(id,kind,version,keyVersion))
+	if e!=nil{return nil,ErrCiphertext}
+	if ValidateValue(kind,value)!=nil{clear(value);return nil,ErrCiphertext}
+	return value,nil
+}
+func ValidType(kind string)bool{
+	switch kind{
+	case "password","api-key","api-token","username-password","private-key","certificate","encryption-key","generic","secret-json":return true
+	};return false
+}
+func ValidateValue(kind string,b []byte)error{
+	if len(b)==0||len(b)>MaxValue||!ValidType(kind)||!json.Valid(b){return ErrValue}
+	switch kind{
+	case "username-password":
+		var v map[string]string
+		if json.Unmarshal(b,&v)!=nil||len(v)!=2||v["username"]==""||v["password"]==""{return ErrValue}
+	case "secret-json":
+		var v any
+		if json.Unmarshal(b,&v)!=nil{return ErrValue}
+		switch v.(type){case map[string]any,[]any:default:return ErrValue}
+	default:
+		var s string
+		if json.Unmarshal(b,&s)!=nil||s==""{return ErrValue}
+		if kind=="encryption-key"{
+			raw,e:=base64.StdEncoding.Strict().DecodeString(s);defer clear(raw)
+			if e!=nil||len(raw)!=32{return ErrValue}
+		}
+	}
+	return nil
+}

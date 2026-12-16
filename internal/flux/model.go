@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+ "github.com/fredsm/conflux-service-hub/internal/vault"
 )
 
 type Runtime string
@@ -34,7 +35,8 @@ type Definition struct {
 	Type string `json:"type"`
 	Enabled bool `json:"enabled"`
 	Runtime Runtime `json:"runtime"`
-	ResourceRefs []string `json:"resourceRefs,omitempty"`
+	SecretRefs []string `json:"secretRefs,omitempty"`
+ ResourceRefs []string `json:"resourceRefs,omitempty"`
 	PolicyRef string `json:"policyRef,omitempty"`
 	RequestPipeline string `json:"requestPipeline,omitempty"`
 	ResponsePipeline string `json:"responsePipeline,omitempty"`
@@ -52,7 +54,9 @@ func (d Definition) Validate() error {
 	default:
 		return fmt.Errorf("unknown runtime %q", d.Runtime)
 	}
-	if len(d.Settings) > 0 && !json.Valid(d.Settings) {
+	if len(d.SecretRefs)>64{return fmt.Errorf("too many secret references")}
+ seen:=map[string]bool{};for _,ref:=range d.SecretRefs{if _,ok:=vault.ReferenceID(ref);!ok||seen[ref]{return fmt.Errorf("invalid or duplicate secret reference")};seen[ref]=true}
+ if len(d.Settings) > 0 && !json.Valid(d.Settings) {
 		return fmt.Errorf("invalid settings JSON")
 	}
 	return nil

@@ -18,7 +18,7 @@ func TestDatabaseHealth(t *testing.T) {
 			h.ServeHTTP(w,httptest.NewRequest(http.MethodGet,path,nil))
 			want:=200;if fail{want=503}
 			if w.Code!=want||strings.Contains(w.Body.String(),"private database error"){t.Fatalf("%s: %d %s",path,w.Code,w.Body.String())}
-			if !fail&&path=="/internal/ready"&&!strings.Contains(w.Body.String(),`"database_schema":6`){t.Fatal(w.Body.String())}
+			if !fail&&path=="/internal/ready"&&!strings.Contains(w.Body.String(),`"database_schema":7`){t.Fatal(w.Body.String())}
 		}
 	}
 }

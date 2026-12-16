@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+ "time"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 )
@@ -27,6 +28,7 @@ func (s *Store) SaveFlux(ctx context.Context, d flux.Definition, expected uint64
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil { return FluxRecord{}, err }
 	defer tx.Rollback()
+ for _,ref:=range d.SecretRefs{if _,err:=validateVaultReference(ctx,tx,d.ID,ref,time.Now());err!=nil{return FluxRecord{},err}}
 	var actual uint64
 	err = tx.QueryRowContext(ctx, "SELECT revision FROM fluxes WHERE id=?", d.ID).Scan(&actual)
 	if errors.Is(err, sql.ErrNoRows) {

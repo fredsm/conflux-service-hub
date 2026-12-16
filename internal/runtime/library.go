@@ -58,7 +58,7 @@ func (l *Library) Prepare(d flux.Definition) (Instance,error) {
 	if err:=d.Validate();err!=nil{return nil,err}
 	if d.Runtime!=flux.Embedded {return nil,fmt.Errorf("runtime not implemented: %s",d.Runtime)}
 	// Fail closed until dependency and policy registries exist.
-	if len(d.ResourceRefs)>0 || d.PolicyRef!="" || d.RequestPipeline!="" || d.ResponsePipeline!="" {return nil,fmt.Errorf("dependency resolution not implemented")}
+	if len(d.SecretRefs)>0 || len(d.ResourceRefs)>0 || d.PolicyRef!="" || d.RequestPipeline!="" || d.ResponsePipeline!="" {return nil,fmt.Errorf("dependency resolution not implemented")}
 	l.mu.RLock()
 	f:=l.factories[d.Type]
 	l.mu.RUnlock()
