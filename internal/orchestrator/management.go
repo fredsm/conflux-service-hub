@@ -2,11 +2,11 @@ package orchestrator
 
 import (
  "context"
- "encoding/json"
  "errors"
  "time"
 
  "github.com/fredsm/conflux-service-hub/internal/flux"
+ "github.com/fredsm/conflux-service-hub/internal/runtime"
  "github.com/fredsm/conflux-service-hub/internal/store"
 )
 
@@ -14,8 +14,12 @@ var ErrInvalidFlux=errors.New("invalid or unavailable Flux configuration")
 var ErrActivation=errors.New("desired revision saved but activation failed")
 
 func(m *Manager) ValidateManaged(ctx context.Context,d flux.Definition)error{
- if len(d.Settings)>0{var settings map[string]json.RawMessage;if json.Unmarshal(d.Settings,&settings)!=nil||len(settings)>0{return ErrInvalidFlux}}
+ if flux.ValidateManagedSettings(d)!=nil{return ErrInvalidFlux}
  if e:=m.validate(ctx,d);e!=nil{return ErrInvalidFlux};return nil
+}
+// PrepareHTTPDraft verifies typed configuration separately from activation.
+func(m *Manager) PrepareHTTPDraft(ctx context.Context,d flux.Definition)(runtime.PreparedHTTP,error){
+ return m.library.PrepareHTTP(ctx,d)
 }
 func(m *Manager) SaveManagedDraft(ctx context.Context,a store.SessionActor,d flux.Definition,base uint64,token string,now time.Time)(store.ManagedDraft,error){
  m.mu.Lock();defer m.mu.Unlock()

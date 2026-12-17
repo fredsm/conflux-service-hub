@@ -9,6 +9,8 @@ import (
  "os/signal"
  "syscall"
  "github.com/fredsm/conflux-service-hub/internal/updater"
+ "github.com/fredsm/conflux-service-hub/internal/startup"
+ "path/filepath"
 )
 
 func run()error{
@@ -21,7 +23,8 @@ func run()error{
  history:=flag.Bool("history",false,"show local update history as JSON")
  offline:=flag.String("offline","","directory containing signed manifest and package")
  prepare:=flag.String("prepare-install","","extract a verified full installation into a new directory")
- listen:=flag.String("health-address","127.0.0.1:8444","dedicated loopback updater address")
+ databasePath:=flag.String("database",startup.Env(startup.DatabaseEnv,startup.NativeDatabase),"local SQLite database path")
+ listen:=flag.String("health-address",startup.Env(startup.HealthEnv,startup.HealthDefault),"dedicated loopback updater address")
  legacy:=flag.String("legacy-health-address","127.0.0.1:8443","schema 3 loopback probe address")
  flag.Parse()
  modes:=0
@@ -30,7 +33,8 @@ func run()error{
  if os.Geteuid()!=0{return fmt.Errorf("run updater as root")}
  const root="/opt/conflux"
  const state="/var/lib/conflux-updater"
- const database="/var/lib/conflux/conflux.db"
+ database:=*databasePath
+ if !filepath.IsAbs(database)||filepath.Clean(database)!=database{return fmt.Errorf("updater database must be a canonical absolute path")}
  ctx:=context.Background()
  if *history{
   h,err:=updater.ReadHistory(root,state);if err!=nil{return err}

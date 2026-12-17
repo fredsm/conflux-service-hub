@@ -7,6 +7,7 @@ import (
  "strconv"
 
  "github.com/fredsm/conflux-service-hub/internal/flux"
+ "github.com/fredsm/conflux-service-hub/internal/connectivity"
  "github.com/fredsm/conflux-service-hub/internal/orchestrator"
  "github.com/fredsm/conflux-service-hub/internal/security"
  "github.com/fredsm/conflux-service-hub/internal/store"
@@ -34,6 +35,7 @@ func(h *HumanAuth) registerFlux(mux *http.ServeMux,protect protectFunc){
 func(h *HumanAuth) fluxError(w http.ResponseWriter,r *http.Request,e error,action string,rec store.FluxRecord){
  switch{
  case errors.Is(e,store.ErrConflict):writeError(w,r,409,"revision_conflict")
+ case errors.Is(e,flux.ErrHTTPSettings)||errors.Is(e,connectivity.ErrReference)||errors.Is(e,store.ErrVaultInvalid):writeError(w,r,400,"invalid_flux_definition")
  case errors.Is(e,orchestrator.ErrInvalidFlux):writeError(w,r,400,"flux_not_activatable")
  case errors.Is(e,orchestrator.ErrActivation):
   if rec.Revision==0{writeError(w,r,503,"orchestrator_unavailable");return}
@@ -42,14 +44,16 @@ func(h *HumanAuth) fluxError(w http.ResponseWriter,r *http.Request,e error,actio
  default:h.storeError(w,r,e,action,actor(r).UserID)
  }
 }
-// Stage 3 has no typed settings schema. Do not accept arbitrary settings
-// through the UI/API or echo legacy opaque settings in definitions.
-func safeDefinition(d flux.Definition)flux.Definition{d.Settings=nil;return d}
+// Only known, validated HTTP settings may be returned; opaque legacy
+// settings are still redacted. Never return secret values.
+func safeDefinition(d flux.Definition)flux.Definition{
+ if s,e:=flux.HTTPSettingsFor(d);e==nil{d.Settings,_=json.Marshal(s)}else{d.Settings=nil};return d
+}
 func safeFlux(r store.FluxRecord)store.FluxRecord{r.Definition=safeDefinition(r.Definition);return r}
 func safeDraft(r store.ManagedDraft)store.ManagedDraft{r.Definition=safeDefinition(r.Definition);return r}
 func validManagedDefinition(d flux.Definition)bool{
  if d.Validate()!=nil||len(d.Name)>128||len(d.ResourceRefs)>64{return false}
- if len(d.Settings)>0{var settings map[string]json.RawMessage;if json.Unmarshal(d.Settings,&settings)!=nil||len(settings)>0{return false}}
+ if flux.ValidateManagedSettings(d)!=nil{return false}
  for _,ref:=range d.ResourceRefs{if !vault.ValidID(ref){return false}}
  for _,ref:=range []string{d.PolicyRef,d.RequestPipeline,d.ResponsePipeline}{if ref!=""&&!vault.ValidID(ref){return false}}
  return true
@@ -91,6 +95,9 @@ func(h *HumanAuth) draftValidate(w http.ResponseWriter,r *http.Request){
  if !csrf(w,r){return};token,ok:=readDraftToken(w,r);if !ok{return}
  d,e:=h.db.ManagedDraft(r.Context(),r.PathValue("id"));if e!=nil{h.fluxError(w,r,e,"flux.draft.validate",store.FluxRecord{});return}
  if d.Token!=token{writeError(w,r,409,"revision_conflict");return}
+ if flux.IsHTTPType(d.Definition.Type){
+  if p,err:=h.orchestrator.PrepareHTTPDraft(r.Context(),d.Definition);err==nil{writeJSON(w,map[string]any{"valid":false,"configuration_valid":true,"activatable":false,"code":"capability_unavailable","upstream_revision":p.UpstreamRevision,"network_tested":false});return}
+ }
  if e=h.orchestrator.ValidateManaged(r.Context(),d.Definition);e!=nil{writeJSON(w,map[string]any{"valid":false,"code":"flux_not_activatable"});return}
  writeJSON(w,map[string]any{"valid":true})
 }

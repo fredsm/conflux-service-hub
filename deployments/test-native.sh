@@ -40,6 +40,14 @@ bundle v0.1.0 "$work/conflux" "$source_schema"
 sudo "$work/conflux-updater" -key "$work/public.pem" -offline "$work/v0.1.0" -prepare-install "$work/verified"
 sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater"
 sudo install -m 0644 "$work/public.pem" /etc/conflux/release-public.pem
+sudo test -f /etc/conflux/common.env
+# Historical test binaries predate environment defaults. Keep their original
+# command line until the first new binary is active.
+if [[ $# == 1 ]]; then
+  sudo mkdir -p /etc/systemd/system/conflux.service.d
+  printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/opt/conflux/current/conflux -database /var/lib/conflux/conflux.db -listen 127.0.0.1:8443' | sudo tee /etc/systemd/system/conflux.service.d/legacy-ci.conf >/dev/null
+  sudo systemctl daemon-reload
+fi
 sudo systemctl start conflux
 health() {
   curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==int(sys.argv[2]),d' "$1" "${2:-11}"
@@ -61,6 +69,22 @@ bundle v0.2.0 "$work/candidate"
 sudo "$updater" -offline "$work/v0.2.0" -stage
 source_health
 sudo "$updater" -offline "$work/v0.2.0" -activate
+health v0.2.0
+if [[ $# == 1 ]]; then
+  sudo rm -f /etc/systemd/system/conflux.service.d/legacy-ci.conf
+  sudo systemctl daemon-reload
+  sudo systemctl restart conflux
+  health v0.2.0
+fi
+# The updater must refuse a wrong, existing database before stopping core.
+sudo -u conflux python3 -c 'import sqlite3; c=sqlite3.connect("/var/lib/conflux/wrong.db"); c.execute("CREATE TABLE unrelated(x)"); c.close()'
+sudo chmod 0600 /var/lib/conflux/wrong.db
+before_pid=$(sudo systemctl show --property=MainPID --value conflux)
+bundle v0.9.0 "$work/candidate"
+if sudo env CONFLUX_DATABASE=/var/lib/conflux/wrong.db "$updater" -offline "$work/v0.9.0" -activate; then
+  echo "Mismatched database unexpectedly accepted"; exit 1
+fi
+test "$(sudo systemctl show --property=MainPID --value conflux)" = "$before_pid"
 health v0.2.0
 sudo test -f /var/lib/conflux/conflux.db.vault-keys/key-0000000001
 sudo stat -c %a /var/lib/conflux/conflux.db.vault-keys | grep -x 700
@@ -132,6 +156,13 @@ curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivit
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"listener_id":"native-edge","host":"edge.internal","path":"/maps/tile","method":"GET"}' "$base/management/v1/connectivity-route-preview" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["matched"] and d["route_id"]=="native-route" and d["host_declared"] and d["required_scope"]["resource"]=="flux:native-draft" and d["target_desired"]=="missing",d'
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"protected-upstream","name":"Protected upstream","kind":"upstream","upstream":{"origin":"http://127.0.0.1:8443","allow_plain_http":true,"allowed_cidrs":["127.0.0.1/32"],"allow_loopback":true}},"expected_revision":0}' "$base/management/v1/connectivity/protected-upstream" >/dev/null
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/protected-upstream/transport-status" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert not d["valid"] and d["code"]=="egress_denied" and not d["network_tested"],d'
+# Stage 5A-C: typed HTTP draft validation is configuration-only.
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"relay-origin","name":"Relay origin","kind":"upstream","upstream":{"origin":"http://192.0.2.10:8080","allow_plain_http":true,"allowed_cidrs":["192.0.2.10/32"]}},"expected_revision":0}' "$base/management/v1/connectivity/relay-origin" >/dev/null
+relay_draft=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"relay-draft","name":"Relay draft","type":"api-relay","runtime":"embedded","enabled":true,"resourceRefs":["relay-origin"],"settings":{"upstream_id":"relay-origin","path_mode":"fixed","upstream_path":"/route","methods":["POST"]}},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/relay-draft")
+relay_token=$(printf '%s' "$relay_draft" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["definition"]["settings"]["upstream_id"]=="relay-origin";print(d["token"])')
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$relay_token\"}" "$base/management/v1/flux-drafts/relay-draft/validate" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["configuration_valid"] and not d["activatable"] and not d["valid"] and not d["network_tested"],d'
+test "$(curl --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$relay_token\"}" -o /dev/null -w '%{http_code}' "$base/management/v1/flux-drafts/relay-draft/activate")" = 400
+test "$(curl --silent --cacert "$cert" -b "$jar" -o /dev/null -w '%{http_code}' "$base/management/v1/fluxes/relay-draft")" = 404
 # Refuse service-side diagnostics even with a configured wildcard route.
 test "$(service_code /management/v1/connectivity-diagnostics)" = 404
 # Enabling an address reserved for the actual management endpoint is rejected.

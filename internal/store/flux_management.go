@@ -37,6 +37,7 @@ func(s *Store) ListDrafts(ctx context.Context,after string,limit int)([]ManagedD
 }
 func(s *Store) SaveManagedDraft(ctx context.Context,a SessionActor,d flux.Definition,base uint64,expectedToken string,now time.Time)(ManagedDraft,error){
  if e:=d.Validate();e!=nil{return ManagedDraft{},e}
+ if e:=flux.ValidateManagedSettings(d);e!=nil{return ManagedDraft{},e}
  if base>=1<<63-1{return ManagedDraft{},ErrConflict}
  b,e:=json.Marshal(d);if e!=nil{return ManagedDraft{},e}
  tx,e:=s.db.BeginTx(ctx,nil);if e!=nil{return ManagedDraft{},e};defer tx.Rollback()
@@ -47,6 +48,7 @@ func(s *Store) SaveManagedDraft(ctx context.Context,a SessionActor,d flux.Defini
  old,e:=scanDraft(tx.QueryRowContext(ctx,"SELECT base_revision,definition FROM flux_drafts WHERE id=?",d.ID))
  if e==nil{if old.Token!=expectedToken{return ManagedDraft{},ErrConflict}}else if !errors.Is(e,ErrNotFound){return ManagedDraft{},e}else if expectedToken!=""{return ManagedDraft{},ErrConflict}
  for _,ref:=range d.SecretRefs{if _,e=validateVaultReference(ctx,tx,d.ID,ref,now);e!=nil{return ManagedDraft{},e}}
+ if _,e:=flux.HTTPSettingsFor(d);e==nil{if _,e=validateHTTPDependencies(ctx,tx,d,now);e!=nil{return ManagedDraft{},e}}
  if _,e=tx.ExecContext(ctx,"INSERT INTO flux_drafts(id,base_revision,definition) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET base_revision=excluded.base_revision,definition=excluded.definition",d.ID,base,b);e!=nil{return ManagedDraft{},e}
  if e=audit(ctx,tx,now,"human",a.UserID,"flux.draft.save",d.ID,"success");e!=nil{return ManagedDraft{},e}
  return ManagedDraft{Definition:d,BaseRevision:base,Token:draftToken(base,b)},tx.Commit()

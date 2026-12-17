@@ -8,6 +8,7 @@ Type=simple
 User=root
 Group=conflux
 EnvironmentFile=-/etc/conflux/updater.env
+EnvironmentFile=/etc/conflux/common.env
 ExecStart=/opt/conflux/updater/conflux-updater -serve-control
 Restart=on-failure
 RestartSec=5

@@ -24,6 +24,7 @@ type Library struct {
 	mu sync.RWMutex
 	catalog map[string]flux.Capability
 	factories map[string]Factory
+ httpResolver HTTPDependencyResolver
 }
 
 func NewLibrary() *Library {

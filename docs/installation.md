@@ -19,7 +19,9 @@ installation. A partial installation requires administrator inspection before re
 - /opt/conflux/releases/<release>/conflux: root-owned immutable release.
 - /opt/conflux/current: active release symlink.
 - /opt/conflux/updater: reserved independent updater.
-- /etc/conflux/conflux.env: root-controlled systemd bootstrap settings.
+- /etc/conflux/common.env: root-controlled shared SQLite and readiness configuration (Stage 5A).
+- /etc/conflux/conflux.env: core-specific root-controlled systemd bootstrap settings.
+- /etc/conflux/updater.env: optional updater-only configuration (keep credentials root-only).
 - /var/lib/conflux/conflux.db: persistent SQLite database, unchanged from Stage 1.
 - /var/lib/conflux/cache and data: application-owned persistent directories.
 - /var/lib/conflux-updater: root-only future update staging and backups.
@@ -40,3 +42,5 @@ on a real Debian/Proxmox LXC remains a separate deployment gate.
 For sign-in, configure a trusted management TLS certificate and key and provision the administrator as documented in [human security](stage-3-human-security.md).
 
 For the first Stage 3 authenticated UI deployment, follow the [native Stage 3 runbook](stage-3-console.md#3r--native-first-deployment-on-debianproxmox-lxc). The daemon accepts CONFLUX_TLS_CERT and CONFLUX_TLS_KEY from the systemd environment file; flags can override them. The React console is included in the executable.
+
+See [Stage 5A](stage-5-foundation.md#5a--shared-startup-configuration) for shared environment defaults and existing-installation migration.

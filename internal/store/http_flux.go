@@ -1,0 +1,124 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/netip"
+	"slices"
+	"time"
+
+	"github.com/fredsm/conflux-service-hub/internal/connectivity"
+	"github.com/fredsm/conflux-service-hub/internal/flux"
+)
+
+// validateHTTPDependencies checks only the exact typed resource and optional
+// granted credential metadata. It must never decrypt a credential or dial.
+func validateHTTPDependencies(ctx context.Context, tx *sql.Tx, d flux.Definition, now time.Time) (ConnectivityRecord, error) {
+	s, err := flux.HTTPSettingsFor(d)
+	if err != nil {
+		return ConnectivityRecord{}, err
+	}
+	rec, err := getConnectivity(ctx, tx, s.UpstreamID)
+	if err == ErrNotFound {
+		return rec, connectivity.ErrReference
+	}
+	if err != nil {
+		return rec, err
+	}
+	if rec.Definition.Upstream == nil {
+		return rec, connectivity.ErrReference
+	}
+	if s.AuthRef != "" {
+		r, err := validateVaultReference(ctx, tx, d.ID, s.AuthRef, now)
+		if err != nil {
+			return rec, err
+		}
+		switch s.AuthMode {
+		case "basic":
+			if r.Type != "username-password" {
+				return rec, ErrVaultInvalid
+			}
+		case "bearer":
+			if r.Type != "api-token" && r.Type != "api-key" {
+				return rec, ErrVaultInvalid
+			}
+		case "api-key":
+			if r.Type != "api-key" && r.Type != "api-token" {
+				return rec, ErrVaultInvalid
+			}
+		default:
+			return rec, ErrVaultInvalid
+		}
+	}
+	return rec, nil
+}
+
+// PrepareHTTPDependencies is deliberately a configuration-only proof, not
+// a traffic authorization decision. No DNS or upstream IO occurs.
+func (v *Vault) PrepareHTTPDependencies(ctx context.Context, d flux.Definition, protected []netip.AddrPort, now time.Time) (int64, error) {
+	tx, err := v.s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	rec, err := validateHTTPDependencies(ctx, tx, d, now)
+	if err != nil {
+		return 0, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, err
+	}
+	status, err := v.UpstreamTransportStatus(ctx, rec.Definition.ID, protected, now)
+	if err != nil {
+		return 0, err
+	}
+	if !status.Valid || status.Revision != rec.Revision {
+		return 0, connectivity.ErrConflict
+	}
+	return rec.Revision, nil
+}
+
+// BuildFluxUpstreamClient is the future HTTP engine's scoped outbound entry.
+// Resolve the exact enabled desired Flux revision and upstream binding in
+// the same transaction as TLS/egress preparation. The caller must already
+// hold a valid request lease from the embedded executor. No credentials are
+// delivered in this checkpoint: authenticated upstream configurations fail
+// closed until Stage 5H.
+func (v *Vault) BuildFluxUpstreamClient(ctx context.Context, fluxID string, revision uint64, upstreamID, method string, protected []netip.AddrPort, now time.Time) (*http.Client, error) {
+	tx, err := v.s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var actual uint64
+	var raw []byte
+	if err = tx.QueryRowContext(ctx, "SELECT revision,definition FROM fluxes WHERE id=?", fluxID).Scan(&actual, &raw); err != nil {
+		return nil, err
+	}
+	var d flux.Definition
+	if actual != revision || revision == 0 || json.Unmarshal(raw, &d) != nil || d.ID != fluxID || !d.Enabled {
+		return nil, ErrDenied
+	}
+	settings, err := flux.HTTPSettingsFor(d)
+	if err != nil || settings.UpstreamID != upstreamID || settings.AuthMode != "none" || !slices.Contains(settings.Methods, method) {
+		return nil, ErrDenied
+	}
+	if _, err = validateHTTPDependencies(ctx, tx, d, now); err != nil {
+		return nil, err
+	}
+	t, err := newTLSValidator(ctx, v, tx, nil, now)
+	if err != nil {
+		return nil, err
+	}
+	client, err := t.upstreamClient(ctx, upstreamID, protected)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		client.CloseIdleConnections()
+		return nil, err
+	}
+	return client, nil
+}

@@ -6,6 +6,8 @@ func Recover(ctx context.Context,root,state,database string,svc Service)error{
  p:=filepath.Join(state,"transaction.json");b,e:=os.ReadFile(p);if os.IsNotExist(e){return nil};if e!=nil{return e}
  var t Transaction;if e=json.Unmarshal(b,&t);e!=nil{return e}
  if t.Phase=="committed"||t.Phase=="rolled-back"{return archiveCompleted(state)}
+ if t.Database!=""&&t.Database!=database{return fmt.Errorf("transaction database differs from configured database; manual recovery required")}
+ if t.Database==""{if _,ok:=svc.(Systemd);ok&&database!="/var/lib/conflux/conflux.db"{return fmt.Errorf("legacy transaction requires default database; manual recovery required")}}
  if !versionPattern.MatchString(t.Previous)||!versionPattern.MatchString(t.Next){return fmt.Errorf("invalid journal")}
  switch t.Phase{case "stopping","backup","switching","starting","rollback":default:return fmt.Errorf("unknown transaction phase")}
  if e=rollback(ctx,root,database,p,t,svc);e!=nil{return e}
@@ -27,5 +29,6 @@ func rollback(ctx context.Context,root,database,p string,t Transaction,svc Servi
  if e=switchRelease(root,t.Previous);e!=nil{return e}
  if e=svc.Start(ctx);e!=nil{return e}
  if e=healthySchema(ctx,svc,t.Previous,expected);e!=nil{return e}
+ if e=verifyServiceDatabase(ctx,svc,database);e!=nil{return e}
  t.Phase="rolled-back";return saveTransaction(p,t)
 }

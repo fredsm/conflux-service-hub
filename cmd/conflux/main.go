@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/core"
+	"github.com/fredsm/conflux-service-hub/internal/startup"
 	"github.com/fredsm/conflux-service-hub/internal/dataplane"
  "github.com/fredsm/conflux-service-hub/internal/vault"
  "github.com/fredsm/conflux-service-hub/internal/store"
@@ -47,15 +48,15 @@ func server(handler http.Handler) *http.Server {
 }
 
 func run() error {
-	addr:=flag.String("listen","127.0.0.1:8443","management listen IP and port")
+	addr:=flag.String("listen",startup.Env("CONFLUX_LISTEN","127.0.0.1:8443"),"management listen IP and port")
 	mode:=flag.String("management-mode",os.Getenv("CONFLUX_MANAGEMENT_MODE"),"local, direct-https, or trusted-proxy")
  trusted:=flag.String("trusted-proxies",os.Getenv("CONFLUX_TRUSTED_PROXIES"),"comma-separated exact trusted proxy IPs")
  proxyHost:=flag.String("proxy-host",os.Getenv("CONFLUX_PROXY_HOST"),"trusted proxy public hostname")
- probe:=flag.String("health-listen","127.0.0.1:8444","dedicated loopback updater probe address")
+ probe:=flag.String("health-listen",startup.Env(startup.HealthEnv,startup.HealthDefault),"dedicated loopback updater probe address")
 	cert:=flag.String("tls-cert",os.Getenv("CONFLUX_TLS_CERT"),"management TLS certificate")
 	key:=flag.String("tls-key",os.Getenv("CONFLUX_TLS_KEY"),"management TLS private key")
-	database:=flag.String("database","data/conflux.db","local SQLite database path")
-	keyDir:=flag.String("vault-key-dir","","private Vault key directory (default: database path + .vault-keys)")
+	database:=flag.String("database",startup.Env(startup.DatabaseEnv,"data/conflux.db"),"local SQLite database path")
+	keyDir:=flag.String("vault-key-dir",os.Getenv("CONFLUX_VAULT_KEY_DIR"),"private Vault key directory (default: database path + .vault-keys)")
  rotateVault:=flag.Bool("vault-rotate-key",false,"rotate Vault master key locally with service stopped")
  checkVault:=flag.Bool("vault-check",false,"check Vault keys locally")
  showVersion:=flag.Bool("version",false,"print version")
@@ -89,14 +90,14 @@ func run() error {
 	// Validate TLS before any database migrations.
 	var pair tls.Certificate
 	if *cert!="" {pair,err=tls.LoadX509KeyPair(*cert,*key);if err!=nil{return err}}
+	protected:=[]netip.AddrPort{l.Addr().(*net.TCPAddr).AddrPort(),pl.Addr().(*net.TCPAddr).AddrPort()}
+	for i,a:=range protected{protected[i]=netip.AddrPortFrom(a.Addr().Unmap(),a.Port())}
 	startup,cancelStartup:=context.WithTimeout(context.Background(),15*time.Second)
-	app,err:=core.OpenWithVault(startup,*database,*keyDir);cancelStartup();if err!=nil{return err}
+	app,err:=core.OpenWithVaultAndProtected(startup,*database,*keyDir,protected);cancelStartup();if err!=nil{return err}
 	defer app.Close()
 	human,err:=management.NewHumanAuth(app.Store,*minimum);if err!=nil{return err}
 	human.AttachVault(app.Vault)
  human.AttachOrchestrator(app.Orchestrator)
-	protected:=[]netip.AddrPort{l.Addr().(*net.TCPAddr).AddrPort(),pl.Addr().(*net.TCPAddr).AddrPort()}
-	for i,a:=range protected{protected[i]=netip.AddrPortFrom(a.Addr().Unmap(),a.Port())}
 	plane,err:=dataplane.New(app.Vault,app.Orchestrator,app.Orchestrator.Events,protected);if err!=nil{return err}
 	human.AttachServicePlane(plane)
  managementServer:=server(ingress.Wrap(management.HandlerWithHumanSecurity(version,app.Health,app.Library.Catalog,app.Orchestrator.List,human,app.Orchestrator.Events)))

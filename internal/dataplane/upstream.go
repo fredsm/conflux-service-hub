@@ -16,11 +16,22 @@ import (
 // is not retained between requests; the body is streamed to the caller.
 // The route's request context owns cancellation and the caller owns Close.
 func(m *Manager) DoUpstream(ctx context.Context,id string,r *http.Request)(*http.Response,error){
+ return m.doUpstream(ctx,r,func()(*http.Client,error){return m.vault.BuildUpstreamClient(ctx,id,m.protected,time.Now())})
+}
+
+// DoFluxUpstream is reserved for trusted adapters holding an admitted HTTP
+// lease. No Stage 5C handler calls this entry point. Resource IDs from raw
+// requests must never be passed here; the store enforces the persisted binding.
+func(m *Manager) DoFluxUpstream(ctx context.Context,fluxID string,revision uint64,upstreamID string,r *http.Request)(*http.Response,error){
+ return m.doUpstream(ctx,r,func()(*http.Client,error){return m.vault.BuildFluxUpstreamClient(ctx,fluxID,revision,upstreamID,r.Method,m.protected,time.Now())})
+}
+
+func(m *Manager) doUpstream(ctx context.Context,r *http.Request,build func()(*http.Client,error))(*http.Response,error){
 	m.upstream.attempts.Add(1)
 	if r==nil{m.upstream.configRejected.Add(1);return nil,connectivity.ErrInvalid}
 	m.mu.Lock();closed:=m.closed;m.mu.Unlock()
 	if closed{m.upstream.configRejected.Add(1);if r.Body!=nil{r.Body.Close()};return nil,connectivity.ErrConflict}
-	client,err:=m.vault.BuildUpstreamClient(ctx,id,m.protected,time.Now())
+	client,err:=build()
 	if err!=nil{m.upstream.configRejected.Add(1);if r.Body!=nil{r.Body.Close()};return nil,err}
 	resp,err:=client.Do(r.WithContext(ctx))
 	if err!=nil{m.upstream.transportFailed.Add(1);client.CloseIdleConnections();return nil,err}

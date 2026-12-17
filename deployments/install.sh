@@ -27,6 +27,14 @@ stage=$(mktemp -d /opt/conflux/releases/.install.XXXXXXXX)
 trap 'rm -rf -- "$stage"' EXIT
 install -o root -g root -m 0755 "$binary" "$stage/conflux"
 chmod 0755 "$stage"
+
+# Keep the signed package layout compatible with existing independent updaters.
+# Both native units read this root-controlled file.
+if [[ ! -e /etc/conflux/common.env ]]; then
+  printf '%s\n' 'CONFLUX_DATABASE=/var/lib/conflux/conflux.db' 'CONFLUX_HEALTH_LISTEN=127.0.0.1:8444' > "$stage/common.env"
+  install -o root -g conflux -m 0640 "$stage/common.env" /etc/conflux/common.env
+  rm -f -- "$stage/common.env"
+fi
 mv -T "$stage" "$target"
 if [[ ! -e /etc/conflux/conflux.env ]]; then
   install -o root -g conflux -m 0640 "$here/conflux.env" /etc/conflux/conflux.env

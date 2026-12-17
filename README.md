@@ -65,3 +65,5 @@ Stage 4M–4O completes the [connectivity management console, operational diagno
 Stage 3S adds [trusted management ingress and console stylesheet rendering](docs/stage-3s-management-ingress.md), with explicit direct HTTPS or trusted reverse proxy modes and unchanged loopback defaults.
 
 Stage 3T adds [the independent Update Manager control service and management UI](docs/stage-3t-update-manager.md), with verified release channels, scheduled same-schema updates and accurate connection status.
+
+Stage 5A–5C adds [shared startup configuration and typed HTTP Flux preparation](docs/stage-5-foundation.md) on schema 11. HTTP Proxy and API Relay remain unavailable until actual forwarding handlers are implemented.

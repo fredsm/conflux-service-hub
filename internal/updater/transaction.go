@@ -20,6 +20,7 @@ type Service interface {
  Healthy(context.Context,string) error
 }
 type Transaction struct {
+ Database string `json:"database,omitempty"`
  Previous string `json:"previous"`
  Next string `json:"next"`
  Backup string `json:"backup"`
@@ -71,7 +72,8 @@ func ActivateSchema(ctx context.Context,root,state,database,next string,targetSc
   if !info.Mode().IsRegular()||info.Mode().Perm()&0111==0{return errors.New("invalid release executable")}
  }
  if err=svc.Healthy(ctx,previous);err!=nil{return fmt.Errorf("current service is not healthy: %w",err)}
- t:=Transaction{Previous:previous,Next:next,Backup:filepath.Join(state,"backups",fmt.Sprintf("%d.db",time.Now().UnixNano())),Phase:"stopping",NextSchema:targetSchema}
+ if err=verifyServiceDatabase(ctx,svc,database);err!=nil{return err}
+ t:=Transaction{Database:database,Previous:previous,Next:next,Backup:filepath.Join(state,"backups",fmt.Sprintf("%d.db",time.Now().UnixNano())),Phase:"stopping",NextSchema:targetSchema}
  if err=saveTransaction(journal,t);err!=nil{return err}
  // Any failure after recording intent attempts recovery, including backup,
  // journal writes and switching. A durable journal remains if recovery fails.
@@ -104,6 +106,7 @@ func ActivateSchema(ctx context.Context,root,state,database,next string,targetSc
  if err=saveTransaction(journal,t);err!=nil{return err}
  if err=svc.Start(ctx);err!=nil{return err}
  if err=healthySchema(ctx,svc,next,targetSchema);err!=nil{return err}
+ if err=verifyServiceDatabase(ctx,svc,database);err!=nil{return err}
  t.Phase="committed"
  return saveTransaction(journal,t)
 }

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"time"
+ "net/netip"
+ "github.com/fredsm/conflux-service-hub/internal/flux"
  "github.com/fredsm/conflux-service-hub/internal/vault"
 
 	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
@@ -24,10 +26,16 @@ func Open(ctx context.Context, databasePath string) (*App, error) {
 }
 
 func OpenWithVault(ctx context.Context,databasePath,keyDir string)(*App,error){
+ return OpenWithVaultAndProtected(ctx,databasePath,keyDir,nil)
+}
+
+func OpenWithVaultAndProtected(ctx context.Context,databasePath,keyDir string,protected []netip.AddrPort)(*App,error){
  s, err := store.Open(ctx, databasePath)
 	if err != nil { return nil, err }
 	v,err:=store.OpenVault(ctx,s,vault.NewKeyring(keyDir),time.Now());if err!=nil{s.Close();return nil,err}
  l := runtime.NewLibrary()
+ binds:=append([]netip.AddrPort(nil),protected...)
+ if err=l.RegisterHTTPPreparation(func(ctx context.Context,d flux.Definition)(int64,error){return v.PrepareHTTPDependencies(ctx,d,binds,time.Now())});err!=nil{s.Close();return nil,err}
 	m := orchestrator.New(s,l)
 	a := &App{Store:s,Vault:v,Library:l,Orchestrator:m}
 	if err := m.Restore(ctx); err != nil {
