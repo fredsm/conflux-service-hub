@@ -67,3 +67,5 @@ Stage 3S adds [trusted management ingress and console stylesheet rendering](docs
 Stage 3T adds [the independent Update Manager control service and management UI](docs/stage-3t-update-manager.md), with verified release channels, scheduled same-schema updates and accurate connection status.
 
 Stage 5A–5C adds [shared startup configuration and typed HTTP Flux preparation](docs/stage-5-foundation.md) on schema 11. HTTP Proxy and API Relay remain unavailable until actual forwarding handlers are implemented.
+
+Stage 5D–5F introduces the [functional HTTP reverse proxy](docs/stage-5-http-proxy.md) using scoped routing, path/query mapping and bounded forwarding on schema 11. API relay, upstream credentials and extended streaming remain subsequent checkpoints.

@@ -30,9 +30,7 @@ func (l *Library) RegisterHTTPPreparation(resolver HTTPDependencyResolver) error
 	return nil
 }
 
-// PrepareHTTP validates configuration without marking either capability
-// available. The regular Prepare/DispatchHTTP guards remain unchanged until
-// a real HTTP capability is implemented and registered.
+// PrepareHTTP validates declared configuration independently of availability.
 func (l *Library) PrepareHTTP(ctx context.Context, d flux.Definition) (PreparedHTTP, error) {
 	settings, err := flux.HTTPSettingsFor(d)
 	if err != nil {
@@ -53,3 +51,17 @@ func (l *Library) PrepareHTTP(ctx context.Context, d flux.Definition) (PreparedH
 	}
 	return PreparedHTTP{Settings: settings, UpstreamRevision: revision}, nil
 }
+
+ // HTTPFactory receives only validated, scoped settings. A factory must not
+ // open sockets or acquire live resources during preparation.
+ type HTTPFactory func(flux.Definition,PreparedHTTP)(Instance,error)
+ 
+ func(l *Library) RegisterHTTPProxy(factory HTTPFactory)error{
+  if factory==nil{return errors.New("HTTP proxy factory required")}
+  l.mu.Lock();defer l.mu.Unlock()
+  if l.httpResolver==nil{return errors.New("HTTP dependency resolver required")}
+  if l.httpFactories[flux.HTTPProxyType]!=nil{return errors.New("HTTP proxy already registered")}
+  l.httpFactories[flux.HTTPProxyType]=factory
+  c:=l.catalog[flux.HTTPProxyType];c.Available=true;l.catalog[c.ID]=c
+  return nil
+ }

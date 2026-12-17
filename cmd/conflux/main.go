@@ -20,7 +20,6 @@ import (
 
 	"github.com/fredsm/conflux-service-hub/internal/core"
 	"github.com/fredsm/conflux-service-hub/internal/startup"
-	"github.com/fredsm/conflux-service-hub/internal/dataplane"
  "github.com/fredsm/conflux-service-hub/internal/vault"
  "github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/management"
@@ -98,7 +97,7 @@ func run() error {
 	human,err:=management.NewHumanAuth(app.Store,*minimum);if err!=nil{return err}
 	human.AttachVault(app.Vault)
  human.AttachOrchestrator(app.Orchestrator)
-	plane,err:=dataplane.New(app.Vault,app.Orchestrator,app.Orchestrator.Events,protected);if err!=nil{return err}
+	plane:=app.Plane
 	human.AttachServicePlane(plane)
  managementServer:=server(ingress.Wrap(management.HandlerWithHumanSecurity(version,app.Health,app.Library.Catalog,app.Orchestrator.List,human,app.Orchestrator.Events)))
 	probeServer:=server(management.ProbeHandler(version,app.Health))

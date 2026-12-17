@@ -7,6 +7,8 @@ import (
 	"time"
  "net/netip"
  "github.com/fredsm/conflux-service-hub/internal/flux"
+ "github.com/fredsm/conflux-service-hub/internal/dataplane"
+ "github.com/fredsm/conflux-service-hub/internal/httpflux"
  "github.com/fredsm/conflux-service-hub/internal/vault"
 
 	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
@@ -19,6 +21,7 @@ type App struct {
  Vault *store.Vault
 	Library *runtime.Library
 	Orchestrator *orchestrator.Manager
+ Plane *dataplane.Manager
 }
 
 func Open(ctx context.Context, databasePath string) (*App, error) {
@@ -35,9 +38,14 @@ func OpenWithVaultAndProtected(ctx context.Context,databasePath,keyDir string,pr
 	v,err:=store.OpenVault(ctx,s,vault.NewKeyring(keyDir),time.Now());if err!=nil{s.Close();return nil,err}
  l := runtime.NewLibrary()
  binds:=append([]netip.AddrPort(nil),protected...)
+ if len(binds)==0{binds=[]netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:8443"),netip.MustParseAddrPort("127.0.0.1:8444")}}
  if err=l.RegisterHTTPPreparation(func(ctx context.Context,d flux.Definition)(int64,error){return v.PrepareHTTPDependencies(ctx,d,binds,time.Now())});err!=nil{s.Close();return nil,err}
 	m := orchestrator.New(s,l)
-	a := &App{Store:s,Vault:v,Library:l,Orchestrator:m}
+	plane,err:=dataplane.New(v,m,m.Events,binds);if err!=nil{s.Close();return nil,err}
+ if err=l.RegisterHTTPProxy(func(d flux.Definition,p runtime.PreparedHTTP)(runtime.Instance,error){
+  return httpflux.NewProxy(d.ID,p.Settings,plane.DoFluxUpstream)
+ });err!=nil{s.Close();return nil,err}
+ a := &App{Store:s,Vault:v,Library:l,Orchestrator:m,Plane:plane}
 	if err := m.Restore(ctx); err != nil {
 		_ = a.Close()
 		return nil,err
@@ -50,5 +58,5 @@ func(a *App) Health(ctx context.Context)error{if err:=a.Store.Health(ctx);err!=n
 func (a *App) Close() error {
 	ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second)
 	defer cancel()
-	return errors.Join(a.Orchestrator.Close(ctx),a.Store.Close())
+	return errors.Join(a.Plane.Close(ctx),a.Orchestrator.Close(ctx),a.Store.Close())
 }

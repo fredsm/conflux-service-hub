@@ -12,6 +12,7 @@ import (
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/security"
+ "github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 )
 
@@ -38,7 +39,7 @@ func requestHost(authority string)(string,bool){
 
 func canonicalPath(r *http.Request)bool{
 	if r.URL==nil||r.URL.IsAbs()||r.URL.Host!=""||r.URL.User!=nil||r.URL.Opaque!=""||r.URL.Fragment!=""||
-		!strings.HasPrefix(r.RequestURI,"/")||r.URL.RawPath!=""||r.URL.EscapedPath()!=r.URL.Path||!connectivity.ValidPath(r.URL.Path){return false}
+		!strings.HasPrefix(r.RequestURI,"/")||r.URL.RawPath!=""||r.URL.EscapedPath()!=r.URL.Path||!connectivity.ValidRequestPath(r.URL.Path){return false}
 	return true
 }
 
@@ -78,7 +79,7 @@ func(m *Manager) handler(p store.ListenerPlan,counter *listenerCounters)http.Han
 		}
 		// Give the handler only server-established identity, not the gateway
 		// credential or attacker-controlled forwarded identity headers.
-		r=r.Clone(security.WithPrincipal(r.Context(),admission.Principal))
+		r=r.Clone(runtime.WithAdmittedRoute(security.WithPrincipal(r.Context(),admission.Principal),admission.Route))
 		for name:=range r.Header{
 			n:=strings.ToLower(name)
 			if n=="authorization"||n=="cookie"||n=="forwarded"||n=="x-real-ip"||n=="x-client-cert"||n=="proxy-authorization"||strings.HasPrefix(n,"x-forwarded-")||strings.HasPrefix(n,"x-conflux-"){r.Header.Del(name)}

@@ -27,9 +27,9 @@ func (m *Manager) ValidateReferences(ctx context.Context,d flux.Definition) erro
 func (m *Manager) validate(ctx context.Context,d flux.Definition)error{
 	if err:=d.Validate();err!=nil{return err}
 	if err:=m.ValidateReferences(ctx,d);err!=nil{return err}
-	// The runtime still rejects referenced policies and resources until
-	// actual enforcement and scoped resource delivery are implemented.
-	_,err:=m.library.Prepare(d)
+	// Scoped HTTP factories validate their own dependencies; other types
+	// continue to fail closed on unsupported references.
+	_,err:=m.library.PrepareContext(ctx,d)
 	return err
 }
 

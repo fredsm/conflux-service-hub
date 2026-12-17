@@ -25,7 +25,7 @@ func pathMatches(prefix, p string) bool {
 // Exact host beats wildcard; within one host class the longest prefix wins.
 // Missing, invalid, and unmatched input never produces a default route.
 func (r *Router) Match(listener, host, p string) (Route, bool) {
-	if r == nil || !ValidID(listener) || !validHost(host) || !ValidPath(p) { return Route{}, false }
+	if r == nil || !ValidID(listener) || !validHost(host) || !ValidRequestPath(p) { return Route{}, false }
 	var best Route
 	found := false
 	for _, route := range r.routes {

@@ -191,6 +191,14 @@ func ValidPath(p string) bool {
 	return true
 }
 
+// ValidRequestPath permits a single trailing slash while preserving the
+// canonical segment rules and strict configured route-prefix syntax.
+func ValidRequestPath(p string) bool {
+ if len(p)>1024{return false}
+ if p!="/"&&strings.HasSuffix(p,"/"){p=strings.TrimSuffix(p,"/");if p=="/"{return false}}
+ return ValidPath(p)
+}
+
 func validRoute(r Route) bool {
 	if !ValidID(r.ListenerID) || !ValidID(r.FluxID) || (r.Host != "*" && !validHost(r.Host)) || !ValidPath(r.PathPrefix) { return false }
 	switch r.Action {

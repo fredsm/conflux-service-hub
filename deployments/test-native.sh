@@ -4,7 +4,7 @@ set -euo pipefail
 [[ -d /run/systemd/system ]] || { echo "systemd required"; exit 1; }
 [[ ! -e /opt/conflux/current && ! -e /etc/systemd/system/conflux.service ]] || { echo "Refusing to test on an existing installation"; exit 1; }
 work=$(mktemp -d)
-trap 'sudo systemctl stop conflux-updater-control.service conflux.service || true; sudo journalctl -u conflux.service --no-pager -n 80 || true; sudo rm -rf -- "$work"' EXIT
+trap 'if [[ -n ${proxy_pid:-} ]]; then kill "$proxy_pid" 2>/dev/null || true; fi; sudo systemctl stop conflux-updater-control.service conflux.service || true; sudo journalctl -u conflux.service --no-pager -n 80 || true; sudo rm -rf -- "$work"' EXIT
 if [[ $# == 1 ]]; then
   (cd "$1"; go mod tidy; go build -trimpath -ldflags '-X main.version=v0.1.0' -o "$work/conflux" ./cmd/conflux)
   source_schema=$("$work/conflux" -build-info | python3 -c 'import json,sys;print(json.load(sys.stdin)["database_schema"])')
@@ -163,6 +163,29 @@ relay_token=$(printf '%s' "$relay_draft" | python3 -c 'import json,sys;d=json.lo
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$relay_token\"}" "$base/management/v1/flux-drafts/relay-draft/validate" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["configuration_valid"] and not d["activatable"] and not d["valid"] and not d["network_tested"],d'
 test "$(curl --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$relay_token\"}" -o /dev/null -w '%{http_code}' "$base/management/v1/flux-drafts/relay-draft/activate")" = 400
 test "$(curl --silent --cacert "$cert" -b "$jar" -o /dev/null -w '%{http_code}' "$base/management/v1/fluxes/relay-draft")" = 404
+# Stage 5D-F: the native binary exposes only the implemented proxy.
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/library" | python3 -c 'import json,sys;d={v["id"]:v["available"] for v in json.load(sys.stdin)};assert d["http-proxy"] and not d["api-relay"],d'
+mkdir "$work/proxy-content"
+printf '%s' 'native-proxy-content' > "$work/proxy-content/proxy-test.txt"
+python3 -m http.server 19445 --bind 127.0.0.1 --directory "$work/proxy-content" > "$work/upstream.log" 2>&1 &
+proxy_pid=$!
+curl --fail --silent --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:19445/proxy-test.txt >/dev/null
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-proxy-origin","name":"Native proxy origin","kind":"upstream","upstream":{"origin":"http://127.0.0.1:19445","allow_plain_http":true,"allow_loopback":true,"allowed_cidrs":["127.0.0.1/32"]}},"expected_revision":0}' "$base/management/v1/connectivity/native-proxy-origin" >/dev/null
+proxy_draft=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-proxy","name":"Native proxy","type":"http-proxy","runtime":"embedded","enabled":true,"resourceRefs":["native-proxy-origin"],"settings":{"upstream_id":"native-proxy-origin","path_mode":"strip-prefix","query_mode":"none"}},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/native-proxy")
+proxy_draft_token=$(printf '%s' "$proxy_draft" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$proxy_draft_token\"}" "$base/management/v1/flux-drafts/native-proxy/validate" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["valid"] and d["activatable"] and not d["network_tested"],d'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$proxy_draft_token\"}" "$base/management/v1/flux-drafts/native-proxy/activate" | grep '"activation":"applied"'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-proxy-route","name":"Native proxy route","kind":"route","route":{"listener_id":"native-edge","host":"edge.internal","path_prefix":"/proxy","flux_id":"native-proxy","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-proxy-route" >/dev/null
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"id":"native-proxy-client","name":"Native proxy client"}' "$base/management/v1/clients" >/dev/null
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PATCH -d '{"enabled":true}' "$base/management/v1/clients/native-proxy-client" >/dev/null
+proxy_cred=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"label":"native","scopes":[{"resource":"flux:native-proxy","action":"read"}]}' "$base/management/v1/clients/native-proxy-client/credentials")
+native_proxy_token=$(printf '%s' "$proxy_cred" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"client_id":"native-proxy-client","enabled":true,"expected_revision":0,"name":"Native proxy access","rules":[{"effect":"allow","resource":"flux:native-proxy","action":"read","methods":["GET"]}]}' "$base/management/v1/policies/native-proxy-policy" >/dev/null
+native_proxy_get() {
+  curl --fail --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "https://edge.internal:19443/proxy/proxy-test.txt"
+}
+test "$(service_code /proxy/proxy-test.txt)" = 401
+test "$(native_proxy_get)" = native-proxy-content
 # Refuse service-side diagnostics even with a configured wildcard route.
 test "$(service_code /management/v1/connectivity-diagnostics)" = 404
 # Enabling an address reserved for the actual management endpoint is rejected.
@@ -180,6 +203,10 @@ curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivit
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-certificate/tls-status" | grep '"valid":true'
 service_status
 test "$(service_code /maps)" = 401
+test "$(native_proxy_get)" = native-proxy-content
+kill "$proxy_pid"
+wait "$proxy_pid" || true
+proxy_pid=
 # Disable the listener and verify the socket closes without stopping management.
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-edge","name":"Native edge","kind":"listener","listener":{"address":"127.0.0.1:19443","protocol":"https","certificate_profile_id":"native-certificate","enabled":false}},"expected_revision":3}' "$base/management/v1/connectivity/native-edge" | grep '"revision":4'
 python3 - <<'PY'

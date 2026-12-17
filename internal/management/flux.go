@@ -96,7 +96,12 @@ func(h *HumanAuth) draftValidate(w http.ResponseWriter,r *http.Request){
  d,e:=h.db.ManagedDraft(r.Context(),r.PathValue("id"));if e!=nil{h.fluxError(w,r,e,"flux.draft.validate",store.FluxRecord{});return}
  if d.Token!=token{writeError(w,r,409,"revision_conflict");return}
  if flux.IsHTTPType(d.Definition.Type){
-  if p,err:=h.orchestrator.PrepareHTTPDraft(r.Context(),d.Definition);err==nil{writeJSON(w,map[string]any{"valid":false,"configuration_valid":true,"activatable":false,"code":"capability_unavailable","upstream_revision":p.UpstreamRevision,"network_tested":false});return}
+  if p,err:=h.orchestrator.PrepareHTTPDraft(r.Context(),d.Definition);err==nil{
+   available:=h.orchestrator.ValidateManaged(r.Context(),d.Definition)==nil
+   code:="capability_unavailable";if available{code="configuration_valid"}else if d.Definition.Type==flux.HTTPProxyType&&p.Settings.AuthMode!="none"{code="upstream_auth_unavailable"}
+   writeJSON(w,map[string]any{"valid":available,"configuration_valid":true,"activatable":available,"code":code,"upstream_revision":p.UpstreamRevision,"network_tested":false});return
+  }
+  writeJSON(w,map[string]any{"valid":false,"configuration_valid":false,"activatable":false,"code":"flux_not_activatable","network_tested":false});return
  }
  if e=h.orchestrator.ValidateManaged(r.Context(),d.Definition);e!=nil{writeJSON(w,map[string]any{"valid":false,"code":"flux_not_activatable"});return}
  writeJSON(w,map[string]any{"valid":true})

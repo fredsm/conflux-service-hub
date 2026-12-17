@@ -37,3 +37,5 @@ Stage 4J–4L: [live service listener lifecycle, route authorization, revision-s
 Stage 4M–4O: [connectivity console, listener activity, route preview, offline upstream validation and integration gates](stage-4-console.md). Stage 4 implementation is complete at this checkpoint; actual service Flux adapters begin in Stage 5. Native CI and real LXC acceptance are distinct gates.
 
 Stage 5A–5C: [shared startup configuration, typed HTTP settings and scoped dependency preparation](stage-5-foundation.md). HTTP forwarding/relay and streaming remain subsequent checkpoints.
+
+Stage 5D–5F: [functional HTTP Proxy and shared forwarding engine](stage-5-http-proxy.md) with path/query mapping and revision-scoped upstream transport. API Relay and credential injection follow in 5G–5I.

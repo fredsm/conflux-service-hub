@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+ "net/http/httptest"
+ "encoding/json"
 	"net/netip"
 	"path/filepath"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
+ "github.com/fredsm/conflux-service-hub/internal/httpflux"
 	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/security"
@@ -122,7 +125,42 @@ func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T){
 	check(client,"GET","/maps",issued.Token,"",503)
 	d.Enabled=true;if _,e=orch.Apply(ctx,d,2);e!=nil{t.Fatal(e)}
 	check(client,"GET","/maps",issued.Token,"",200)
-	if e=s.RevokeClientCredential(ctx,a,identity.ID,issued.Credential.ID,now);e!=nil{t.Fatal(e)}
+
+ // Stage 5D-F: exercise real listener -> admission -> leased proxy ->
+ // registered local upstream, alongside the existing generic handler.
+ upstream:=httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
+  if r.Header.Get("Authorization")!=""||r.Header.Get("Cookie")!=""||r.Header.Get("X-Forwarded-For")!=""||r.Header.Get("X-Conflux-Principal")!=""{w.WriteHeader(500);return}
+  w.Header().Add("Set-Cookie","upstream=secret")
+  w.Header().Set("Content-Type","text/plain")
+  _,_=io.WriteString(w,r.URL.RequestURI())
+ }))
+ defer upstream.Close()
+ proxyUp:=connectivity.Definition{ID:"proxy-origin",Name:"Proxy origin",Kind:connectivity.UpstreamKind,Configuration:connectivity.Configuration{Upstream:&connectivity.Upstream{Origin:upstream.URL,AllowPlainHTTP:true,AllowedCIDRs:[]string{"127.0.0.1/32"},AllowLoopback:true}}}
+ put(proxyUp,0)
+ if e=lib.RegisterHTTPPreparation(func(ctx context.Context,d flux.Definition)(int64,error){return v.PrepareHTTPDependencies(ctx,d,protected,time.Now())});e!=nil{t.Fatal(e)}
+ if e=lib.RegisterHTTPProxy(func(d flux.Definition,p runtime.PreparedHTTP)(runtime.Instance,error){return httpflux.NewProxy(d.ID,p.Settings,m.DoFluxUpstream)});e!=nil{t.Fatal(e)}
+ proxyDef:=flux.Definition{APIVersion:"conflux/v1alpha1",ID:"proxy",Name:"Proxy",Type:flux.HTTPProxyType,Runtime:flux.Embedded,Enabled:true,ResourceRefs:[]string{"proxy-origin"},Settings:json.RawMessage(`{"upstream_id":"proxy-origin","path_mode":"strip-prefix","query_mode":"allowlist","query_allowlist":["q"]}`)}
+ if _,e=orch.Apply(ctx,proxyDef,0);e!=nil{t.Fatal(e)}
+ proxyRoute:=connectivity.Definition{ID:"proxy-route",Name:"Proxy route",Kind:connectivity.RouteKind,Configuration:connectivity.Configuration{Route:&connectivity.Route{ListenerID:"edge",Host:"127.0.0.1",PathPrefix:"/proxy",FluxID:"proxy",Action:"read"}}}
+ put(proxyRoute,0)
+ proxyScope:=security.Scope{Resource:"flux:proxy",Action:"read"}
+ proxyToken,e:=s.IssueClientCredential(ctx,a,identity.ID,"proxy",[]security.Scope{proxyScope},time.Hour,now);if e!=nil{t.Fatal(e)}
+ proxyPolicy:=store.PolicyChange{ClientID:identity.ID,Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Proxy",Rules:[]security.Rule{{Effect:"allow",Scope:proxyScope}}}}
+ if _,e=s.PutPolicy(ctx,a,"allow-proxy",proxyPolicy,now);e!=nil{t.Fatal(e)}
+ proxyCheck:=func(want int,wantBody string){
+  t.Helper();req,e:=http.NewRequest("GET",url+"/proxy/tile/?q=a%20b&discard=yes",nil);if e!=nil{t.Fatal(e)}
+  req.Header.Set("Authorization","Bearer "+proxyToken.Token);req.Header.Set("Cookie","other=secret");req.Header.Set("X-Forwarded-For","spoof")
+  resp,e:=client.Do(req);if e!=nil{t.Fatal(e)};defer resp.Body.Close()
+  body,e:=io.ReadAll(resp.Body);if e!=nil||resp.StatusCode!=want||resp.Header.Get("Set-Cookie")!=""||wantBody!=""&&string(body)!=wantBody{t.Fatalf("proxy: %d %q %v",resp.StatusCode,body,e)}
+ }
+ proxyCheck(200,"/tile/?q=a%20b")
+ proxyDef.Enabled=false;if _,e=orch.Apply(ctx,proxyDef,1);e!=nil{t.Fatal(e)};proxyCheck(503,"")
+ proxyDef.Enabled=true;if _,e=orch.Apply(ctx,proxyDef,2);e!=nil{t.Fatal(e)};proxyCheck(200,"/tile/?q=a%20b")
+ // Resource edits take effect on the next operation and cannot loop to
+ // the local service listener, even if its address was explicitly allowed.
+ proxyUp.Upstream.Origin="https://"+l.Listener.Address;proxyUp.Upstream.AllowPlainHTTP=false;proxyUp.Upstream.TrustProfileID="trust"
+ put(proxyUp,1);proxyCheck(502,"")
+ if e=s.RevokeClientCredential(ctx,a,identity.ID,issued.Credential.ID,now);e!=nil{t.Fatal(e)}
 	check(client,"GET","/maps",issued.Token,"",401)
 	// Mutate the listener to mTLS; the old generation must reject even a
 	// reused keepalive connection before reconciliation runs.

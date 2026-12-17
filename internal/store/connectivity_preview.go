@@ -36,7 +36,7 @@ type RoutePreview struct{
 // authentication, TLS handshake, network call, or actual Flux dispatch.
 func(s *Store) PreviewRoute(ctx context.Context,in RoutePreviewRequest)(RoutePreview,error){
 	out:=RoutePreview{Code:"route_not_found"}
-	if !connectivity.ValidID(in.ListenerID)||!connectivity.ValidHost(in.Host)||!connectivity.ValidPath(in.Path)||!security.ValidMethod(in.Method){return out,connectivity.ErrInvalid}
+	if !connectivity.ValidID(in.ListenerID)||!connectivity.ValidHost(in.Host)||!connectivity.ValidRequestPath(in.Path)||!security.ValidMethod(in.Method){return out,connectivity.ErrInvalid}
 	tx,err:=s.db.BeginTx(ctx,nil);if err!=nil{return out,err};defer tx.Rollback()
 	recs,err:=listConnectivity(ctx,tx,"",connectivity.MaxDefinitions+1);if err!=nil{return out,err}
 	defs:=make([]connectivity.Definition,0,len(recs))

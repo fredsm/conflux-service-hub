@@ -40,7 +40,7 @@ func (e *EmbeddedExecutor) Apply(ctx context.Context,d flux.Definition,rev uint6
 	if rev==0{return fmt.Errorf("revision required")}
 	old:=e.slots[d.ID]
 	if old!=nil && rev<=old.status.Revision{return fmt.Errorf("stale revision")}
-	next,err:=e.library.Prepare(d)
+	next,err:=e.library.PrepareContext(ctx,d)
 	if err!=nil{return err}
 	wasRunning:=old!=nil && old.status.State==flux.Running
 	if old!=nil && old.status.State==flux.Failed{return fmt.Errorf("failed instance requires recovery")}
@@ -155,6 +155,6 @@ func(e *EmbeddedExecutor) DispatchHTTP(id string,revision uint64,w http.Response
 	s.beginRequest()
 	e.mu.Unlock()
 	defer s.endRequest()
-	handler.ServeHTTP(w,r)
+	handler.ServeHTTP(w,r.WithContext(context.WithValue(r.Context(),leaseKey{},HTTPLease{FluxID:id,Revision:revision})))
 	return true
 }

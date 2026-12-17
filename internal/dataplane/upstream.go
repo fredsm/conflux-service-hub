@@ -8,6 +8,7 @@ import (
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/store"
+ "github.com/fredsm/conflux-service-hub/internal/runtime"
 )
 
 // DoUpstream is the scoped outbound runtime entry point for future Flux
@@ -19,11 +20,22 @@ func(m *Manager) DoUpstream(ctx context.Context,id string,r *http.Request)(*http
  return m.doUpstream(ctx,r,func()(*http.Client,error){return m.vault.BuildUpstreamClient(ctx,id,m.protected,time.Now())})
 }
 
-// DoFluxUpstream is reserved for trusted adapters holding an admitted HTTP
-// lease. No Stage 5C handler calls this entry point. Resource IDs from raw
-// requests must never be passed here; the store enforces the persisted binding.
+// DoFluxUpstream accepts only an origin-form request from a trusted adapter
+// holding an admitted HTTP lease. The actual origin comes from the scoped
+// transport snapshot, never from a caller or a separately read resource.
 func(m *Manager) DoFluxUpstream(ctx context.Context,fluxID string,revision uint64,upstreamID string,r *http.Request)(*http.Response,error){
- return m.doUpstream(ctx,r,func()(*http.Client,error){return m.vault.BuildFluxUpstreamClient(ctx,fluxID,revision,upstreamID,r.Method,m.protected,time.Now())})
+ lease,ok:=runtime.ActiveHTTPLease(ctx)
+ route,admitted:=runtime.AdmittedRoute(ctx)
+ if !ok||!admitted||route.FluxID!=fluxID||lease.FluxID!=fluxID||lease.Revision!=revision||r==nil||!route.MethodAllowed(r.Method)||r.URL==nil||r.URL.Scheme!=""||r.URL.Host!=""||r.Host!=""||r.URL.User!=nil||r.URL.Opaque!=""||r.URL.Fragment!=""||r.URL.RawPath!=""||!connectivity.ValidRequestPath(r.URL.Path)||r.Header.Get("Authorization")!=""||r.Header.Get("Cookie")!=""{
+  m.upstream.attempts.Add(1);m.upstream.configRejected.Add(1);if r!=nil&&r.Body!=nil{r.Body.Close()};return nil,connectivity.ErrInvalid
+ }
+ r=r.Clone(ctx)
+ return m.doUpstream(ctx,r,func()(*http.Client,error){
+  client,origin,err:=m.vault.BuildFluxUpstreamSnapshot(ctx,fluxID,revision,upstreamID,r.Method,m.protected,time.Now())
+  if err!=nil{return nil,err}
+  r.URL.Scheme=origin.Scheme;r.URL.Host=origin.Host;r.Host=origin.Host
+  return client,nil
+ })
 }
 
 func(m *Manager) doUpstream(ctx context.Context,r *http.Request,build func()(*http.Client,error))(*http.Response,error){

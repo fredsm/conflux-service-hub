@@ -25,10 +25,11 @@ type Library struct {
 	catalog map[string]flux.Capability
 	factories map[string]Factory
  httpResolver HTTPDependencyResolver
+ httpFactories map[string]HTTPFactory
 }
 
 func NewLibrary() *Library {
-	l := &Library{catalog:make(map[string]flux.Capability),factories:make(map[string]Factory)}
+	l := &Library{catalog:make(map[string]flux.Capability),factories:make(map[string]Factory),httpFactories:make(map[string]HTTPFactory)}
 	for _, c := range flux.Library() { l.catalog[c.ID]=c }
 	return l
 }
@@ -36,7 +37,7 @@ func NewLibrary() *Library {
 func (l *Library) Register(c flux.Capability, f Factory) error {
 	d := flux.Definition{APIVersion:"conflux/v1alpha1", ID:c.ID, Name:c.Name, Type:c.ID, Runtime:flux.Embedded}
 	if err := d.Validate(); err != nil { return err }
-	if c.Category=="" || f==nil { return fmt.Errorf("invalid capability registration") }
+	if c.Category=="" || f==nil || flux.IsHTTPType(c.ID) { return fmt.Errorf("invalid capability registration") }
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if _,ok:=l.factories[c.ID]; ok { return fmt.Errorf("capability already registered: %s",c.ID) }
@@ -55,10 +56,22 @@ func (l *Library) Catalog() []flux.Capability {
 	return out
 }
 
-func (l *Library) Prepare(d flux.Definition) (Instance,error) {
+func (l *Library) Prepare(d flux.Definition) (Instance,error) {return l.PrepareContext(context.Background(),d)}
+
+func (l *Library) PrepareContext(ctx context.Context,d flux.Definition) (Instance,error) {
 	if err:=d.Validate();err!=nil{return nil,err}
 	if d.Runtime!=flux.Embedded {return nil,fmt.Errorf("runtime not implemented: %s",d.Runtime)}
-	// Fail closed until dependency and policy registries exist.
+	if flux.IsHTTPType(d.Type){
+  l.mu.RLock();factory:=l.httpFactories[d.Type];l.mu.RUnlock()
+  if factory==nil{return nil,fmt.Errorf("capability unavailable: %s",d.Type)}
+  var p PreparedHTTP
+  var err error
+  if d.Enabled{p,err=l.PrepareHTTP(ctx,d)}else{p.Settings,err=flux.HTTPSettingsFor(d)}
+  if err!=nil{return nil,err}
+  if p.Settings.AuthMode!="none"{return nil,fmt.Errorf("upstream credentials not implemented")}
+  i,err:=factory(d,p);if i==nil&&err==nil{return nil,fmt.Errorf("factory returned nil")};return i,err
+ }
+ // Fail closed until dependency and policy registries exist.
 	if len(d.SecretRefs)>0 || len(d.ResourceRefs)>0 || d.PolicyRef!="" || d.RequestPipeline!="" || d.ResponsePipeline!="" {return nil,fmt.Errorf("dependency resolution not implemented")}
 	l.mu.RLock()
 	f:=l.factories[d.Type]
