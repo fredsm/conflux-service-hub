@@ -142,9 +142,9 @@ func middleware(mux *http.ServeMux) http.Handler {
 		w.Header().Set("X-Content-Type-Options","nosniff")
 		w.Header().Set("X-Frame-Options","DENY")
 		w.Header().Set("Cache-Control","no-store")
-		w.Header().Set("Content-Security-Policy","default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy","default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		w.Header().Set("Referrer-Policy","no-referrer")
-		if r.TLS != nil {w.Header().Set("Strict-Transport-Security","max-age=31536000")}
+		if secureRequest(r) {w.Header().Set("Strict-Transport-Security","max-age=31536000")}
 		var id [16]byte
 		if _,err:=rand.Read(id[:]);err!=nil {writeError(w,r,503,"request_unavailable");return}
 		w.Header().Set("X-Request-ID",hex.EncodeToString(id[:]))

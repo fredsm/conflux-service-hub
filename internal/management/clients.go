@@ -15,7 +15,7 @@ import (
 func(h *HumanAuth) machineRead(resource string,human http.HandlerFunc,fn http.HandlerFunc)http.HandlerFunc{
 	return func(w http.ResponseWriter,r *http.Request){
 		if len(r.Header.Values("Authorization"))==0{human(w,r);return}
-		if r.TLS==nil{writeError(w,r,401,"authentication_required");return}
+		if !secureRequest(r){writeError(w,r,401,"authentication_required");return}
 		if !h.machineLimiter.Allow(h.now(),peer(r)){w.Header().Set("Retry-After","60");writeError(w,r,429,"client_rate_limited");return}
 		// No ambiguous mixed cookie + bearer or duplicate Authorization headers.
 		values:=r.Header.Values("Authorization")

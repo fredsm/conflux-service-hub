@@ -166,3 +166,21 @@ PY
 health v0.2.0
 sudo "$updater" -recover
 sudo "$updater" -history | python3 -c 'import json,sys; h=json.load(sys.stdin); assert h["current"]=="v0.2.0"; assert {t["phase"] for t in h["history"]} >= {"committed","rolled-back"}'
+
+# Stage 3S: switch the running systemd installation to trusted-proxy mode.
+# Loopback aliases emulate distinct proxy and non-proxy peers in CI.
+sudo systemctl stop conflux
+printf '%s\n' 'CONFLUX_LISTEN=127.0.0.1:8443' 'CONFLUX_MANAGEMENT_MODE=trusted-proxy' 'CONFLUX_TRUSTED_PROXIES=127.0.0.1' 'CONFLUX_PROXY_HOST=conflux.test' | sudo tee /etc/conflux/conflux.env >/dev/null
+sudo systemctl start conflux
+health v0.2.0
+proxy_base=http://127.0.0.1:8443
+proxy_headers=(-H 'Host: conflux.test' -H 'X-Forwarded-Proto: https')
+curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "${proxy_headers[@]}" "$proxy_base/healthz" >/dev/null
+test "$(curl --silent -o /dev/null -w '%{http_code}' -H 'Host: conflux.test' "$proxy_base/healthz")" = 426
+test "$(curl --silent --interface 127.0.0.2 -o /dev/null -w '%{http_code}' "${proxy_headers[@]}" "$proxy_base/healthz")" = 403
+curl --fail --silent -D "$work/proxy-headers" -o "$work/proxy-login" "${proxy_headers[@]}" -H 'Origin: https://conflux.test' -H 'Content-Type: application/json' -d '{"username":"admin","password":"native-test password"}' "$proxy_base/management/v1/auth/login"
+grep -i '^Set-Cookie:.*Secure' "$work/proxy-headers" >/dev/null
+grep -i '^Set-Cookie:.*HttpOnly' "$work/proxy-headers" >/dev/null
+curl --fail --silent -D "$work/proxy-page-headers" -o /dev/null "${proxy_headers[@]}" "$proxy_base/"
+grep -i "style-src 'self' 'unsafe-inline';" "$work/proxy-page-headers" >/dev/null
+test "$(curl --silent -o /dev/null -w '%{http_code}' "${proxy_headers[@]}" "$proxy_base/internal/ready")" = 404

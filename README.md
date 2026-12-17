@@ -61,3 +61,5 @@ Stage 4G–4I adds [secure service transport](docs/stage-4-transport.md) on sche
 Stage 4J–4L adds [live service listener lifecycle, route admission and revision-safe dispatch](docs/stage-4-runtime.md) on schema 11. Listeners remain disabled until explicitly enabled; existing management/readiness sockets are protected, and unavailable Flux adapters fail closed.
 
 Stage 4M–4O completes the [connectivity management console, operational diagnostics, route preview and validation gates](docs/stage-4-console.md) on schema 11. Service capabilities are not available until their own implementation stages; real LXC acceptance remains separate from CI.
+
+Stage 3S adds [trusted management ingress and console stylesheet rendering](docs/stage-3s-management-ingress.md), with explicit direct HTTPS or trusted reverse proxy modes and unchanged loopback defaults.

@@ -38,7 +38,7 @@ func NewHumanAuth(db *store.Store, minimum ...int)(*HumanAuth,error){
 }
 
 func token(r *http.Request)(string,[]byte,bool){
-	if r.TLS==nil{return "",nil,false}
+	if !secureRequest(r){return "",nil,false}
 	c,err:=r.Cookie(sessionCookie);if err!=nil{return "",nil,false}
 	hash,ok:=security.TokenHash(c.Value)
 	return c.Value,hash,ok
@@ -57,11 +57,11 @@ func actor(r *http.Request)store.SessionActor{
 }
 
 func sameOrigin(r *http.Request)bool{
-	if r.TLS==nil{return false}
+	if !secureRequest(r){return false}
 	site:=r.Header.Get("Sec-Fetch-Site")
 	if site=="cross-site"||site=="same-site"{return false}
-	origin:=r.Header.Get("Origin")
-	return origin==""||origin=="https://"+r.Host
+	origins:=r.Header.Values("Origin")
+	return len(origins)==0||(len(origins)==1&&origins[0]=="https://"+r.Host)
 }
 func csrf(w http.ResponseWriter,r *http.Request)bool{
 	raw,_,ok:=token(r)
@@ -97,7 +97,7 @@ func(h *HumanAuth) fail(w http.ResponseWriter,r *http.Request,id string){
 	writeError(w,r,401,"invalid_credentials")
 }
 func(h *HumanAuth) login(w http.ResponseWriter,r *http.Request){
-	if r.TLS==nil{writeError(w,r,426,"https_required");return}
+	if !secureRequest(r){writeError(w,r,426,"https_required");return}
 	if !sameOrigin(r){writeError(w,r,403,"csrf_rejected");return}
 	var body struct{Username string `json:"username"`;Password string `json:"password"`}
 	if status,code:=DecodeJSON(w,r,&body);status!=0{writeError(w,r,status,code);return}
