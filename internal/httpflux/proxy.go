@@ -23,6 +23,7 @@ import (
 type Outbound func(context.Context, string, uint64, string, *http.Request) (*http.Response, error)
 type Proxy struct {
 	id       string
+	relay    bool
 	settings flux.HTTPSettings
 	do       Outbound
 	running  atomic.Bool
@@ -33,10 +34,20 @@ const stage5RequestCap int64 = 1 << 20
 const stage5ResponseCap int64 = 64 << 20
 
 func NewProxy(id string, s flux.HTTPSettings, do Outbound) (*Proxy, error) {
-	if id == "" || do == nil || s.AuthMode != "none" || s.MaxConcurrentRequests < 1 || s.MaxConcurrentRequests > 64 {
+	if id == "" || do == nil || s.MaxConcurrentRequests < 1 || s.MaxConcurrentRequests > 64 {
 		return nil, errors.New("invalid proxy configuration")
 	}
 	return &Proxy{id: id, settings: s, do: do, slots: make(chan struct{}, s.MaxConcurrentRequests)}, nil
+}
+
+// NewRelay shares the same bounded engine; relay settings default to a fixed endpoint and no query.
+func NewRelay(id string, s flux.HTTPSettings, do Outbound) (*Proxy, error) {
+	p, err := NewProxy(id, s, do)
+	if err != nil {
+		return nil, err
+	}
+	p.relay = true
+	return p, nil
 }
 func (p *Proxy) Start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
@@ -70,6 +81,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !route.MethodAllowed(r.Method) || !slices.Contains(p.settings.Methods, r.Method) {
 		fail(w, 405, "method_not_allowed")
+		return
+	}
+	if !validFraming(r) {
+		fail(w, 400, "invalid_framing")
 		return
 	}
 	if r.URL == nil || r.URL.RawPath != "" || r.URL.IsAbs() || r.URL.Host != "" {
@@ -115,13 +130,25 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if len(r.Trailer) != 0 {
+		fail(w, 400, "invalid_framing")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(min(p.settings.MaxDurationSeconds, 30))*time.Second)
 	defer cancel()
 	var reader io.ReadCloser = http.NoBody
 	if len(body) > 0 {
 		reader = io.NopCloser(bytes.NewReader(body))
 	}
-	reqHeaders := copyHeaders(r.Header, p.settings.RequestHeaderAllowlist, defaultRequestHeaders, false)
+	defaults := defaultRequestHeaders
+	if p.relay {
+		defaults = relayRequestHeaders
+	}
+	reqHeaders := copyHeaders(r.Header, p.settings.RequestHeaderAllowlist, defaults, false)
+	reqHeaders.Del(p.settings.AuthHeader)
+	if p.settings.ForwardedHeaders {
+		addForwarded(reqHeaders, r, route.PathPrefix)
+	}
 	if r.Header.Get("Content-Encoding") != "" && reqHeaders.Get("Content-Encoding") == "" {
 		fail(w, 400, "unsupported_content_encoding")
 		return
@@ -161,6 +188,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	headers := copyHeaders(resp.Header, p.settings.ResponseHeaderAllowlist, defaultResponseHeaders, true)
+	headers.Del(p.settings.AuthHeader)
 	if !noBody && resp.Header.Get("Content-Encoding") != "" && headers.Get("Content-Encoding") == "" {
 		fail(w, 502, "unsupported_content_encoding")
 		return
@@ -170,8 +198,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	loc := headers.Values("Location")
-	if p.settings.PathMode != "preserve" || len(loc) != 1 || !safeLocation(loc[0]) {
-		headers.Del("Location")
+	headers.Del("Location")
+	if len(loc) == 1 {
+		if target := redirectLocation(p.settings, route.PathPrefix, loc[0], resp.Request); target != "" {
+			headers.Set("Location", target)
+		}
 	}
 	for k, v := range headers {
 		for _, value := range v {

@@ -33,6 +33,8 @@ type HTTPSettings struct {
 	ResponseHeaderAllowlist      []string `json:"response_header_allowlist,omitempty"`
 	AuthMode                     string   `json:"auth_mode"`
 	AuthRef                      string   `json:"auth_ref,omitempty"`
+	LocationMode                 string   `json:"location_mode"`
+	ForwardedHeaders             bool     `json:"forwarded_headers"`
 	AuthHeader                   string   `json:"auth_header,omitempty"`
 	MaxRequestBytes              int64    `json:"max_request_bytes"`
 	MaxResponseBytes             int64    `json:"max_response_bytes"`
@@ -51,7 +53,7 @@ type HTTPSettings struct {
 func HTTPSettingsFor(d Definition) (HTTPSettings, error) {
 	s := HTTPSettings{
 		Methods: []string{"GET", "HEAD"}, PathMode: "preserve", QueryMode: "preserve",
-		AuthMode: "none", MaxRequestBytes: 1 << 20, MaxResponseBytes: 64 << 20,
+		AuthMode: "none", LocationMode: "safe-relative", MaxRequestBytes: 1 << 20, MaxResponseBytes: 64 << 20,
 		ConnectTimeoutSeconds: 5, ResponseHeaderTimeoutSeconds: 15,
 		RequestIdleSeconds: 30, ResponseIdleSeconds: 60, MaxDurationSeconds: 300,
 		MaxConcurrentRequests: 16,
@@ -71,6 +73,7 @@ func HTTPSettingsFor(d Definition) (HTTPSettings, error) {
 		"upstream_id": &s.UpstreamID, "methods": &s.Methods, "path_mode": &s.PathMode,
 		"upstream_path": &s.UpstreamPath, "query_mode": &s.QueryMode, "query_allowlist": &s.QueryAllowlist,
 		"request_header_allowlist": &s.RequestHeaderAllowlist, "response_header_allowlist": &s.ResponseHeaderAllowlist,
+		"location_mode": &s.LocationMode, "forwarded_headers": &s.ForwardedHeaders,
 		"auth_mode": &s.AuthMode, "auth_ref": &s.AuthRef, "auth_header": &s.AuthHeader,
 		"max_request_bytes": &s.MaxRequestBytes, "max_response_bytes": &s.MaxResponseBytes,
 		"streaming": &s.Streaming, "connect_timeout_seconds": &s.ConnectTimeoutSeconds,
@@ -138,6 +141,11 @@ func HTTPSettingsFor(d Definition) (HTTPSettings, error) {
 	if !validNames(s.RequestHeaderAllowlist, allowedHeader, true) || !validNames(s.ResponseHeaderAllowlist, allowedHeader, true) {
 		return s, ErrHTTPSettings
 	}
+	switch s.LocationMode {
+	case "safe-relative", "strip", "rewrite":
+	default:
+		return s, ErrHTTPSettings
+	}
 	switch s.AuthMode {
 	case "none":
 		if s.AuthRef != "" || s.AuthHeader != "" || len(d.SecretRefs) != 0 {
@@ -148,7 +156,7 @@ func HTTPSettingsFor(d Definition) (HTTPSettings, error) {
 			return s, ErrHTTPSettings
 		}
 		if s.AuthMode == "api-key" {
-			if !allowedHeader(s.AuthHeader) {
+			if !authHeader(s.AuthHeader) || slicesContainsFold(s.RequestHeaderAllowlist, s.AuthHeader) || slicesContainsFold(s.ResponseHeaderAllowlist, s.AuthHeader) {
 				return s, ErrHTTPSettings
 			}
 		} else if s.AuthHeader != "" {
@@ -192,10 +200,28 @@ func allowedHeader(name string) bool {
 	}
 	n := strings.ToLower(name)
 	switch n {
-	case "authorization", "proxy-authorization", "proxy-authenticate", "cookie", "set-cookie", "host", "connection", "proxy-connection", "keep-alive", "transfer-encoding", "content-length", "te", "trailer", "upgrade", "forwarded", "x-real-ip", "x-client-cert":
+	case "authorization", "proxy-authorization", "proxy-authenticate", "cookie", "set-cookie", "host", "connection", "proxy-connection", "keep-alive", "transfer-encoding", "content-length", "te", "trailer", "upgrade", "forwarded", "x-real-ip", "x-client-cert", "www-authenticate", "expect", "x-api-key", "api-key", "x-auth-token", "cache-control", "expires", "age", "vary", "refresh", "true-client-ip", "cf-connecting-ip", "x-original-url", "x-rewrite-url", "x-remote-user", "remote-user", "x-forwarded", "x-http-method-override", "x-method-override", "x-http-method", "x-original-host":
 		return false
 	}
-	return !strings.HasPrefix(n, "x-forwarded-") && !strings.HasPrefix(n, "x-conflux-")
+	return !strings.HasPrefix(n, "x-forwarded-") && !strings.HasPrefix(n, "x-conflux-") && !strings.HasPrefix(n, "x-client-") && !strings.HasPrefix(n, "x-authenticated-")
+}
+
+func slicesContainsFold(values []string, name string) bool {
+	for _, v := range values {
+		if strings.EqualFold(v, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// Auth headers must be dedicated credential fields, never HTTP metadata.
+func authHeader(name string) bool {
+	n := strings.ToLower(name)
+	if n == "x-api-key" || n == "api-key" || n == "x-auth-token" {
+		return true
+	}
+	return allowedHeader(name) && strings.HasPrefix(n, "x-") && !strings.HasPrefix(n, "x-original-") && !strings.HasPrefix(n, "x-rewrite-")
 }
 
 // ValidateManagedSettings preserves the historical empty-settings draft

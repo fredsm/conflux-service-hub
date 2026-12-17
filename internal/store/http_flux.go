@@ -5,9 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
- "net/url"
 	"net/netip"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
@@ -32,6 +33,9 @@ func validateHTTPDependencies(ctx context.Context, tx *sql.Tx, d flux.Definition
 		return rec, connectivity.ErrReference
 	}
 	if s.AuthRef != "" {
+		if !strings.HasPrefix(rec.Definition.Upstream.Origin, "https://") {
+			return rec, ErrVaultInvalid
+		}
 		r, err := validateVaultReference(ctx, tx, d.ID, s.AuthRef, now)
 		if err != nil {
 			return rec, err
@@ -68,15 +72,21 @@ func (v *Vault) PrepareHTTPDependencies(ctx context.Context, d flux.Definition, 
 	if err != nil {
 		return 0, err
 	}
-	defs,err:=listConnectivity(ctx,tx,"",connectivity.MaxDefinitions+1)
- if err!=nil{return 0,err}
- binds:=append([]netip.AddrPort(nil),protected...)
- for _,r:=range defs{
-  if r.Definition.Listener!=nil&&r.Definition.Listener.Enabled{
-   a,err:=netip.ParseAddrPort(r.Definition.Listener.Address);if err!=nil{return 0,err};binds=append(binds,a)
-  }
- }
- if err = tx.Commit(); err != nil {
+	defs, err := listConnectivity(ctx, tx, "", connectivity.MaxDefinitions+1)
+	if err != nil {
+		return 0, err
+	}
+	binds := append([]netip.AddrPort(nil), protected...)
+	for _, r := range defs {
+		if r.Definition.Listener != nil && r.Definition.Listener.Enabled {
+			a, err := netip.ParseAddrPort(r.Definition.Listener.Address)
+			if err != nil {
+				return 0, err
+			}
+			binds = append(binds, a)
+		}
+	}
+	if err = tx.Commit(); err != nil {
 		return 0, err
 	}
 	status, err := v.UpstreamTransportStatus(ctx, rec.Definition.ID, binds, now)
@@ -92,12 +102,11 @@ func (v *Vault) PrepareHTTPDependencies(ctx context.Context, d flux.Definition, 
 // BuildFluxUpstreamClient is the future HTTP engine's scoped outbound entry.
 // Resolve the exact enabled desired Flux revision and upstream binding in
 // the same transaction as TLS/egress preparation. The caller must already
-// hold a valid request lease from the embedded executor. No credentials are
-// delivered in this checkpoint: authenticated upstream configurations fail
-// closed until Stage 5H.
+// hold a valid request lease from the embedded executor. Credentials stay
+// within a single-use origin-scoped transport.
 func (v *Vault) BuildFluxUpstreamClient(ctx context.Context, fluxID string, revision uint64, upstreamID, method string, protected []netip.AddrPort, now time.Time) (*http.Client, error) {
- client,_,err:=v.BuildFluxUpstreamSnapshot(ctx,fluxID,revision,upstreamID,method,protected,now)
- return client,err
+	client, _, err := v.BuildFluxUpstreamSnapshot(ctx, fluxID, revision, upstreamID, method, protected, now)
+	return client, err
 }
 
 // BuildFluxUpstreamSnapshot returns the origin from the same transaction as
@@ -119,28 +128,40 @@ func (v *Vault) BuildFluxUpstreamSnapshot(ctx context.Context, fluxID string, re
 		return nil, nil, ErrDenied
 	}
 	settings, err := flux.HTTPSettingsFor(d)
-	if err != nil || settings.UpstreamID != upstreamID || settings.AuthMode != "none" || !slices.Contains(settings.Methods, method) {
+	if err != nil || settings.UpstreamID != upstreamID || !slices.Contains(settings.Methods, method) {
 		return nil, nil, ErrDenied
 	}
-	rec,err:=validateHTTPDependencies(ctx,tx,d,now)
- if err != nil {
+	rec, err := validateHTTPDependencies(ctx, tx, d, now)
+	if err != nil {
 		return nil, nil, err
 	}
 	t, err := newTLSValidator(ctx, v, tx, nil, now)
 	if err != nil {
 		return nil, nil, err
 	}
-	origin,err:=url.Parse(rec.Definition.Upstream.Origin)
- if err!=nil{return nil,nil,err}
- binds:=append([]netip.AddrPort(nil),protected...)
- for _,def:=range t.defs{
-  if def.Listener!=nil&&def.Listener.Enabled{
-   a,err:=netip.ParseAddrPort(def.Listener.Address);if err!=nil{return nil,nil,err};binds=append(binds,a)
-  }
- }
- client, err := t.upstreamClient(ctx, upstreamID, binds)
+	origin, err := url.Parse(rec.Definition.Upstream.Origin)
 	if err != nil {
 		return nil, nil, err
+	}
+	binds := append([]netip.AddrPort(nil), protected...)
+	for _, def := range t.defs {
+		if def.Listener != nil && def.Listener.Enabled {
+			a, err := netip.ParseAddrPort(def.Listener.Address)
+			if err != nil {
+				return nil, nil, err
+			}
+			binds = append(binds, a)
+		}
+	}
+	client, err := t.upstreamClient(ctx, upstreamID, binds)
+	if err != nil {
+		return nil, nil, err
+	}
+	if settings.AuthRef != "" {
+		if err = v.attachUpstreamCredential(ctx, tx, client, origin, d.ID, method, settings, now); err != nil {
+			client.CloseIdleConnections()
+			return nil, nil, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		client.CloseIdleConnections()

@@ -39,3 +39,6 @@ Stage 4M–4O: [connectivity console, listener activity, route preview, offline 
 Stage 5A–5C: [shared startup configuration, typed HTTP settings and scoped dependency preparation](stage-5-foundation.md). HTTP forwarding/relay and streaming remain subsequent checkpoints.
 
 Stage 5D–5F: [functional HTTP Proxy and shared forwarding engine](stage-5-http-proxy.md) with path/query mapping and revision-scoped upstream transport. API Relay and credential injection follow in 5G–5I.
+
+
+Stage 5G–5I: [API Relay, scoped upstream credentials and HTTP security](stage-5-relay-security.md). The HTTP Proxy and API Relay share the bounded forwarding engine. Extended streaming and independent idle deadlines remain in 5J–5L.

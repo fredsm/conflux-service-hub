@@ -52,16 +52,31 @@ func (l *Library) PrepareHTTP(ctx context.Context, d flux.Definition) (PreparedH
 	return PreparedHTTP{Settings: settings, UpstreamRevision: revision}, nil
 }
 
- // HTTPFactory receives only validated, scoped settings. A factory must not
- // open sockets or acquire live resources during preparation.
- type HTTPFactory func(flux.Definition,PreparedHTTP)(Instance,error)
- 
- func(l *Library) RegisterHTTPProxy(factory HTTPFactory)error{
-  if factory==nil{return errors.New("HTTP proxy factory required")}
-  l.mu.Lock();defer l.mu.Unlock()
-  if l.httpResolver==nil{return errors.New("HTTP dependency resolver required")}
-  if l.httpFactories[flux.HTTPProxyType]!=nil{return errors.New("HTTP proxy already registered")}
-  l.httpFactories[flux.HTTPProxyType]=factory
-  c:=l.catalog[flux.HTTPProxyType];c.Available=true;l.catalog[c.ID]=c
-  return nil
- }
+// HTTPFactory receives only validated, scoped settings. A factory must not
+// open sockets or acquire live resources during preparation.
+type HTTPFactory func(flux.Definition, PreparedHTTP) (Instance, error)
+
+func (l *Library) RegisterHTTPProxy(factory HTTPFactory) error {
+	return l.registerHTTP(flux.HTTPProxyType, factory)
+}
+func (l *Library) RegisterAPIRelay(factory HTTPFactory) error {
+	return l.registerHTTP(flux.APIRelayType, factory)
+}
+func (l *Library) registerHTTP(kind string, factory HTTPFactory) error {
+	if factory == nil {
+		return errors.New("HTTP factory required")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.httpResolver == nil {
+		return errors.New("HTTP dependency resolver required")
+	}
+	if l.httpFactories[kind] != nil {
+		return errors.New("HTTP factory already registered")
+	}
+	l.httpFactories[kind] = factory
+	c := l.catalog[kind]
+	c.Available = true
+	l.catalog[kind] = c
+	return nil
+}
