@@ -124,7 +124,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   assert.equal(await page.getByLabel("Maximum request bytes",{exact:true}).inputValue(),"2097152");
   await page.getByRole("button",{name:"Close",exact:true}).click();
   await relayDraftRow.getByRole("button",{name:"Validate",exact:true}).click();
-  await page.getByText("Configuration is activatable.",{exact:true}).waitFor();
+  await page.getByRole("status").filter({hasText:"Configuration is activatable."}).waitFor();
   await relayDraftRow.getByRole("button",{name:"Activate",exact:true}).click();
   await page.getByRole("button",{name:"Confirm",exact:true}).click();
   await page.getByRole("button",{name:"HTTP activity",exact:true}).click();
