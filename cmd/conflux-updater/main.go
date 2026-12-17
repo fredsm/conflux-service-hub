@@ -6,6 +6,8 @@ import (
  "flag"
  "fmt"
  "os"
+ "os/signal"
+ "syscall"
  "github.com/fredsm/conflux-service-hub/internal/updater"
 )
 
@@ -15,6 +17,7 @@ func run()error{
  stage:=flag.Bool("stage",false,"stage verified release without activation")
  activate:=flag.Bool("activate",false,"stage and activate verified release")
  recoverUpdate:=flag.Bool("recover",false,"recover interrupted transaction")
+ serve:=flag.Bool("serve-control",false,"serve restricted native update control")
  history:=flag.Bool("history",false,"show local update history as JSON")
  offline:=flag.String("offline","","directory containing signed manifest and package")
  prepare:=flag.String("prepare-install","","extract a verified full installation into a new directory")
@@ -22,8 +25,8 @@ func run()error{
  legacy:=flag.String("legacy-health-address","127.0.0.1:8443","schema 3 loopback probe address")
  flag.Parse()
  modes:=0
- for _,v:=range []bool{*stage,*activate,*recoverUpdate,*history,*prepare!=""}{if v{modes++}}
- if modes>1||flag.NArg()!=0||((*recoverUpdate||*history)&&*offline!=""){return fmt.Errorf("conflicting updater options")}
+ for _,v:=range []bool{*stage,*activate,*recoverUpdate,*history,*serve,*prepare!=""}{if v{modes++}}
+ if modes>1||flag.NArg()!=0||((*recoverUpdate||*history||*serve)&&*offline!=""){return fmt.Errorf("conflicting updater options")}
  if os.Geteuid()!=0{return fmt.Errorf("run updater as root")}
  const root="/opt/conflux"
  const state="/var/lib/conflux-updater"
@@ -35,6 +38,7 @@ func run()error{
  }
  svc,err:=updater.NewSystemdWithLegacy(*listen,*legacy);if err!=nil{return err}
  if *recoverUpdate{return updater.Recover(ctx,root,state,database,svc)}
+ if *serve{ctx,cancel:=signal.NotifyContext(ctx,os.Interrupt,syscall.SIGTERM);defer cancel();return updater.ServeControl(ctx,root,state,database,*key,updater.GitHub{Repository:*repo,Token:os.Getenv("CONFLUX_GITHUB_TOKEN")},svc)}
  pub,err:=os.ReadFile(*key);if err!=nil{return err}
  var m updater.Manifest;var a updater.Asset;var data []byte
  if *offline!=""{
@@ -46,7 +50,7 @@ func run()error{
   raw,e:=g.Download(ctx,r,"manifest.json",1<<20);if e!=nil{return e}
   sig,e:=g.Download(ctx,r,"manifest.sig",64);if e!=nil{return e}
   m,a,err=updater.Verify(raw,sig,pub);if err!=nil{return err}
-  if m.Version!=r.Tag{return fmt.Errorf("release tag mismatch")}
+  if m.Version!=r.Tag||r.Draft||r.Prerelease||(m.Channel!=""&&m.Channel!="stable"){return fmt.Errorf("release tag or channel mismatch")}
   if *stage||*activate||*prepare!=""{
    data,err=g.Download(ctx,r,a.Name,a.Size);if err!=nil{return err}
   }

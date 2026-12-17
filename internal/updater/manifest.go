@@ -28,6 +28,7 @@ type Manifest struct {
  Format int `json:"format"`
  Version string `json:"version"`
  Schema int `json:"database_schema"`
+ Channel string `json:"channel,omitempty"`
  Assets []Asset `json:"assets"`
 }
 
@@ -41,7 +42,7 @@ func Verify(raw, sig, publicPEM []byte) (Manifest, Asset, error) {
  pub, ok := key.(ed25519.PublicKey)
  if !ok || !ed25519.Verify(pub,raw,sig) { return m,a,errors.New("invalid manifest signature") }
  if err := json.Unmarshal(raw,&m); err != nil { return m,a,err }
- if m.Format != 1 || !schema.Supported(m.Schema) || len(m.Version)>80 || !versionPattern.MatchString(m.Version) { return m,a,errors.New("unsupported manifest") }
+ if (m.Channel!=""&&m.Channel!="stable"&&m.Channel!="development") || m.Format != 1 || !schema.Supported(m.Schema) || len(m.Version)>80 || !versionPattern.MatchString(m.Version) { return m,a,errors.New("unsupported manifest") }
  found := false
  for _, item := range m.Assets {
   if item.OS != runtime.GOOS || item.Arch != runtime.GOARCH { continue }

@@ -8,6 +8,7 @@ import (
  "io"
  "net/http"
  "regexp"
+ "strings"
  "time"
 )
 
@@ -15,6 +16,9 @@ var repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 type GitHub struct { Repository string; Token string }
 type Release struct {
  Tag string `json:"tag_name"`
+ Body string `json:"body"`
+ Draft bool `json:"draft"`
+ Prerelease bool `json:"prerelease"`
  Assets []struct { ID int64 `json:"id"`; Name string `json:"name"` } `json:"assets"`
 }
 
@@ -50,4 +54,25 @@ func (g GitHub) Download(ctx context.Context,r Release,name string,limit int64)(
  for _,a:=range r.Assets { if a.Name==name { if id!=0 || a.ID<=0{return nil,errors.New("invalid asset ID")};id=a.ID } }
  if id==0{return nil,errors.New("missing release asset")}
  return g.get(ctx,fmt.Sprintf("/releases/assets/%d",id),"application/octet-stream",limit)
+}
+
+func (g GitHub) ByTag(ctx context.Context,version string)(Release,error){
+ var r Release
+ if !versionPattern.MatchString(version)||len(version)>80{return r,errors.New("invalid release tag")}
+ b,e:=g.get(ctx,"/releases/tags/"+version,"application/vnd.github+json",1<<20)
+ if e!=nil{return r,e};e=json.Unmarshal(b,&r);return r,e
+}
+func (g GitHub) Channel(ctx context.Context,channel string)(Release,error){
+ if channel=="stable"{return g.Latest(ctx)}
+ if channel!="development"{return Release{},errors.New("invalid channel")}
+ raw,e:=g.get(ctx,"/releases?per_page=30","application/vnd.github+json",4<<20);if e!=nil{return Release{},e}
+ var releases []Release
+ if e=json.Unmarshal(raw,&releases);e!=nil{return Release{},e}
+ var best Release
+ for _,r:=range releases{
+  if r.Draft||!r.Prerelease||!versionPattern.MatchString(r.Tag)||strings.Contains(r.Tag,"-"){continue}
+  if best.Tag==""||checkUpgrade(best.Tag,r.Tag)==nil{best=r}
+ }
+ if best.Tag==""{return best,errors.New("no development release")}
+ return best,nil
 }

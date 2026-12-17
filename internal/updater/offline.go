@@ -43,6 +43,7 @@ func extractPackage(dir string,data []byte,full bool)error{
   allowed["deployments/install.sh"]=0755
   allowed["deployments/conflux.env"]=0644
   allowed["deployments/systemd/conflux.service"]=0644
+  allowed["deployments/systemd/conflux-updater-control.service"]=0644
  }
  gz,err:=gzip.NewReader(bytes.NewReader(data));if err!=nil{return err};defer gz.Close()
  limited:=&io.LimitedReader{R:gz,N:MaxPackage+1}
@@ -53,7 +54,7 @@ func extractPackage(dir string,data []byte,full bool)error{
   if h.Typeflag==tar.TypeDir && (h.Name=="deployments/"||h.Name=="deployments/systemd/"||h.Name=="deployments"||h.Name=="deployments/systemd"){continue}
   mode,ok:=allowed[h.Name]
   if !ok{
-   if !full && (h.Name=="conflux-updater"||h.Name=="deployments/install.sh"||h.Name=="deployments/conflux.env"||h.Name=="deployments/systemd/conflux.service") && h.Typeflag==tar.TypeReg{continue}
+   if !full && (h.Name=="conflux-updater"||h.Name=="deployments/install.sh"||h.Name=="deployments/conflux.env"||h.Name=="deployments/systemd/conflux.service"||h.Name=="deployments/systemd/conflux-updater-control.service") && h.Typeflag==tar.TypeReg{continue}
    return fmt.Errorf("unexpected archive member: %q",h.Name)
   }
   if seen[h.Name]||h.Typeflag!=tar.TypeReg||h.Size<=0||h.Size>MaxPackage{return errors.New("invalid archive member")}
@@ -67,7 +68,7 @@ func extractPackage(dir string,data []byte,full bool)error{
  // Consume the gzip trailer and reject truncated or oversized streams.
  if _,err=io.Copy(io.Discard,limited);err!=nil{return err}
  if limited.N<=0{return errors.New("expanded package exceeds limit")}
- for name:=range allowed{if !seen[name]{return fmt.Errorf("missing archive member: %s",name)}}
+ for name:=range allowed{if name=="deployments/systemd/conflux-updater-control.service"{continue};if !seen[name]{return fmt.Errorf("missing archive member: %s",name)}}
  return nil
 }
 

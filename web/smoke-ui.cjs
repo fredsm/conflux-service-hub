@@ -28,7 +28,8 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/auth/logout"){signedIn=false;return route.fulfill({status:204})}
    if(!signedIn)return respond({error:{code:"authentication_required"}},401);
    if(p==="/auth/me")return respond({user:{id:"test-admin",username:"admin",role},session,csrf_token:"mock"});
-   if(p==="/system")return respond({version:"test",database:"ready"});
+   if(p==="/system")return respond({version:"test",database:"ready",connection:"HTTPS · Trusted reverse proxy"});
+   if(p==="/updates"){assert.equal(role,"administrator");if(method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(route.request().postDataJSON(),{action:"check"});}return respond({current:"v0.0.3",key_ready:true,channel:"stable",automatic:"disabled",supported_schema:11,job:{},history:[],candidate:{version:"v0.0.4",schema:11,notes:"Test release"}})}
    if(p==="/library")return respond(catalog);
    if(p==="/fluxes"||p==="/events")return respond([]);
    if(p==="/flux-drafts")return respond({items:draft?[draft]:[],next_cursor:""});
@@ -61,6 +62,14 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"Sign in",exact:true}).click();
   await page.getByRole("heading",{name:"Overview",exact:true}).waitFor();
   assert.equal(await page.locator(".shell").evaluate(el=>getComputedStyle(el).display),"grid");
+  await page.getByText("HTTPS · Trusted reverse proxy",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Update Manager",exact:true}).click();
+  await page.getByRole("heading",{name:"Update Manager",exact:true}).waitFor();
+  await page.getByText("v0.0.4",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Install now"}).waitFor();
+  await page.getByRole("button",{name:"Check for updates",exact:true}).click();
+  await page.getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.getByText("Update request accepted. Monitor the progress below.",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Fluxes",exact:true}).click();
   await page.getByRole("button",{name:"New draft"}).click();
   await page.getByLabel("Flux ID",{exact:true}).fill("test-draft");
@@ -168,6 +177,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"Sign in",exact:true}).click();
   await page.getByRole("heading",{name:"Overview",exact:true}).waitFor();
   assert.equal(await page.getByRole("button",{name:"Vault",exact:true}).count(),0);
+  assert.equal(await page.getByRole("button",{name:"Update Manager",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"Listeners",exact:true}).count(),0);
   await page.getByRole("button",{name:"Fluxes",exact:true}).click();
   assert.equal(await page.getByRole("button",{name:"New draft",exact:true}).count(),0);

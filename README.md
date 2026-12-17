@@ -63,3 +63,5 @@ Stage 4J–4L adds [live service listener lifecycle, route admission and revisio
 Stage 4M–4O completes the [connectivity management console, operational diagnostics, route preview and validation gates](docs/stage-4-console.md) on schema 11. Service capabilities are not available until their own implementation stages; real LXC acceptance remains separate from CI.
 
 Stage 3S adds [trusted management ingress and console stylesheet rendering](docs/stage-3s-management-ingress.md), with explicit direct HTTPS or trusted reverse proxy modes and unchanged loopback defaults.
+
+Stage 3T adds [the independent Update Manager control service and management UI](docs/stage-3t-update-manager.md), with verified release channels, scheduled same-schema updates and accurate connection status.

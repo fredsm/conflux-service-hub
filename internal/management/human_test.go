@@ -59,9 +59,12 @@ func TestHumanHTTPSBoundaryAndRBAC(t *testing.T){
 	if w.Code!=200{t.Fatalf("viewer login: %d %s",w.Code,w.Body.String())}
 	vc:=w.Result().Cookies()[0]
 	if w=req("GET","/system","",vc,"","",true);w.Code!=200{t.Fatal("viewer cannot view system")}
-	if w=req("GET","/users","",vc,"","",true);w.Code!=403{t.Fatal("viewer listed users")}
+	if w=req("GET","/updates","",vc,"","",true);w.Code!=403{t.Fatal("viewer accessed update manager")}
+ if w=req("POST","/updates",`{"action":"check"}`,c,"","",true);w.Code!=403{t.Fatal("update accepted without CSRF")}
+ if w=req("GET","/users","",vc,"","",true);w.Code!=403{t.Fatal("viewer listed users")}
 	if w=req("GET","/audit","",vc,"","",true);w.Code!=403{t.Fatal("viewer read audit")}
 	now=now.Add(6*time.Minute)
+ if w=req("POST","/updates",`{"action":"check"}`,c,proof,"https://localhost",true);w.Code!=403||!strings.Contains(w.Body.String(),"reauthentication_required"){t.Fatal("update accepted without recent authentication")}
 	if w=req("PATCH","/users/"+viewer.ID,`{"enabled":false}`,c,proof,"",true);w.Code!=403||!strings.Contains(w.Body.String(),"reauthentication_required"){t.Fatalf("reauth gate: %d %s",w.Code,w.Body.String())}
 	if w=req("POST","/auth/reauthenticate",`{"password":"test administrator password"}`,c,proof,"",true);w.Code!=204{t.Fatalf("reauth: %d %s",w.Code,w.Body.String())}
 	if w=req("PATCH","/users/"+viewer.ID,`{"enabled":false}`,c,proof,"",true);w.Code!=200{t.Fatalf("disable: %d %s",w.Code,w.Body.String())}

@@ -85,7 +85,7 @@ func TestTrustedProxyHumanSession(t *testing.T) {
 	if err=json.Unmarshal(w.Body.Bytes(),&response);err!=nil||response.CSRF=="" {t.Fatal("missing CSRF")}
 	c:=cookies[0]
 	w=call(handler,"GET","/management/v1/system","","10.0.0.5","conflux.test",https,"","","",c)
-	if w.Code!=200 {t.Fatalf("proxy session: %d",w.Code)}
+	if w.Code!=200 || !strings.Contains(w.Body.String(),"HTTPS · Trusted reverse proxy") {t.Fatalf("proxy session or connection label: %d %s",w.Code,w.Body.String())}
 	w=call(handler,"GET","/management/v1/system","","10.0.0.9","conflux.test",https,"","","",c)
 	if w.Code!=403 {t.Fatal("untrusted proxy reused session")}
 	w=call(handler,"POST","/management/v1/auth/logout","","10.0.0.5","conflux.test",https,"https://evil.test",response.CSRF,"",c)

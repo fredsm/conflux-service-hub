@@ -9,12 +9,16 @@ jobs:
   native:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        baseline: [73c60ce8b31129b89cd9cdba470b5ec2da4db84a, 63fc6caa302fc12b8cd3b4fc9644f199efa18243]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
-          ref: 73c60ce8b31129b89cd9cdba470b5ec2da4db84a
-          path: stage2-baseline
+          ref: ${{ matrix.baseline }}
+          path: previous-baseline
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
@@ -22,4 +26,4 @@ jobs:
           cache: false
       - run: go mod tidy && go mod verify
       - name: Native installation, offline upgrade and rollback
-        run: bash deployments/test-native.sh "$GITHUB_WORKSPACE/stage2-baseline"
+        run: bash deployments/test-native.sh "$GITHUB_WORKSPACE/previous-baseline"
