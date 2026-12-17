@@ -11,13 +11,13 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
  try {
   const page = await browser.newPage({viewport:{width:1250,height:850}});
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
-  let signedIn=false,role="administrator",draft=null,clientCerts=[],importedPair=false;
+  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,clientCerts=[],importedPair=false;
   const registry=new Map([
    ["private-trust",{revision:1,definition:{id:"private-trust",name:"Private trust",kind:"trust",trust:{mode:"custom",authorities:[{ref:"vault://ca",version:1}]}}}],
    ["edge-cert",{revision:1,definition:{id:"edge-cert",name:"Edge certificate",kind:"certificate-profile",certificate:{material:{ref:"vault://pair",version:1},trust_profile_id:"private-trust",usage:"server",names:["maps.home"]}}}]
   ]);
   let updateChecks=0,updateJob={};
-  const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:false}];
+  const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:false},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true}];
   const session={id:"mock-session",expires_at:Math.floor(Date.now()/1000)+3600};
   await page.route("https://conflux.test/**",async route=>{
    const u=new URL(route.request().url()),method=route.request().method();
@@ -32,14 +32,23 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/system")return respond({version:"test",database:"ready",connection:"HTTPS · Trusted reverse proxy"});
    if(p==="/updates"){assert.equal(role,"administrator");if(method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(route.request().postDataJSON(),{action:"check"});updateChecks++;updateJob={action:"check",phase:"completed",started:Math.floor(Date.now()/1000),finished:Math.floor(Date.now()/1000)};}return respond({current:"v0.0.3",key_ready:true,channel:"stable",automatic:"disabled",supported_schema:11,job:updateJob,history:[],candidate:{version:"v0.0.4",schema:11,notes:"Test release"}})}
    if(p==="/library")return respond(catalog);
-   if(p==="/fluxes"||p==="/events")return respond([]);
-   if(p==="/flux-drafts")return respond({items:draft?[draft]:[],next_cursor:""});
+   if(p==="/fluxes")return respond(httpActive?[httpActive]:[]);
+   if(p==="/events")return respond([]);
+   if(p==="/flux-drafts")return respond({items:[draft,httpDraft].filter(Boolean),next_cursor:""});
    if(p==="/flux-drafts/test-draft"&&method==="PUT"){
     assert.equal(route.request().headers()["x-csrf-token"],"mock");
     const body=route.request().postDataJSON();assert.equal(body.definition.id,"test-draft");assert.equal(body.base_revision,0);
     draft={definition:body.definition,base_revision:0,token:"x".repeat(64)};return respond(draft);
    }
    if(p==="/flux-drafts/test-draft/validate")return respond({valid:false,code:"flux_not_activatable"});
+   if(p==="/flux-drafts/http-relay"&&method==="PUT"){
+    assert.equal(route.request().headers()["x-csrf-token"],"mock");
+    const b=route.request().postDataJSON(),d=b.definition,s=d.settings;assert.equal(d.type,"api-relay");assert.equal(d.runtime,"embedded");assert.deepEqual(d.resourceRefs,["routing"]);assert.deepEqual(d.secretRefs,["vault://routing-token"]);assert.deepEqual(s.methods,["POST"]);assert.equal(s.upstream_id,"routing");assert.equal(s.path_mode,"fixed");assert.equal(s.upstream_path,"/route");assert.equal(s.query_mode,"none");assert.equal(s.auth_mode,"bearer");assert.equal(s.auth_ref,"vault://routing-token");assert.equal(s.streaming,true);assert.equal(s.max_request_bytes,2097152);assert.equal(s.request_idle_seconds,20);assert.equal(b.base_revision,0);
+    httpDraft={definition:d,base_revision:0,token:"h".repeat(64)};return respond(httpDraft);
+   }
+   if(p==="/flux-drafts/http-relay/validate"){assert.equal(route.request().postDataJSON().token,httpDraft.token);return respond({valid:true,configuration_valid:true,activatable:true,network_tested:false})}
+   if(p==="/flux-drafts/http-relay/activate"){assert.equal(route.request().postDataJSON().token,httpDraft.token);httpActive={id:"http-relay",name:"Routing relay",type:"api-relay",enabled:true,desiredRevision:1,observed:{state:"running",revision:1}};return respond({activation:"applied",record:{revision:1,definition:httpDraft.definition}})}
+   if(p==="/fluxes/http-relay/http-metrics")return respond({id:"http-relay",type:"api-relay",desired_revision:1,metrics:{observed_revision:1,state:"running",available:true,sampled_at:new Date().toISOString(),counters:{started_at:new Date().toISOString(),requests:3,active:1,peak:1,completed:2,rejected:0,aborted:0,busy:0,timeouts:0,request_limit:0,response_limit:0,upstream_failures:0,request_bytes:2048,response_bytes:4096,response_2xx:2,response_3xx:0,response_4xx:0,response_5xx:0,duration_milliseconds:20}}});
    if(p==="/connectivity")return respond({items:[...registry.values()],next_cursor:"",mode:"managed_service_listeners"});
    if(p==="/connectivity-diagnostics")return respond({started_at:new Date().toISOString(),sampled_at:new Date().toISOString(),reconcile_attempts:1,reconcile_errors:0,protected_addresses:["127.0.0.1:8443","127.0.0.1:8444"],upstream:{attempts:0,configuration_rejected:0,transport_failed:0,responses_opened:0},listeners:[...registry.values()].filter(x=>x.definition.listener).map(x=>({id:x.definition.id,address:x.definition.listener.address,protocol:x.definition.listener.protocol,desired_revision:x.revision,observed_revision:x.definition.listener.enabled?x.revision:0,desired_enabled:x.definition.listener.enabled,state:x.definition.listener.enabled?"running":"disabled",code:x.definition.listener.enabled?"ready":"disabled",counters:{requests:3,admitted:0,dispatched:0,invalid_requests:0,authentication_denied:1,policy_denied:0,no_route:2,unavailable:0,active_requests:0,peak_requests:1,connections:3,active_connections:0,peak_connections:1,tls_guard_rejected:0}}))});
    if(p==="/connectivity-route-preview"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.listener_id,"maps-edge");assert.equal(b.host,"maps.home");return respond({code:"matched",matched:true,listener_enabled:true,authentication:"bearer",host_declared:true,route_id:"maps-route",route:{path_prefix:"/maps"},required_scope:{resource:"flux:maps",action:"read"},method_allowed:true,target_desired:"missing"})}
@@ -91,6 +100,35 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByText("routing.home:9443",{exact:false}).waitFor();
   await page.getByRole("button",{name:"Check configuration"}).click();
   await page.getByText("No · DNS and connection are not attempted",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  // Stage 5: create/edit/validate/activate a typed relay using the registry.
+  await page.getByRole("button",{name:"Fluxes",exact:true}).click();
+  await page.getByRole("button",{name:"New draft",exact:true}).click();
+  await page.getByLabel("Flux ID",{exact:true}).fill("http-relay");
+  await page.getByLabel("Name",{exact:true}).fill("Routing relay");
+  await page.getByLabel("Capability",{exact:true}).selectOption("api-relay");
+  assert.equal(await page.getByLabel("Path mapping",{exact:true}).inputValue(),"fixed");
+  assert.equal(await page.getByLabel("Query parameters",{exact:true}).inputValue(),"none");
+  await page.getByLabel("Upstream",{exact:true}).selectOption("routing");
+  await page.getByLabel("Upstream path",{exact:true}).fill("/route");
+  await page.getByLabel("Upstream authentication",{exact:true}).selectOption("bearer");
+  await page.getByLabel("Vault credential reference",{exact:true}).fill("vault://routing-token");
+  await page.getByLabel("Enable on activation",{exact:true}).check();
+  await page.getByLabel("Enable large payload streaming",{exact:true}).check();
+  await page.getByLabel("Maximum request bytes",{exact:true}).fill("2097152");
+  await page.getByLabel("Request idle timeout (seconds)",{exact:true}).fill("20");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  let relayDraftRow=page.getByRole("row").filter({has:page.getByRole("cell",{name:"http-relay",exact:true})});
+  await relayDraftRow.getByRole("button",{name:"Edit",exact:true}).click();
+  assert.equal(await page.getByLabel("Vault credential reference",{exact:true}).inputValue(),"vault://routing-token");
+  assert.equal(await page.getByLabel("Maximum request bytes",{exact:true}).inputValue(),"2097152");
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await relayDraftRow.getByRole("button",{name:"Validate",exact:true}).click();
+  await page.getByText("Configuration is activatable.",{exact:true}).waitFor();
+  await relayDraftRow.getByRole("button",{name:"Activate",exact:true}).click();
+  await page.getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.getByRole("button",{name:"HTTP activity",exact:true}).click();
+  await page.getByText("4 KiB",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Close",exact:true}).click();
   await page.getByRole("button",{name:"Listeners",exact:true}).click();
   await page.getByRole("button",{name:"New listener",exact:true}).click();
@@ -184,6 +222,9 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   assert.equal(await page.getByRole("button",{name:"Listeners",exact:true}).count(),0);
   await page.getByRole("button",{name:"Fluxes",exact:true}).click();
   assert.equal(await page.getByRole("button",{name:"New draft",exact:true}).count(),0);
+  await page.getByRole("button",{name:"HTTP activity",exact:true}).click();
+  await page.getByText("4 KiB",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
   assert.deepEqual(errors,[]);
   console.log("Management React browser smoke passed.");
  } finally {await browser.close()}

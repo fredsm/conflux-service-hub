@@ -1,0 +1,57 @@
+package runtime
+
+import "time"
+
+// HTTPMetrics contains only bounded, process-local counters, with no request
+// URL, identity, header, credential, payload or raw error labels.
+type HTTPMetrics struct {
+	StartedAt            time.Time `json:"started_at"`
+	Requests             uint64    `json:"requests"`
+	Active               uint64    `json:"active"`
+	Peak                 uint64    `json:"peak"`
+	Completed            uint64    `json:"completed"`
+	Rejected             uint64    `json:"rejected"`
+	Aborted              uint64    `json:"aborted"`
+	Busy                 uint64    `json:"busy"`
+	Timeouts             uint64    `json:"timeouts"`
+	RequestLimit         uint64    `json:"request_limit"`
+	ResponseLimit        uint64    `json:"response_limit"`
+	UpstreamFailures     uint64    `json:"upstream_failures"`
+	RequestBytes         uint64    `json:"request_bytes"`
+	ResponseBytes        uint64    `json:"response_bytes"`
+	Response2xx          uint64    `json:"response_2xx"`
+	Response3xx          uint64    `json:"response_3xx"`
+	Response4xx          uint64    `json:"response_4xx"`
+	Response5xx          uint64    `json:"response_5xx"`
+	DurationMilliseconds uint64    `json:"duration_milliseconds"`
+}
+
+// HTTPMetricsView is tied to the observed instance, never a stale desired
+// configuration. Replacing that instance resets its counters.
+type HTTPMetricsView struct {
+	ObservedRevision uint64       `json:"observed_revision"`
+	State            string       `json:"state"`
+	Available        bool         `json:"available"`
+	SampledAt        time.Time    `json:"sampled_at"`
+	Counters         *HTTPMetrics `json:"counters,omitempty"`
+}
+
+func (e *EmbeddedExecutor) HTTPMetrics(id string) HTTPMetricsView {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	view := HTTPMetricsView{SampledAt: time.Now().UTC(), State: "unavailable"}
+	s := e.slots[id]
+	if s == nil {
+		return view
+	}
+	view.ObservedRevision = s.status.Revision
+	view.State = string(s.status.State)
+	source, ok := s.instance.(interface{ HTTPMetrics() HTTPMetrics })
+	if !ok {
+		return view
+	}
+	metrics := source.HTTPMetrics()
+	view.Counters = &metrics
+	view.Available = true
+	return view
+}

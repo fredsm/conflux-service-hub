@@ -105,6 +105,21 @@ func TestProxyForwardingAndLimits(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("unexpected outbound count %d", calls)
 	}
+	view := exec.HTTPMetrics("proxy")
+	if !view.Available || view.ObservedRevision != 1 || view.Counters == nil {
+		t.Fatal(view)
+	}
+	m := view.Counters
+	if m.Requests != 3 || m.Completed != 1 || m.Rejected != 2 || m.Aborted != 0 || m.RequestLimit != 1 || m.RequestBytes != 4 || m.ResponseBytes != 2 || m.Response2xx != 1 || m.Active != 0 || m.Peak != 1 {
+		t.Fatalf("unexpected metrics: %+v", m)
+	}
+	if err := exec.Apply(ctx, def, 2); err != nil {
+		t.Fatal(err)
+	}
+	reset := exec.HTTPMetrics("proxy")
+	if !reset.Available || reset.ObservedRevision != 2 || reset.Counters.Requests != 0 || reset.Counters.RequestBytes != 0 {
+		t.Fatalf("revision counters not reset: %+v", reset)
+	}
 	// A library without an explicit relay factory must still fail closed.
 	def.Type = flux.APIRelayType
 	if _, err := lib.Prepare(def); err == nil {

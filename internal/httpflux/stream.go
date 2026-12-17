@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -36,10 +37,11 @@ type uploadBody struct {
 	err                error
 	timer              *time.Timer
 	epoch              uint64
+	received           *atomic.Uint64
 }
 
-func newUpload(ctx context.Context, cancel context.CancelCauseFunc, rc *http.ResponseController, reader io.Reader, limit, expected int64, idle time.Duration) *uploadBody {
-	return &uploadBody{reader: reader, rc: rc, ctx: ctx, cancel: cancel, limit: limit, expected: expected, idle: idle, done: make(chan struct{})}
+func newUpload(ctx context.Context, cancel context.CancelCauseFunc, rc *http.ResponseController, reader io.Reader, limit, expected int64, idle time.Duration, received *atomic.Uint64) *uploadBody {
+	return &uploadBody{reader: reader, rc: rc, ctx: ctx, cancel: cancel, limit: limit, expected: expected, idle: idle, done: make(chan struct{}), received: received}
 }
 func nextDeadline(ctx context.Context, idle time.Duration) time.Time {
 	d := time.Now().Add(idle)
@@ -118,6 +120,9 @@ func (u *uploadBody) Read(p []byte) (int, error) {
 	}
 	u.mu.Unlock()
 	n, e := u.reader.Read(p)
+	if n > 0 {
+		u.received.Add(uint64(n))
+	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.terminal {
@@ -212,7 +217,7 @@ func readResponse(ctx context.Context, cancel context.CancelCauseFunc, r io.Read
 	return n, e
 }
 
-func copyResponse(ctx context.Context, cancel context.CancelCauseFunc, rc *http.ResponseController, w http.ResponseWriter, r io.Reader, limit, expected int64, idle time.Duration, flush bool) error {
+func copyResponse(ctx context.Context, cancel context.CancelCauseFunc, rc *http.ResponseController, w http.ResponseWriter, r io.Reader, limit, expected int64, idle time.Duration, flush bool, sentBytes *atomic.Uint64) error {
 	buf := make([]byte, 32<<10)
 	var sent int64
 	empty := 0
@@ -243,6 +248,9 @@ func copyResponse(ctx context.Context, cancel context.CancelCauseFunc, rc *http.
 			}
 			written, err := w.Write(buf[:n])
 			sent += int64(written)
+			if written > 0 {
+				sentBytes.Add(uint64(written))
+			}
 			if err != nil {
 				return err
 			}

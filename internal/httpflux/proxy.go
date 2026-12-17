@@ -28,6 +28,7 @@ type Proxy struct {
 	do       Outbound
 	running  atomic.Bool
 	slots    chan struct{}
+	metrics  httpCounters
 }
 
 // Buffered mode retains the conservative Stage 5D-F safety ceilings.
@@ -38,7 +39,7 @@ func NewProxy(id string, s flux.HTTPSettings, do Outbound) (*Proxy, error) {
 	if id == "" || do == nil || s.MaxConcurrentRequests < 1 || s.MaxConcurrentRequests > 64 {
 		return nil, errors.New("invalid proxy configuration")
 	}
-	return &Proxy{id: id, settings: s, do: do, slots: make(chan struct{}, s.MaxConcurrentRequests)}, nil
+	return &Proxy{id: id, settings: s, do: do, slots: make(chan struct{}, s.MaxConcurrentRequests), metrics: httpCounters{started: time.Now().UTC()}}, nil
 }
 
 // ManagesHTTPBodyLimits marks this trusted adapter as owning ingress limits.
@@ -86,33 +87,37 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "flux_unavailable")
 		return
 	}
+	obs := p.metrics.begin()
+	defer obs.finish()
+	reject := func(status int, code string) { obs.reject(code); fail(w, status, code) }
 	if !route.MethodAllowed(r.Method) || !slices.Contains(p.settings.Methods, r.Method) {
-		fail(w, 405, "method_not_allowed")
+		reject(405, "method_not_allowed")
 		return
 	}
 	if !validFraming(r) {
-		fail(w, 400, "invalid_framing")
+		reject(400, "invalid_framing")
 		return
 	}
 	if r.URL == nil || r.URL.RawPath != "" || r.URL.IsAbs() || r.URL.Host != "" {
-		fail(w, 400, "invalid_path")
+		reject(400, "invalid_path")
 		return
 	}
 	target, err := mappedPath(p.settings, route.PathPrefix, r.URL.Path)
 	if err != nil {
-		fail(w, 400, "invalid_path")
+		reject(400, "invalid_path")
 		return
 	}
 	query, err := mappedQuery(p.settings, r.URL.RawQuery)
 	if err != nil {
-		fail(w, 400, "invalid_query")
+		reject(400, "invalid_query")
 		return
 	}
 	select {
 	case p.slots <- struct{}{}:
-		defer func() { <-p.slots }()
+		p.metrics.acquire()
+		defer func() { p.metrics.release(); <-p.slots }()
 	default:
-		fail(w, 429, "flux_busy")
+		reject(429, "flux_busy")
 		return
 	}
 	// Duration covers buffering, upstream connection, upload, response headers
@@ -126,12 +131,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Do not let net/http drain an untrusted remainder before sending an error
 	// or block the response while an upstream transport owns the request reader.
 	if err := rc.EnableFullDuplex(); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		fail(w, 500, "stream_control_unavailable")
+		reject(500, "stream_control_unavailable")
 		return
 	}
 	if end, ok := ctx.Deadline(); ok {
 		if err := rc.SetWriteDeadline(end.Add(2 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			fail(w, 500, "stream_control_unavailable")
+			reject(500, "stream_control_unavailable")
 			return
 		}
 	}
@@ -146,7 +151,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rejectBody := func(status int, code string) {
 		w.Header().Set("Connection", "close")
 		_ = rc.SetReadDeadline(time.Now())
-		fail(w, status, code)
+		reject(status, code)
 		// Deliver the complete, length-framed rejection before net/http
 		// closes the connection. A peer still writing may nevertheless
 		// observe a TCP reset; do not drain an untrusted oversized body.
@@ -166,7 +171,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		upload = newUpload(ctx, cancel, rc, r.Body, limit, r.ContentLength, requestIdle)
+		upload = newUpload(ctx, cancel, rc, r.Body, limit, r.ContentLength, requestIdle, &p.metrics.requestBytes)
 		defer upload.release()
 		if p.settings.Streaming {
 			reader = upload
@@ -234,9 +239,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		var ne net.Error
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout() {
-			fail(w, 504, "upstream_timeout")
+			reject(504, "upstream_timeout")
 		} else {
-			fail(w, 502, "upstream_unavailable")
+			reject(502, "upstream_unavailable")
 		}
 		return
 	}
@@ -245,7 +250,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			cancel(errUploadIncomplete)
 			w.Header().Set("Connection", "close")
 		}
-		fail(w, 502, "invalid_upstream_response")
+		reject(502, "invalid_upstream_response")
 		return
 	}
 	defer resp.Body.Close()
@@ -262,26 +267,26 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if ctx.Err() != nil {
-		fail(w, 504, "upstream_timeout")
+		reject(504, "upstream_timeout")
 		return
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 599 {
-		fail(w, 502, "invalid_upstream_response")
+		reject(502, "invalid_upstream_response")
 		return
 	}
 	noBody := r.Method == "HEAD" || resp.StatusCode == 204 || resp.StatusCode == 304 || resp.StatusCode == 205
 	if !noBody && resp.ContentLength > maxResponse {
-		fail(w, 502, "upstream_response_too_large")
+		reject(502, "upstream_response_too_large")
 		return
 	}
 	headers := copyHeaders(resp.Header, p.settings.ResponseHeaderAllowlist, defaultResponseHeaders, true)
 	headers.Del(p.settings.AuthHeader)
 	if !noBody && resp.Header.Get("Content-Encoding") != "" && headers.Get("Content-Encoding") == "" {
-		fail(w, 502, "unsupported_content_encoding")
+		reject(502, "unsupported_content_encoding")
 		return
 	}
 	if resp.StatusCode == 206 && headers.Get("Content-Range") == "" {
-		fail(w, 502, "invalid_upstream_response")
+		reject(502, "invalid_upstream_response")
 		return
 	}
 	loc := headers.Values("Location")
@@ -307,7 +312,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	}
 	w.WriteHeader(resp.StatusCode)
+	obs.status = resp.StatusCode
 	if noBody {
+		obs.complete()
 		return
 	}
 	// In streaming mode send headers immediately, then flush each bounded
@@ -315,17 +322,21 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// failure aborts the response instead of returning a successful terminator.
 	if p.settings.Streaming {
 		if err := rc.Flush(); err != nil {
+			obs.abort(err, ctx)
 			panic(http.ErrAbortHandler)
 		}
 	}
-	if err := copyResponse(ctx, cancel, rc, w, resp.Body, maxResponse, resp.ContentLength, responseIdle, p.settings.Streaming); err != nil {
+	if err := copyResponse(ctx, cancel, rc, w, resp.Body, maxResponse, resp.ContentLength, responseIdle, p.settings.Streaming, &p.metrics.responseBytes); err != nil {
+		obs.abort(err, ctx)
 		cancel(err)
 		panic(http.ErrAbortHandler)
 	}
 	if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		obs.abort(err, ctx)
 		cancel(err)
 		panic(http.ErrAbortHandler)
 	}
+	obs.complete()
 }
 
 func uploadFailure(err error, ctx context.Context) (int, string) {

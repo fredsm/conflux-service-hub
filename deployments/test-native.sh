@@ -193,6 +193,16 @@ cmp "$work/proxy-content/proxy-large.bin" "$work/proxy-download.bin"
 # Both HTTP adapters share the actual admitted listener and scoped egress.
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-relay-route","name":"Native relay route","kind":"route","route":{"listener_id":"native-edge","host":"edge.internal","path_prefix":"/relay","flux_id":"relay-draft","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-relay-route" >/dev/null
 test "$(curl --fail --silent --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "https://edge.internal:19443/relay/ignored?ignored=yes")" = native-proxy-content
+# Stage 5M-O: observed HTTP activity is authenticated and revision scoped.
+test "$(curl --silent --cacert "$cert" -o /dev/null -w '%{http_code}' "$base/management/v1/fluxes/native-proxy/http-metrics")" = 401
+# HTTP clients may finish reading before the handler publishes its final counters.
+for attempt in {1..20}; do
+  if curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/fluxes/native-proxy/http-metrics" | python3 -c 'import json,sys;d=json.load(sys.stdin);m=d["metrics"];c=m["counters"];assert d["desired_revision"]==m["observed_revision"]==1 and m["available"] and c["completed"]>=2 and c["response_bytes"]>=2097152 and c["response_2xx"]>=2,d' &&
+     curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/fluxes/relay-draft/http-metrics" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["type"]=="api-relay" and d["metrics"]["counters"]["completed"]>=1,d'; then break; fi
+  if [ "$attempt" = 20 ]; then exit 1; fi
+  sleep .1
+done
+test "$(service_code /management/v1/fluxes/native-proxy/http-metrics)" = 404
 # Refuse service-side diagnostics even with a configured wildcard route.
 test "$(service_code /management/v1/connectivity-diagnostics)" = 404
 # Enabling an address reserved for the actual management endpoint is rejected.

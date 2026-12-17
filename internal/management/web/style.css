@@ -6,3 +6,5 @@
 .stacked-values{display:grid;gap:3px;min-width:0}.stacked-values code{overflow-wrap:anywhere}.tablewrap .stacked-values{font-size:12px}.modal input[type=file]{min-width:0;max-width:100%;padding:8px}.modal textarea{min-height:100px}.panel .tablewrap+.small{margin-top:12px}.panel .details:last-child{margin-bottom:0}
 
 .main{grid-template-columns:minmax(0,1fr)}.tablewrap{max-width:100%}.navgroup,.sidebar,.topbar,.form label{min-width:0}.form select{min-width:0;max-width:100%}@media(max-width:620px){.sidebar{grid-template-columns:minmax(0,1fr)}.topbar{flex-wrap:wrap}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.http-metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.http-metrics-grid .metric{font-size:23px;overflow-wrap:anywhere}.http-metrics-grid .card{padding:13px}

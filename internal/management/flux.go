@@ -20,10 +20,11 @@ func (h *HumanAuth) registerFlux(mux *http.ServeMux, protect protectFunc) {
 		return
 	}
 	for p, f := range map[string]http.HandlerFunc{
-		"GET /management/v1/fluxes/{id}":         h.fluxGet,
-		"GET /management/v1/fluxes/{id}/history": h.fluxHistory,
-		"GET /management/v1/flux-drafts":         h.draftList,
-		"GET /management/v1/flux-drafts/{id}":    h.draftGet,
+		"GET /management/v1/fluxes/{id}":              h.fluxGet,
+		"GET /management/v1/fluxes/{id}/history":      h.fluxHistory,
+		"GET /management/v1/fluxes/{id}/http-metrics": h.fluxHTTPMetrics,
+		"GET /management/v1/flux-drafts":              h.draftList,
+		"GET /management/v1/flux-drafts/{id}":         h.draftGet,
 	} {
 		mux.HandleFunc(p, protect(security.FluxRead, f))
 	}
@@ -303,4 +304,18 @@ func (h *HumanAuth) fluxMutationResult(w http.ResponseWriter, r *http.Request, r
 		return
 	}
 	writeJSON(w, map[string]any{"record": safeFlux(rec), "activation": "applied"})
+}
+
+func (h *HumanAuth) fluxHTTPMetrics(w http.ResponseWriter, r *http.Request) {
+	rec, e := h.db.Flux(r.Context(), r.PathValue("id"))
+	if e != nil {
+		h.fluxError(w, r, e, "flux.metrics", rec)
+		return
+	}
+	if !flux.IsHTTPType(rec.Definition.Type) {
+		writeError(w, r, 400, "not_http_flux")
+		return
+	}
+	view := h.orchestrator.HTTPMetrics(rec.Definition.ID)
+	writeJSON(w, map[string]any{"id": rec.Definition.ID, "type": rec.Definition.Type, "desired_revision": rec.Revision, "metrics": view})
 }

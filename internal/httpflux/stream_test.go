@@ -21,7 +21,7 @@ import (
 
 // Use real HTTP/1 server, transport and connection deadlines rather than
 // ResponseRecorder for streaming (including chunked framing and disconnect).
-func streamingServer(t *testing.T, settings string, handler http.Handler) (*httptest.Server, *http.Client) {
+func streamingServer(t *testing.T, settings string, handler http.Handler, observers ...func(*runtime.EmbeddedExecutor)) (*httptest.Server, *http.Client) {
 	t.Helper()
 	origin := httptest.NewServer(handler)
 	t.Cleanup(origin.Close)
@@ -57,6 +57,9 @@ func streamingServer(t *testing.T, settings string, handler http.Handler) (*http
 	})
 	if e = ex.Apply(context.Background(), d, 1); e != nil {
 		t.Fatal(e)
+	}
+	for _, observe := range observers {
+		observe(ex)
 	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(runtime.WithAdmittedRoute(r.Context(), connectivity.Route{FluxID: d.ID, PathPrefix: "/", Action: "invoke"}))
@@ -158,6 +161,7 @@ func assertOversizedRequest(t *testing.T, address string, limit int, chunked boo
 
 func TestStreamingFlushAndDeadline(t *testing.T) {
 	release := make(chan struct{})
+	var exec *runtime.EmbeddedExecutor
 	srv, client := streamingServer(t, `{"upstream_id":"origin","streaming":true,"max_duration_seconds":7,"response_idle_seconds":3,"max_concurrent_requests":1}`, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: first\n\n")
@@ -171,7 +175,7 @@ func TestStreamingFlushAndDeadline(t *testing.T) {
 		time.Sleep(1200 * time.Millisecond)
 		fmt.Fprint(w, "data: second\n\n")
 		w.(http.Flusher).Flush()
-	}))
+	}), func(e *runtime.EmbeddedExecutor) { exec = e })
 	resp, e := client.Get(srv.URL)
 	if e != nil {
 		t.Fatal(e)
@@ -193,6 +197,17 @@ func TestStreamingFlushAndDeadline(t *testing.T) {
 	if busy.StatusCode != 429 {
 		t.Fatal(busy.StatusCode)
 	}
+	m := exec.HTTPMetrics("stream").Counters
+	for deadline := time.Now().Add(500 * time.Millisecond); m.Busy != 1 || m.Rejected != 1; {
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(time.Millisecond)
+		m = exec.HTTPMetrics("stream").Counters
+	}
+	if m.Active != 1 || m.Peak != 1 || m.Busy != 1 || m.Rejected != 1 {
+		t.Fatalf("busy metrics: %+v", m)
+	}
 	close(release)
 	rest, e := io.ReadAll(resp.Body)
 	if e != nil || string(rest) != "data: second\n\n" {
@@ -202,6 +217,7 @@ func TestStreamingFlushAndDeadline(t *testing.T) {
 
 func TestStreamingResponseLimitIdleAndCancel(t *testing.T) {
 	canceled := make(chan struct{}, 2)
+	var exec *runtime.EmbeddedExecutor
 	srv, client := streamingServer(t, `{"upstream_id":"origin","streaming":true,"max_response_bytes":8,"response_idle_seconds":1,"max_duration_seconds":5}`, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/known":
@@ -220,7 +236,7 @@ func TestStreamingResponseLimitIdleAndCancel(t *testing.T) {
 		default:
 			io.WriteString(w, "ok")
 		}
-	}))
+	}), func(e *runtime.EmbeddedExecutor) { exec = e })
 	resp, e := client.Get(srv.URL + "/known")
 	if e != nil {
 		t.Fatal(e)
@@ -266,6 +282,20 @@ func TestStreamingResponseLimitIdleAndCancel(t *testing.T) {
 	resp.Body.Close()
 	if e != nil || string(b) != "ok" {
 		t.Fatal(string(b), e)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		m := exec.HTTPMetrics("stream").Counters
+		if m.Requests == 5 && m.Active == 0 && m.Completed == 1 && m.Rejected == 1 && m.Aborted == 3 {
+			if m.ResponseLimit != 2 || m.Timeouts < 1 || m.Response2xx != 4 {
+				t.Fatalf("transfer metrics: %+v", m)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("transfer counters not settled: %+v", m)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 
