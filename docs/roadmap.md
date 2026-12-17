@@ -41,4 +41,7 @@ Stage 5A–5C: [shared startup configuration, typed HTTP settings and scoped dep
 Stage 5D–5F: [functional HTTP Proxy and shared forwarding engine](stage-5-http-proxy.md) with path/query mapping and revision-scoped upstream transport. API Relay and credential injection follow in 5G–5I.
 
 
-Stage 5G–5I: [API Relay, scoped upstream credentials and HTTP security](stage-5-relay-security.md). The HTTP Proxy and API Relay share the bounded forwarding engine. Extended streaming and independent idle deadlines remain in 5J–5L.
+Stage 5G–5I: [API Relay, scoped upstream credentials and HTTP security](stage-5-relay-security.md). The HTTP Proxy and API Relay share the bounded forwarding engine. Extended streaming and independent idle deadlines are implemented in 5J–5L.
+
+
+Stage 5J–5L: [HTTP streaming, resource limits, timeouts and cancellation](stage-5-streaming.md). Per-Flux byte and duration settings are enforced; streaming is opt-in. The next checkpoint completes observability, management configuration and Stage 5 acceptance.

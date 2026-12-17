@@ -13,6 +13,7 @@ import (
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
+	"github.com/fredsm/conflux-service-hub/internal/transport"
 )
 
 // validateHTTPDependencies checks only the exact typed resource and optional
@@ -155,6 +156,10 @@ func (v *Vault) BuildFluxUpstreamSnapshot(ctx context.Context, fluxID string, re
 	}
 	client, err := t.upstreamClient(ctx, upstreamID, binds)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err = transport.ConfigureUpstreamTimeouts(client, time.Duration(settings.ConnectTimeoutSeconds)*time.Second, time.Duration(settings.ResponseHeaderTimeoutSeconds)*time.Second); err != nil {
+		client.CloseIdleConnections()
 		return nil, nil, err
 	}
 	if settings.AuthRef != "" {

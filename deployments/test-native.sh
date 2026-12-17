@@ -167,11 +167,12 @@ test "$(curl --silent --cacert "$cert" -b "$jar" -o /dev/null -w '%{http_code}' 
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/library" | python3 -c 'import json,sys;d={v["id"]:v["available"] for v in json.load(sys.stdin)};assert d["http-proxy"] and d["api-relay"],d'
 mkdir "$work/proxy-content"
 printf '%s' 'native-proxy-content' > "$work/proxy-content/proxy-test.txt"
+dd if=/dev/zero of="$work/proxy-content/proxy-large.bin" bs=1048576 count=2 2>/dev/null
 python3 -m http.server 19445 --bind 127.0.0.1 --directory "$work/proxy-content" > "$work/upstream.log" 2>&1 &
 proxy_pid=$!
 curl --fail --silent --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:19445/proxy-test.txt >/dev/null
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-proxy-origin","name":"Native proxy origin","kind":"upstream","upstream":{"origin":"http://127.0.0.1:19445","allow_plain_http":true,"allow_loopback":true,"allowed_cidrs":["127.0.0.1/32"]}},"expected_revision":0}' "$base/management/v1/connectivity/native-proxy-origin" >/dev/null
-proxy_draft=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-proxy","name":"Native proxy","type":"http-proxy","runtime":"embedded","enabled":true,"resourceRefs":["native-proxy-origin"],"settings":{"upstream_id":"native-proxy-origin","path_mode":"strip-prefix","query_mode":"none"}},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/native-proxy")
+proxy_draft=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-proxy","name":"Native proxy","type":"http-proxy","runtime":"embedded","enabled":true,"resourceRefs":["native-proxy-origin"],"settings":{"upstream_id":"native-proxy-origin","path_mode":"strip-prefix","query_mode":"none","streaming":true,"max_response_bytes":4194304}},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/native-proxy")
 proxy_draft_token=$(printf '%s' "$proxy_draft" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$proxy_draft_token\"}" "$base/management/v1/flux-drafts/native-proxy/validate" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["valid"] and d["activatable"] and not d["network_tested"],d'
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$proxy_draft_token\"}" "$base/management/v1/flux-drafts/native-proxy/activate" | grep '"activation":"applied"'
@@ -186,6 +187,9 @@ native_proxy_get() {
 }
 test "$(service_code /proxy/proxy-test.txt)" = 401
 test "$(native_proxy_get)" = native-proxy-content
+# Stage 5J-L: the installed service streams a binary object end-to-end.
+curl --fail --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "https://edge.internal:19443/proxy/proxy-large.bin" -o "$work/proxy-download.bin"
+cmp "$work/proxy-content/proxy-large.bin" "$work/proxy-download.bin"
 # Both HTTP adapters share the actual admitted listener and scoped egress.
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-relay-route","name":"Native relay route","kind":"route","route":{"listener_id":"native-edge","host":"edge.internal","path_prefix":"/relay","flux_id":"relay-draft","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-relay-route" >/dev/null
 test "$(curl --fail --silent --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "https://edge.internal:19443/relay/ignored?ignored=yes")" = native-proxy-content

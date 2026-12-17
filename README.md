@@ -68,4 +68,4 @@ Stage 3T adds [the independent Update Manager control service and management UI]
 
 Stage 5A–5C adds [shared startup configuration and typed HTTP Flux preparation](docs/stage-5-foundation.md) on schema 11. This foundation preceded the HTTP forwarding adapters.
 
-Stage 5D–5F introduces the [functional HTTP reverse proxy](docs/stage-5-http-proxy.md) using scoped routing, path/query mapping and bounded forwarding on schema 11. Stage 5G–5I adds [API Relay, Vault-backed upstream authentication and HTTP gateway security](docs/stage-5-relay-security.md). Extended streaming remains a subsequent checkpoint.
+Stage 5D–5F introduces the [functional HTTP reverse proxy](docs/stage-5-http-proxy.md) using scoped routing, path/query mapping and bounded forwarding on schema 11. Stage 5G–5I adds [API Relay, Vault-backed upstream authentication and HTTP gateway security](docs/stage-5-relay-security.md). Stage 5J–5L adds [bounded streaming and per-Flux deadlines](docs/stage-5-streaming.md) for both adapters.

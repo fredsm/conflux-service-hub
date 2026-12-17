@@ -34,4 +34,4 @@ Authentication requires verified HTTPS, including normal upstream trust profiles
 ## Verification
 Go regression tests cover relay dispatch, fixed mapping, method admission, header spoofing, redirect boundaries, credential formatting, TLS-only credential dependencies, live Vault resolution and rotation/revocation. Native deployment smoke checks verify both capabilities are registered and management draft validation/activation works without contacting upstreams. The native smoke also exercises real HTTP Proxy and fixed-path API Relay forwarding through an admitted listener.
 
-Schema remains 11. Stage 5D–F's temporary 1 MiB request buffer, 64 MiB response limit and 30-second request lifetime cap remain until 5J–5L. No release tag, installer changes or automatic deployment are part of this checkpoint.
+Schema remains 11. At this checkpoint, Stage 5D–F's temporary 1 MiB request buffer, 64 MiB response limit and 30-second request lifetime cap remained. These are superseded by the opt-in streaming and configurable deadlines described in [5J–5L](stage-5-streaming.md). No release tag, installer changes or automatic deployment are part of this checkpoint.

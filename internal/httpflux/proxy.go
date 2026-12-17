@@ -30,8 +30,9 @@ type Proxy struct {
 	slots    chan struct{}
 }
 
-const stage5RequestCap int64 = 1 << 20
-const stage5ResponseCap int64 = 64 << 20
+// Buffered mode retains the conservative Stage 5D-F safety ceilings.
+const bufferedRequestCap int64 = 1 << 20
+const bufferedResponseCap int64 = 64 << 20
 
 func NewProxy(id string, s flux.HTTPSettings, do Outbound) (*Proxy, error) {
 	if id == "" || do == nil || s.MaxConcurrentRequests < 1 || s.MaxConcurrentRequests > 64 {
@@ -39,6 +40,9 @@ func NewProxy(id string, s flux.HTTPSettings, do Outbound) (*Proxy, error) {
 	}
 	return &Proxy{id: id, settings: s, do: do, slots: make(chan struct{}, s.MaxConcurrentRequests)}, nil
 }
+
+// ManagesHTTPBodyLimits marks this trusted adapter as owning ingress limits.
+func (p *Proxy) ManagesHTTPBodyLimits() bool { return true }
 
 // NewRelay shares the same bounded engine; relay settings default to a fixed endpoint and no query.
 func NewRelay(id string, s flux.HTTPSettings, do Outbound) (*Proxy, error) {
@@ -108,37 +112,77 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, 429, "flux_busy")
 		return
 	}
-	// Stage 5D-F buffers at most the current ingress cap to reject oversized
-	// or incomplete requests before any upstream operation. Streaming larger
-	// requests and independent idle timeouts arrive in 5J-L.
-	limit := min(stage5RequestCap, p.settings.MaxRequestBytes)
+	// Duration covers buffering, upstream connection, upload, response headers
+	// and downstream transfer. The actual listener uses per-operation deadlines
+	// rather than letting the old fixed 30-second deadline terminate streams.
+	deadlineCtx, deadlineCancel := context.WithTimeout(r.Context(), time.Duration(p.settings.MaxDurationSeconds)*time.Second)
+	defer deadlineCancel()
+	ctx, cancel := context.WithCancelCause(deadlineCtx)
+	defer cancel(nil)
+	rc := http.NewResponseController(w)
+	// Do not let net/http drain an untrusted remainder before sending an error
+	// or block the response while an upstream transport owns the request reader.
+	if err := rc.EnableFullDuplex(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		fail(w, 500, "stream_control_unavailable")
+		return
+	}
+	if end, ok := ctx.Deadline(); ok {
+		if err := rc.SetWriteDeadline(end.Add(2 * time.Second)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			fail(w, 500, "stream_control_unavailable")
+			return
+		}
+	}
+	limit := p.settings.MaxRequestBytes
+	maxResponse := p.settings.MaxResponseBytes
+	if !p.settings.Streaming {
+		limit = min(bufferedRequestCap, limit)
+		maxResponse = min(bufferedResponseCap, maxResponse)
+	}
+	requestIdle := time.Duration(p.settings.RequestIdleSeconds) * time.Second
+	responseIdle := time.Duration(p.settings.ResponseIdleSeconds) * time.Second
+	rejectBody := func(status int, code string) {
+		w.Header().Set("Connection", "close")
+		_ = rc.SetReadDeadline(time.Now())
+		fail(w, status, code)
+	}
 	if r.ContentLength > limit {
-		fail(w, 413, "request_too_large")
+		rejectBody(413, "request_too_large")
 		return
 	}
-	var body []byte
-	if r.Body != nil && r.Body != http.NoBody {
-		defer r.Body.Close()
-		body, err = io.ReadAll(io.LimitReader(r.Body, limit+1))
-		var tooLarge *http.MaxBytesError
-		if int64(len(body)) > limit || errors.As(err, &tooLarge) {
-			fail(w, 413, "request_too_large")
-			return
-		}
-		if err != nil || r.ContentLength >= 0 && int64(len(body)) != r.ContentLength {
-			fail(w, 400, "invalid_body")
-			return
-		}
-	}
-	if len(r.Trailer) != 0 {
-		fail(w, 400, "invalid_framing")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(min(p.settings.MaxDurationSeconds, 30))*time.Second)
-	defer cancel()
 	var reader io.ReadCloser = http.NoBody
-	if len(body) > 0 {
-		reader = io.NopCloser(bytes.NewReader(body))
+	length := int64(0)
+	var upload *uploadBody
+	if r.Body != nil && r.Body != http.NoBody {
+		if end, ok := ctx.Deadline(); ok {
+			if err := rc.SetReadDeadline(end); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				rejectBody(500, "stream_control_unavailable")
+				return
+			}
+		}
+		upload = newUpload(ctx, cancel, rc, r.Body, limit, r.ContentLength, requestIdle)
+		defer upload.release()
+		if p.settings.Streaming {
+			reader = upload
+			length = r.ContentLength
+		} else {
+			body, e := io.ReadAll(upload)
+			if e != nil {
+				status, code := uploadFailure(e, ctx)
+				rejectBody(status, code)
+				return
+			}
+			if len(r.Trailer) != 0 {
+				rejectBody(400, "invalid_framing")
+				return
+			}
+			if len(body) > 0 {
+				reader = io.NopCloser(bytes.NewReader(body))
+				length = int64(len(body))
+			}
+		}
+	} else if r.ContentLength > 0 {
+		rejectBody(400, "invalid_body")
+		return
 	}
 	defaults := defaultRequestHeaders
 	if p.relay {
@@ -150,10 +194,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		addForwarded(reqHeaders, r, route.PathPrefix)
 	}
 	if r.Header.Get("Content-Encoding") != "" && reqHeaders.Get("Content-Encoding") == "" {
-		fail(w, 400, "unsupported_content_encoding")
+		rejectBody(400, "unsupported_content_encoding")
 		return
 	}
-	out := &http.Request{Method: r.Method, URL: &url.URL{Path: target, RawQuery: query}, Header: reqHeaders, Body: reader, ContentLength: int64(len(body))}
+	out := &http.Request{Method: r.Method, URL: &url.URL{Path: target, RawQuery: query}, Header: reqHeaders, Body: reader, ContentLength: length}
 	// A custom GetBody is intentionally absent, and the secure transport does
 	// not follow redirects or use a persistent retry pool.
 	resp, err := p.do(ctx, p.id, lease.Revision, p.settings.UpstreamID, out.WithContext(ctx))
@@ -161,11 +205,28 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if resp != nil && resp.Body != nil {
 			resp.Body.Close()
 		}
-		if r.Context().Err() != nil {
-			return
+		if upload != nil && p.settings.Streaming {
+			if e := upload.result(); e != nil && !errors.Is(e, errUploadIncomplete) {
+				status, code := uploadFailure(e, ctx)
+				rejectBody(status, code)
+				return
+			}
+			if errors.Is(context.Cause(ctx), errRequestIdle) {
+				rejectBody(408, "request_timeout")
+				return
+			}
+			// Errors before upload completion must not reuse the client connection.
+			select {
+			case <-upload.done:
+				if upload.result() != nil {
+					w.Header().Set("Connection", "close")
+				}
+			default:
+				w.Header().Set("Connection", "close")
+			}
 		}
 		var ne net.Error
-		if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout() {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout() {
 			fail(w, 504, "upstream_timeout")
 		} else {
 			fail(w, 502, "upstream_unavailable")
@@ -173,16 +234,35 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if resp == nil || resp.Body == nil {
+		if upload != nil && p.settings.Streaming {
+			cancel(errUploadIncomplete)
+			w.Header().Set("Connection", "close")
+		}
 		fail(w, 502, "invalid_upstream_response")
 		return
 	}
 	defer resp.Body.Close()
+	if upload != nil && p.settings.Streaming {
+		if e := upload.await(); e != nil {
+			status, code := uploadFailure(e, ctx)
+			cancel(e)
+			rejectBody(status, code)
+			return
+		}
+		if len(r.Trailer) != 0 {
+			rejectBody(400, "invalid_framing")
+			return
+		}
+	}
+	if ctx.Err() != nil {
+		fail(w, 504, "upstream_timeout")
+		return
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 599 {
 		fail(w, 502, "invalid_upstream_response")
 		return
 	}
 	noBody := r.Method == "HEAD" || resp.StatusCode == 204 || resp.StatusCode == 304 || resp.StatusCode == 205
-	maxResponse := min(stage5ResponseCap, p.settings.MaxResponseBytes)
 	if !noBody && resp.ContentLength > maxResponse {
 		fail(w, 502, "upstream_response_too_large")
 		return
@@ -215,24 +295,41 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if resp.ContentLength >= 0 && resp.StatusCode != 204 && resp.StatusCode != 205 {
 		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
+	if err := rc.SetWriteDeadline(nextDeadline(ctx, responseIdle)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		cancel(err)
+		panic(http.ErrAbortHandler)
+	}
 	w.WriteHeader(resp.StatusCode)
 	if noBody {
 		return
 	}
-	// Bounded incremental copying is safe for ordinary HTTP responses. Once
-	// committed, an incomplete response must abort rather than synthesize a
-	// successful chunk terminator or append a JSON error to the payload.
-	n, err := io.CopyN(w, resp.Body, maxResponse)
-	if err != nil && err != io.EOF {
-		panic(http.ErrAbortHandler)
-	}
-	if resp.ContentLength >= 0 && n != resp.ContentLength {
-		panic(http.ErrAbortHandler)
-	}
-	if n == maxResponse {
-		extra, err := io.CopyN(io.Discard, resp.Body, 1)
-		if extra != 0 || err != io.EOF {
+	// In streaming mode send headers immediately, then flush each bounded
+	// chunk. After committing headers a limit, timeout, disconnect or framing
+	// failure aborts the response instead of returning a successful terminator.
+	if p.settings.Streaming {
+		if err := rc.Flush(); err != nil {
 			panic(http.ErrAbortHandler)
 		}
+	}
+	if err := copyResponse(ctx, cancel, rc, w, resp.Body, maxResponse, resp.ContentLength, responseIdle, p.settings.Streaming); err != nil {
+		cancel(err)
+		panic(http.ErrAbortHandler)
+	}
+	if err := rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		cancel(err)
+		panic(http.ErrAbortHandler)
+	}
+}
+
+func uploadFailure(err error, ctx context.Context) (int, string) {
+	switch {
+	case errors.Is(err, errRequestLimit):
+		return 413, "request_too_large"
+	case errors.Is(err, errRequestIdle), errors.Is(context.Cause(ctx), errRequestIdle), errors.Is(err, context.DeadlineExceeded):
+		return 408, "request_timeout"
+	case errors.Is(err, errUploadIncomplete):
+		return 502, "upstream_upload_incomplete"
+	default:
+		return 400, "invalid_body"
 	}
 }

@@ -3,6 +3,8 @@ package dataplane
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -153,6 +155,7 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 		}
 		// Give the handler only server-established identity, not the gateway
 		// credential or attacker-controlled forwarded identity headers.
+		original := r
 		r = r.Clone(runtime.WithAdmittedRoute(security.WithPrincipal(r.Context(), admission.Principal), admission.Route))
 		for name := range r.Header {
 			n := strings.ToLower(name)
@@ -160,11 +163,30 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 				r.Header.Del(name)
 			}
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+		// The admitted HTTP adapter owns the byte and idle limits. No
+		// blanket listener-level buffer cap applies to streaming Fluxes.
+		// Watch the original request for late (undeclared) chunked trailers:
+		// cloning the request would otherwise hide a newly allocated Trailer map.
+		if r.Body != nil && r.Body != http.NoBody {
+			r.Body = &trailerCheckedBody{ReadCloser: r.Body, request: original}
+		}
 		if !m.dispatch.DispatchHTTP(admission.Route.FluxID, admission.FluxRevision, w, r) {
 			fail(503, "flux_unavailable")
 			return
 		}
 		counter.dispatched.Add(1)
 	})
+}
+
+type trailerCheckedBody struct {
+	io.ReadCloser
+	request *http.Request
+}
+
+func (b *trailerCheckedBody) Read(p []byte) (int, error) {
+	n, e := b.ReadCloser.Read(p)
+	if e == io.EOF && len(b.request.Trailer) != 0 {
+		return n, errors.New("request trailers are not supported")
+	}
+	return n, e
 }
