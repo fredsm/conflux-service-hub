@@ -71,7 +71,10 @@ unchanged.
   request upload: 408. Known oversized upstream response: 502; upstream
   connection/header timeout: 504. Once response headers are sent, a
   limit/timeout/truncation aborts the transfer instead of pretending success
-  or appending JSON to the stream.
+  or appending JSON to the stream. Rejections flush a length-framed HTTP
+  error and close the connection without draining an oversized request. A
+  client that keeps sending an unwanted body may observe TCP reset/broken
+  pipe rather than the HTTP status.
 - A streaming upload can already have sent a valid prefix upstream when an
   unknown-length overflow, cancellation or malformed framing is discovered.
   CONFLUX aborts the upload; it cannot roll back side effects at the origin.

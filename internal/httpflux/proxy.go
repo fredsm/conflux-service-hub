@@ -72,8 +72,11 @@ func fail(w http.ResponseWriter, status int, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	body, _ := json.Marshal(map[string]any{"error": map[string]string{"code": code}})
+	body = append(body, '\n')
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code}})
+	_, _ = w.Write(body)
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -144,6 +147,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Connection", "close")
 		_ = rc.SetReadDeadline(time.Now())
 		fail(w, status, code)
+		// Deliver the complete, length-framed rejection before net/http
+		// closes the connection. A peer still writing may nevertheless
+		// observe a TCP reset; do not drain an untrusted oversized body.
+		_ = rc.Flush()
 	}
 	if r.ContentLength > limit {
 		rejectBody(413, "request_too_large")

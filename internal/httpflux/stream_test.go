@@ -86,33 +86,73 @@ func TestStreamingUploadLimits(t *testing.T) {
 	}))
 	exact := strings.Repeat("a", 2<<20)
 	for i, row := range []struct {
-		body   io.Reader
-		status int
-		want   string
+		body io.Reader
+		want string
 	}{
-		{strings.NewReader(exact), 200, "2097152"},
-		{io.NopCloser(strings.NewReader(exact)), 200, "2097152"},
-		{strings.NewReader(exact + "a"), 413, ""},
-		{io.NopCloser(strings.NewReader(exact + "a")), 413, ""},
-		{strings.NewReader("next"), 200, "4"},
+		{strings.NewReader(exact), "2097152"},
+		{io.NopCloser(strings.NewReader(exact)), "2097152"},
+		{strings.NewReader("next"), "4"},
 	} {
-		req, e := http.NewRequest("POST", srv.URL, row.body)
+		resp, e := client.Post(srv.URL, "application/octet-stream", row.body)
 		if e != nil {
-			t.Fatal(e)
-		}
-		req.Header.Set("Content-Type", "application/octet-stream")
-		if row.status == 413 && req.ContentLength > 0 {
-			req.Header.Set("Expect", "100-continue")
-		}
-		resp, e := client.Do(req)
-		if e != nil {
-			t.Fatal(e)
+			t.Fatalf("upload case %d: %v", i, e)
 		}
 		b, e := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if e != nil || resp.StatusCode != row.status || (row.want != "" && string(b) != row.want) {
+		if e != nil || resp.StatusCode != 200 || string(b) != row.want {
 			t.Fatalf("upload case %d: %d %s %v", i, resp.StatusCode, b, e)
 		}
+	}
+	assertOversizedRequest(t, srv.URL, 2<<20, false)
+	assertOversizedRequest(t, srv.URL, 2<<20, true)
+	// Rejected requests must release their slot and not poison later requests.
+	resp, e := client.Post(srv.URL, "application/octet-stream", strings.NewReader("next"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer resp.Body.Close()
+	b, e := io.ReadAll(resp.Body)
+	if e != nil || resp.StatusCode != 200 || string(b) != "4" {
+		t.Fatalf("after rejection: %d %s %v", resp.StatusCode, b, e)
+	}
+}
+
+// A TCP peer that keeps transmitting an unwanted upload after the server has
+// rejected it may see ECONNRESET/EPIPE instead of observing the HTTP error.
+// Use a cooperative wire client to check the actual 413 without racing a
+// client-library background writer against socket shutdown. For known-length
+// preflight, send only headers. For unknown length, send exactly enough bytes
+// to prove overflow and stop before the terminating chunk; the gateway must
+// reject immediately rather than waiting for the end of the request.
+func assertOversizedRequest(t *testing.T, address string, limit int, chunked bool) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(address, "http://"), 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if !chunked {
+		_, err = fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\nExpect: 100-continue\r\n\r\n", limit+1)
+	} else {
+		_, err = fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n", limit+1)
+		if err == nil {
+			_, err = io.WriteString(conn, strings.Repeat("a", limit+1))
+		}
+	}
+	if err != nil {
+		t.Fatalf("oversized request (chunked=%v): %v", chunked, err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: "POST"})
+	if err != nil {
+		t.Fatalf("oversized response (chunked=%v): %v", chunked, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusRequestEntityTooLarge || !strings.Contains(string(body), "request_too_large") || !resp.Close {
+		t.Fatalf("oversized response (chunked=%v): %d %q close=%v err=%v", chunked, resp.StatusCode, body, resp.Close, err)
 	}
 }
 
@@ -292,28 +332,10 @@ func TestStreamingTotalDeadline(t *testing.T) {
 	}
 }
 func TestBufferedModeKeepsPreflightLimit(t *testing.T) {
-	srv, client := streamingServer(t, `{"upstream_id":"origin","methods":["POST"],"max_request_bytes":2097152}`, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv, _ := streamingServer(t, `{"upstream_id":"origin","methods":["POST"],"max_request_bytes":2097152}`, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("oversized buffered body reached upstream")
 		w.WriteHeader(500)
 	}))
-	payload := strings.Repeat("a", (1<<20)+1)
-	for _, body := range []io.Reader{strings.NewReader(payload), io.NopCloser(strings.NewReader(payload))} {
-		req, e := http.NewRequest("POST", srv.URL, body)
-		if e != nil {
-			t.Fatal(e)
-		}
-		req.Header.Set("Content-Type", "application/octet-stream")
-		if req.ContentLength > 0 {
-			req.Header.Set("Expect", "100-continue")
-		}
-		resp, e := client.Do(req)
-		if e != nil {
-			t.Fatal(e)
-		}
-		io.Copy(io.Discard, resp.Body)
-		resp.Body.Close()
-		if resp.StatusCode != 413 {
-			t.Fatal(resp.StatusCode)
-		}
-	}
+	assertOversizedRequest(t, srv.URL, 1<<20, false)
+	assertOversizedRequest(t, srv.URL, 1<<20, true)
 }
