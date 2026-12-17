@@ -66,7 +66,7 @@ func managementHandler(version string, health func(context.Context)error, catalo
 			fn(w,r.WithContext(security.WithPrincipal(r.Context(),p)))
 		}
 	}
-	if h!=nil{h.register(mux,protect);h.registerClients(mux,protect);h.registerVault(mux,protect);h.registerFlux(mux,protect)}
+	if h!=nil{h.register(mux,protect);h.registerUpdates(mux,protect);h.registerClients(mux,protect);h.registerVault(mux,protect);h.registerFlux(mux,protect)}
 	read:=func(resource string,permission security.Permission,fn http.HandlerFunc)http.HandlerFunc{
 		human:=protect(permission,fn)
 		if h==nil{return human}
@@ -90,7 +90,7 @@ func managementHandler(version string, health func(context.Context)error, catalo
 	mux.HandleFunc("GET /management/v1/system", read("management:system",security.SystemRead,func(w http.ResponseWriter,r *http.Request) {
 		database := "unavailable"
 		if health != nil && health(r.Context()) == nil { database = "ready" }
-		writeJSON(w,map[string]string{"name":"CONFLUX","version":version,"mode":"management","database":database})
+		writeJSON(w,map[string]string{"name":"CONFLUX","version":version,"mode":"management","database":database,"connection":connectionStatus(r)})
 	}))
 	mux.HandleFunc("GET /management/v1/library", read("management:library",security.LibraryRead,func(w http.ResponseWriter,r *http.Request) {
 		if catalog == nil {writeError(w,r,503,"library_unavailable");return}

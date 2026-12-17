@@ -4,13 +4,13 @@ set -euo pipefail
 [[ -d /run/systemd/system ]] || { echo "systemd required"; exit 1; }
 [[ ! -e /opt/conflux/current && ! -e /etc/systemd/system/conflux.service ]] || { echo "Refusing to test on an existing installation"; exit 1; }
 work=$(mktemp -d)
-trap 'sudo systemctl stop conflux.service || true; sudo journalctl -u conflux.service --no-pager -n 80 || true; sudo rm -rf -- "$work"' EXIT
+trap 'sudo systemctl stop conflux-updater-control.service conflux.service || true; sudo journalctl -u conflux.service --no-pager -n 80 || true; sudo rm -rf -- "$work"' EXIT
 if [[ $# == 1 ]]; then
   (cd "$1"; go mod tidy; go build -trimpath -ldflags '-X main.version=v0.1.0' -o "$work/conflux" ./cmd/conflux)
-  source_schema=3
+  source_schema=$("$work/conflux" -build-info | python3 -c 'import json,sys;print(json.load(sys.stdin)["database_schema"])')
 else
   go build -trimpath -ldflags '-X main.version=v0.1.0' -o "$work/conflux" ./cmd/conflux
-  source_schema=$("$work/conflux" -schema-version)
+  source_schema=$("$work/conflux" -build-info | python3 -c 'import json,sys;print(json.load(sys.stdin)["database_schema"])')
 fi
 go build -trimpath -ldflags '-X main.version=v0.2.0' -o "$work/candidate" ./cmd/conflux
 go build -trimpath -o "$work/conflux-updater" ./cmd/conflux-updater
@@ -23,7 +23,7 @@ bundle() {
     cp "$binary" "$dir/payload/conflux"
     cp "$work/conflux-updater" "$dir/payload/"
     cp deployments/install.sh deployments/conflux.env "$dir/payload/deployments/"
-    cp deployments/systemd/conflux.service "$dir/payload/deployments/systemd/"
+    cp deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service "$dir/payload/deployments/systemd/"
     tar -C "$dir/payload" -czf "$dir/conflux-$version-linux-$arch.tar.gz" conflux conflux-updater deployments
     local schema
     schema=${3:-}
@@ -42,13 +42,13 @@ sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.
 sudo install -m 0644 "$work/public.pem" /etc/conflux/release-public.pem
 sudo systemctl start conflux
 health() {
-  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==7,d' "$1"
+  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==int(sys.argv[2]),d' "$1" "${2:-7}"
 }
 source_health() {
   if [[ $source_schema == 3 ]]; then
     curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8443/management/v1/system | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["version"]=="v0.1.0" and d["database"]=="ready",d'
   else
-    health v0.1.0
+    health v0.1.0 "$source_schema"
   fi
 }
 source_health
@@ -115,3 +115,28 @@ grep -i '^Set-Cookie:.*HttpOnly' "$work/proxy-headers" >/dev/null
 curl --fail --silent -D "$work/proxy-page-headers" -o /dev/null "${proxy_headers[@]}" "$proxy_base/"
 grep -i "style-src 'self' 'unsafe-inline';" "$work/proxy-page-headers" >/dev/null
 test "$(curl --silent -o /dev/null -w '%{http_code}' "${proxy_headers[@]}" "$proxy_base/internal/ready")" = 404
+
+# Stage 3T: exercise the real root broker from the non-root management service.
+sudo systemctl start conflux-updater-control
+for i in {1..20}; do
+    if sudo test -S /run/conflux-updater-control/control.sock; then break; fi
+    sleep 1
+done
+sudo test -S /run/conflux-updater-control/control.sock
+if sudo -u nobody curl --silent --unix-socket /run/conflux-updater-control/control.sock -X POST -d '{"action":"status"}' http://localhost/v1/control >/dev/null; then
+    echo 'Unprivileged unrelated user reached the update socket'; exit 1
+fi
+proxy_cookie=$(grep -i '^Set-Cookie:' "$work/proxy-headers" | sed -E 's/^[^:]+: ([^;]+);.*$/\1/' | tr -d '\r')
+proxy_csrf=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["csrf_token"])' "$work/proxy-login")
+test -n "$proxy_cookie"
+test "$(curl --silent -o /dev/null -w '%{http_code}' "${proxy_headers[@]}" "$proxy_base/management/v1/updates")" = 401
+curl --fail --silent "${proxy_headers[@]}" -H "Cookie: $proxy_cookie" "$proxy_base/management/v1/updates" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["current"]=="v0.2.0" and d["key_ready"] and d["automatic"]=="disabled"'
+test "$(curl --silent -o /dev/null -w '%{http_code}' "${proxy_headers[@]}" -H "Cookie: $proxy_cookie" -H 'Content-Type: application/json' -d '{"action":"settings","channel":"stable","automatic":"check"}' "$proxy_base/management/v1/updates")" = 403
+curl --fail --silent "${proxy_headers[@]}" -H "Cookie: $proxy_cookie" -H "X-CSRF-Token: $proxy_csrf" -H 'Origin: https://conflux.test' -H 'Content-Type: application/json' -d '{"action":"settings","channel":"development","automatic":"check"}' "$proxy_base/management/v1/updates" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["channel"]=="development" and d["automatic"]=="check"'
+sudo systemctl restart conflux-updater-control
+for i in {1..20}; do
+    if curl --fail --silent "${proxy_headers[@]}" -H "Cookie: $proxy_cookie" "$proxy_base/management/v1/updates" | python3 -c 'import json,sys;assert json.load(sys.stdin)["channel"]=="development"'; then break; fi
+    sleep 1
+done
+curl --fail --silent "${proxy_headers[@]}" -H "Cookie: $proxy_cookie" "$proxy_base/management/v1/updates" | python3 -c 'import json,sys;assert json.load(sys.stdin)["channel"]=="development"'
+sudo systemctl stop conflux-updater-control

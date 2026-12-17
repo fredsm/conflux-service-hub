@@ -1,0 +1,24 @@
+[Unit]
+Description=Conflux independent update control
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=conflux
+EnvironmentFile=-/etc/conflux/updater.env
+ExecStart=/opt/conflux/updater/conflux-updater -serve-control
+Restart=on-failure
+RestartSec=5
+RuntimeDirectory=conflux-updater-control
+RuntimeDirectoryMode=0750
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/conflux /var/lib/conflux-updater /var/lib/conflux
+
+[Install]
+WantedBy=multi-user.target

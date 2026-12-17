@@ -16,9 +16,19 @@ import (
 type Ingress struct {
 	proxies map[netip.Addr]struct{}
 	host string
+ mode string
 }
 
 type verifiedProxyKey struct{}
+type managementModeKey struct{}
+
+func connectionStatus(r *http.Request) string {
+ mode,_:=r.Context().Value(managementModeKey{}).(string)
+ if mode=="trusted-proxy"&&secureRequest(r){return "HTTPS · Trusted reverse proxy"}
+ if mode=="direct-https"&&r.TLS!=nil{return "HTTPS · Direct management"}
+ if r.TLS!=nil{return "HTTPS · Local management"}
+ return "HTTP · Local management"
+}
 
 func secureRequest(r *http.Request) bool {
 	if r.TLS != nil {
@@ -48,7 +58,7 @@ func NewIngress(mode, listen, cert, key, trusted, publicHost string) (*Ingress, 
 		if !ip.IsPrivate() && !ip.IsLoopback() {
 			return nil, errors.New("trusted-proxy management must bind to a private or loopback IP")
 		}
-		p := &Ingress{proxies: make(map[netip.Addr]struct{}), host: strings.ToLower(publicHost)}
+		p := &Ingress{proxies: make(map[netip.Addr]struct{}), host: strings.ToLower(publicHost),mode:mode}
 		if !validProxyHost(p.host) { return nil, errors.New("trusted-proxy requires a public DNS hostname without scheme or port") }
 		for _, entry := range strings.Split(trusted, ",") {
 			entry = strings.TrimSpace(entry)
@@ -67,7 +77,7 @@ func NewIngress(mode, listen, cert, key, trusted, publicHost string) (*Ingress, 
 		return nil, errors.New("unknown management mode")
 	}
 	if trusted != "" || publicHost != "" { return nil, errors.New("proxy settings require trusted-proxy mode") }
-	return &Ingress{}, nil
+	return &Ingress{mode:mode}, nil
 }
 
 func validProxyHost(host string) bool {
@@ -82,7 +92,8 @@ func validProxyHost(host string) bool {
 }
 
 func (p *Ingress) Wrap(next http.Handler) http.Handler {
-	if p == nil || len(p.proxies) == 0 { return next }
+	if p == nil { return next }
+ if len(p.proxies)==0 {return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){next.ServeHTTP(w,r.WithContext(context.WithValue(r.Context(),managementModeKey{},p.mode)))})}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
 		ip, parseErr := netip.ParseAddr(host)
@@ -103,7 +114,7 @@ func (p *Ingress) Wrap(next http.Handler) http.Handler {
 			writeError(w, r, http.StatusForbidden, "invalid_proxy_host")
 			return
 		}
-		r = r.Clone(context.WithValue(r.Context(), verifiedProxyKey{}, true))
+		r = r.Clone(context.WithValue(context.WithValue(r.Context(), verifiedProxyKey{}, true),managementModeKey{},p.mode))
 		r.Host = p.host
 		// Do not forward client-supplied chain, peer, or identity assertions.
 		for _, name := range []string{"Forwarded", "X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-Port"} {

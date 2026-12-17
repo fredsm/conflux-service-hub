@@ -1,0 +1,266 @@
+package updater
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/ed25519"
+	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/user"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/fredsm/conflux-service-hub/internal/schema"
+	"github.com/fredsm/conflux-service-hub/internal/updatecontrol"
+)
+
+const controlInterval = 24*time.Hour
+
+type controlBroker struct {
+	mu sync.Mutex
+	status updatecontrol.Status
+	busy bool
+	root,state,database,key string
+	github GitHub
+	service Systemd
+}
+
+func (b *controlBroker) saveLocked() error {
+	f,e:=os.CreateTemp(b.state,".control-");if e!=nil{return e}
+	defer os.Remove(f.Name())
+	e=json.NewEncoder(f).Encode(b.status);if e==nil{e=f.Sync()}
+	closeErr:=f.Close();if e!=nil{return e};if closeErr!=nil{return closeErr}
+	if e=os.Rename(f.Name(),filepath.Join(b.state,"control.json"));e!=nil{return e}
+	return syncDir(b.state)
+}
+
+func (b *controlBroker) load() error {
+	b.status.Channel="stable";b.status.Automatic="disabled"
+	raw,e:=readBounded(filepath.Join(b.state,"control.json"),1<<20)
+	if os.IsNotExist(e){return nil};if e!=nil{return e}
+	if e=json.Unmarshal(raw,&b.status);e!=nil{return e}
+	if !validChannel(b.status.Channel)||!validAutomatic(b.status.Automatic){return errors.New("invalid update control settings")}
+	if b.status.Job.Started!=0&&b.status.Job.Finished==0 {
+		b.status.Job.Phase="interrupted";b.status.Job.Finished=time.Now().Unix();b.status.Job.Error="check transaction history before retrying"
+		// Do not permit scheduled activation after an interrupted broker job.
+		b.status.Automatic="disabled";b.status.NextCheck=0
+		return b.saveLocked()
+	}
+	return nil
+}
+
+func validChannel(c string)bool{return c=="stable"||c=="development"}
+func validAutomatic(a string)bool{return a=="disabled"||a=="check"||a=="install"}
+
+func (b *controlBroker) publicKey() ([]byte,error) {
+	i,e:=os.Lstat(b.key);if e!=nil{return nil,e}
+	st,ok:=i.Sys().(*syscall.Stat_t)
+	if !ok||st.Uid!=0||!i.Mode().IsRegular()||i.Mode().Perm()&0022!=0{return nil,errors.New("untrusted key file")}
+	raw,e:=readBounded(b.key,4096);if e!=nil{return nil,e}
+	block,_:=pem.Decode(raw);if block==nil{return nil,errors.New("invalid public key")}
+	k,e:=x509.ParsePKIXPublicKey(block.Bytes);if e!=nil{return nil,e}
+	if _,ok:=k.(ed25519.PublicKey);!ok{return nil,errors.New("invalid public key type")}
+	return raw,nil
+}
+func summarize(t Transaction)updatecontrol.Transaction{return updatecontrol.Transaction{Previous:t.Previous,Next:t.Next,Phase:t.Phase,PreviousSchema:t.PreviousSchema,NextSchema:t.NextSchema}}
+
+func (b *controlBroker) snapshotLocked() updatecontrol.Status {
+	s:=b.status
+	s.SupportedSchema=schema.Current
+	_,e:=b.publicKey();s.KeyReady=e==nil
+	s.History=[]updatecontrol.Transaction{}
+	h,e:=ReadHistory(b.root,b.state)
+	if e==nil {
+		s.Current=h.Current
+		if h.Pending!=nil {x:=summarize(*h.Pending);s.Transaction=&x}
+		for _,t:=range h.Completed{s.History=append(s.History,summarize(t))}
+	} else {s.Current="";s.Transaction=nil}
+	return s
+}
+func (b *controlBroker) snapshot()updatecontrol.Status{b.mu.Lock();defer b.mu.Unlock();return b.snapshotLocked()}
+
+func (b *controlBroker) phase(phase string)error{b.mu.Lock();defer b.mu.Unlock();b.status.Job.Phase=phase;return b.saveLocked()}
+
+func (b *controlBroker) release(ctx context.Context, channel, version string)(Release,Manifest,Asset,*updatecontrol.Candidate,error){
+	var r Release;var m Manifest;var a Asset
+	var e error
+	key,e:=b.publicKey();if e!=nil{return r,m,a,nil,e}
+	if version==""{r,e=b.github.Channel(ctx,channel)}else{r,e=b.github.ByTag(ctx,version)}
+	if e!=nil{return r,m,a,nil,e}
+	if r.Draft||r.Prerelease!=(channel=="development"){return r,m,a,nil,errors.New("release channel mismatch")}
+	raw,e:=b.github.Download(ctx,r,"manifest.json",1<<20);if e!=nil{return r,m,a,nil,e}
+	sig,e:=b.github.Download(ctx,r,"manifest.sig",64);if e!=nil{return r,m,a,nil,e}
+	m,a,e=Verify(raw,sig,key);if e!=nil{return r,m,a,nil,e}
+	actual:=m.Channel;if actual==""{actual="stable"}
+	if actual!=channel||m.Version!=r.Tag||strings.Contains(m.Version,"-")||(version!=""&&version!=m.Version){return r,m,a,nil,errors.New("signed release channel or version mismatch")}
+	notes:=r.Body;if len(notes)>8192{notes=notes[:8192]}
+	hash:=sha256.Sum256(raw)
+	c:=&updatecontrol.Candidate{Version:m.Version,Schema:m.Schema,Channel:channel,Digest:hex.EncodeToString(hash[:]),Notes:notes}
+	return r,m,a,c,nil
+}
+
+func (b *controlBroker) currentSchema(ctx context.Context)(int,error){
+	client:=&http.Client{Timeout:3*time.Second,Transport:&http.Transport{},CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
+	defer client.CloseIdleConnections()
+	var ready struct{Status string `json:"status"`; Schema int `json:"database_schema"`}
+	if e:=readProbe(ctx,client,b.service.address,"/internal/ready",&ready);e!=nil||ready.Status!="ok"||!schema.Supported(ready.Schema){return 0,errors.New("current readiness unavailable")}
+	return ready.Schema,nil
+}
+func (b *controlBroker) apply(ctx context.Context,c updatecontrol.Candidate,install bool)error{
+	r,m,a,verified,e:=b.release(ctx,c.Channel,c.Version);if e!=nil{return e}
+	if c.Digest!=verified.Digest{return errors.New("release changed; check again")}
+	current,e:=currentVersion(b.root);if e!=nil{return e}
+	if e=checkUpgrade(current,c.Version);e!=nil{return e}
+	actual,e:=b.currentSchema(ctx);if e!=nil{return e}
+	if m.Schema<actual||(m.Schema>actual&&m.Schema!=schema.Current){return errors.New("incompatible migration; upgrade the independent updater")}
+	if e=b.phase("downloading");e!=nil{return e}
+	data,e:=b.github.Download(ctx,r,a.Name,a.Size);if e!=nil{return e}
+	if e=b.phase("staging");e!=nil{return e}
+	if e=StageVerified(b.root,m,a,data);e!=nil{return e}
+	b.mu.Lock();b.status.Staged=c.Version;e=b.saveLocked();b.mu.Unlock();if e!=nil{return e}
+	if !install{return nil}
+	if e=b.phase("activating");e!=nil{return e}
+	return ActivateSchema(ctx,b.root,b.state,b.database,c.Version,c.Schema,b.service)
+}
+
+func (b *controlBroker) perform(req updatecontrol.Request, c *updatecontrol.Candidate, scheduled bool) {
+	// The web process may stop during activation; this context is independent.
+	ctx,cancel:=context.WithTimeout(context.Background(),20*time.Minute);defer cancel()
+	time.Sleep(750*time.Millisecond)
+	var e error
+	switch req.Action {
+	case "check":
+		e=b.phase("checking")
+		if e==nil{_,_,_,c,e=b.release(ctx,req.Channel,"")}
+		if e==nil {
+			current,ce:=currentVersion(b.root);if ce!=nil{e=ce}else if checkUpgrade(current,c.Version)!=nil{c=nil}
+		}
+		b.mu.Lock()
+		if e==nil {b.status.Candidate=c;b.status.LastCheck=time.Now().Unix();if c==nil||b.status.Staged!=c.Version{b.status.Staged=""}}
+		se:=b.saveLocked();b.mu.Unlock();if e==nil{e=se}
+		if e==nil&&scheduled&&req.Automatic=="install"&&c!=nil {
+			actual,ce:=b.currentSchema(ctx)
+			// A scheduled installation cannot migrate a database or install preview builds.
+			if ce!=nil{e=ce}else if c.Schema==actual&&c.Channel=="stable"{e=b.apply(ctx,*c,true)}
+		}
+	case "stage","install":
+		e=b.apply(ctx,*c,req.Action=="install")
+	}
+	b.mu.Lock();defer b.mu.Unlock()
+	b.busy=false;b.status.Job.Finished=time.Now().Unix()
+	if e!=nil {log.Printf("update %s failed: %v",req.Action,e);b.status.Job.Phase="failed";b.status.Job.Error="Update failed; inspect transaction status and updater journal."} else {
+		b.status.Job.Phase="completed"
+		if c!=nil {if current,ce:=currentVersion(b.root);ce==nil&&current==c.Version{b.status.Candidate=nil;b.status.Staged=""}}
+	}
+	if se:=b.saveLocked();se!=nil{log.Printf("cannot persist update outcome: %v",se);b.status.Automatic="disabled"}
+}
+
+func (b *controlBroker) request(req updatecontrol.Request,scheduled bool)(updatecontrol.Status,int){
+	b.mu.Lock();defer b.mu.Unlock()
+	if req.Action=="status"{if req.Version!=""||req.Channel!=""||req.Automatic!=""{return updatecontrol.Status{},400};return b.snapshotLocked(),200}
+	if b.busy{return updatecontrol.Status{},409}
+	if scheduled&&(b.status.Automatic=="disabled"||b.status.NextCheck==0||time.Now().Unix()<b.status.NextCheck){return updatecontrol.Status{},409}
+	if req.Action=="settings" {
+		if req.Version!=""||!validChannel(req.Channel)||!validAutomatic(req.Automatic)||(req.Channel=="development"&&req.Automatic=="install"){return updatecontrol.Status{},400}
+		old:=b.status
+		if b.status.Channel!=req.Channel{b.status.Candidate=nil;b.status.Staged=""}
+		b.status.Channel=req.Channel;b.status.Automatic=req.Automatic;b.status.NextCheck=0
+		if req.Automatic!="disabled"{b.status.NextCheck=time.Now().Add(controlInterval).Unix()}
+		if e:=b.saveLocked();e!=nil{b.status=old;return updatecontrol.Status{},503}
+		return b.snapshotLocked(),200
+	}
+	if req.Action!="check"&&req.Action!="stage"&&req.Action!="install"{return updatecontrol.Status{},400}
+	if !scheduled&&(req.Channel!=""||req.Automatic!=""){return updatecontrol.Status{},400}
+	h,e:=ReadHistory(b.root,b.state);if e!=nil{return updatecontrol.Status{},503}
+	if h.Pending!=nil&&h.Pending.Phase!="committed"&&h.Pending.Phase!="rolled-back" {return updatecontrol.Status{},409}
+	if _,e=b.publicKey();e!=nil{return updatecontrol.Status{},503}
+	req.Channel=b.status.Channel;req.Automatic=b.status.Automatic
+	var c *updatecontrol.Candidate
+	if req.Action=="check" {
+		if req.Version!=""{return updatecontrol.Status{},400}
+	} else {
+		if b.status.Candidate==nil||req.Version!=b.status.Candidate.Version{return updatecontrol.Status{},409}
+		copy:=*b.status.Candidate;c=&copy
+	}
+	old:=b.status
+	b.status.Job=updatecontrol.Job{Action:req.Action,Phase:"queued",Started:time.Now().Unix()}
+	if scheduled {b.status.NextCheck=time.Now().Add(controlInterval).Unix()}
+	if e=b.saveLocked();e!=nil{b.status=old;return updatecontrol.Status{},503}
+	b.busy=true;go b.perform(req,c,scheduled)
+	return b.snapshotLocked(),202
+}
+
+func (b *controlBroker) handler(w http.ResponseWriter,r *http.Request) {
+	if r.Method!="POST"||r.URL.Path!="/v1/control"||r.URL.RawQuery!="" {http.NotFound(w,r);return}
+	d:=json.NewDecoder(http.MaxBytesReader(w,r.Body,4096));d.DisallowUnknownFields()
+	var req updatecontrol.Request
+	if d.Decode(&req)!=nil||d.Decode(new(any))!=io.EOF {w.WriteHeader(400);return}
+	s,code:=b.request(req,false)
+	w.Header().Set("Content-Type","application/json");w.Header().Set("Cache-Control","no-store");w.WriteHeader(code)
+	if code==200||code==202{_ = json.NewEncoder(w).Encode(s)}
+}
+
+// Restrict accepted connections to the service UID or root. Filesystem
+// permissions alone are insufficient if a socket is accidentally exposed.
+type credentialListener struct{*net.UnixListener; uid uint32}
+func (l credentialListener) Accept()(net.Conn,error){
+	for {
+		c,e:=l.AcceptUnix();if e!=nil{return nil,e}
+		var cred *syscall.Ucred;var ce error
+		raw,re:=c.SyscallConn()
+		if re==nil {re=raw.Control(func(fd uintptr){cred,ce=syscall.GetsockoptUcred(int(fd),syscall.SOL_SOCKET,syscall.SO_PEERCRED)})}
+		if re==nil&&ce==nil&&cred!=nil&&(cred.Uid==l.uid||cred.Uid==0){return c,nil}
+		c.Close()
+	}
+}
+
+func ServeControl(ctx context.Context, root,state,database,key string,g GitHub,svc Systemd)error{
+	if os.Geteuid()!=0{return errors.New("updater control requires root")}
+	u,e:=user.Lookup("conflux");if e!=nil{return e}
+	id,e:=strconv.ParseUint(u.Uid,10,32);if e!=nil{return e}
+	gid,e:=strconv.Atoi(u.Gid);if e!=nil{return e}
+	b:=&controlBroker{root:root,state:state,database:database,key:key,github:g,service:svc}
+	if e=b.load();e!=nil{return e}
+	path:=updatecontrol.Socket
+	if info,e:=os.Lstat(path);e==nil {
+		if info.Mode()&os.ModeSocket==0{return errors.New("control path is not a socket")}
+		if e=os.Remove(path);e!=nil{return e}
+	}else if !os.IsNotExist(e){return e}
+	listener,e:=net.ListenUnix("unix",&net.UnixAddr{Name:path,Net:"unix"});if e!=nil{return e}
+	defer listener.Close()
+	if e=os.Chown(path,0,gid);e!=nil{return e}
+	if e=os.Chmod(path,0660);e!=nil{return e}
+	server:=&http.Server{Handler:http.HandlerFunc(b.handler),ReadHeaderTimeout:2*time.Second,ReadTimeout:5*time.Second,WriteTimeout:5*time.Second,IdleTimeout:5*time.Second,MaxHeaderBytes:4096}
+	go func(){
+		t:=time.NewTicker(time.Minute);defer t.Stop()
+		for {select{
+		case <-ctx.Done():return
+		case <-t.C:
+			s:=b.snapshot()
+			if s.Automatic!="disabled"&&s.NextCheck>0&&time.Now().Unix()>=s.NextCheck{
+				_,code:=b.request(updatecontrol.Request{Action:"check"},true)
+				if code!=202&&code!=409 {
+ b.mu.Lock();if b.status.Automatic!="disabled"{b.status.NextCheck=time.Now().Add(controlInterval).Unix();_ = b.saveLocked()};b.mu.Unlock()
+ log.Printf("scheduled update check unavailable (%d)",code)
+ }
+			}
+		}}
+	}()
+	go func(){<-ctx.Done();cancel,c:=context.WithTimeout(context.Background(),5*time.Second);defer c();_ = server.Shutdown(cancel)}()
+	e=server.Serve(credentialListener{listener,uint32(id)})
+	if errors.Is(e,http.ErrServerClosed){return nil}
+	return fmt.Errorf("update control: %w",e)
+}

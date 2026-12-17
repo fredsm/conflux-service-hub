@@ -34,6 +34,9 @@ fi
 install -o root -g root -m 0644 "$here/systemd/conflux.service" /etc/systemd/system/conflux.service
 if [[ -n $updater ]]; then
   install -o root -g root -m 0755 "$updater" /opt/conflux/updater/conflux-updater
+  if [[ -f "$here/systemd/conflux-updater-control.service" ]]; then
+    install -o root -g root -m 0644 "$here/systemd/conflux-updater-control.service" /etc/systemd/system/conflux-updater-control.service
+  fi
 fi
 ln -s "releases/$release" /opt/conflux/current
 systemctl daemon-reload

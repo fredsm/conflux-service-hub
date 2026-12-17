@@ -2,8 +2,23 @@ name: Conflux signed release
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Unique numeric release tag (vMAJOR.MINOR.PATCH)
+        required: true
+        type: string
+      channel:
+        description: Signed release channel
+        required: true
+        default: stable
+        type: choice
+        options: [stable, development]
 permissions:
   contents: read
+env:
+  VERSION: ${{ inputs.version || github.ref_name }}
+  CHANNEL: ${{ inputs.channel || 'stable' }}
 jobs:
   package:
     runs-on: ubuntu-latest
@@ -15,7 +30,11 @@ jobs:
           cache: false
       - run: go mod tidy && go mod verify && go vet ./... && go test -race ./...
       - name: Build packages
-        run: bash deployments/package-release.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" dist
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$CHANNEL" == stable || "$CHANNEL" == development ]]
+          CONFLUX_RELEASE_CHANNEL="$CHANNEL" bash deployments/package-release.sh "$VERSION" "$GITHUB_SHA" dist
       - name: Sign manifest
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
@@ -44,4 +63,18 @@ jobs:
           path: dist
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$CHANNEL" == stable || "$CHANNEL" == development ]]
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            args+=(--verify-tag)
+          else
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" >/dev/null 2>&1; then
+              echo "Choose a new, unused version tag"; exit 1
+            fi
+            args+=(--target "$GITHUB_SHA")
+          fi
+          if [[ "$CHANNEL" == development ]]; then args+=(--prerelease); fi
+          gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" "${args[@]}" --generate-notes

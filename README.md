@@ -53,3 +53,5 @@ Stage 3J–3L adds [Vault encryption, versioned secrets and scoped Flux referenc
 Stage 3M–3R adds the [management console and native deployment runbook](docs/stage-3-console.md): Flux draft/lifecycle API, embedded React UI, security administration, and native TLS integration tests. Planned services remain unavailable until their implementation stages.
 
 Stage 3S adds [trusted management ingress and console stylesheet rendering](docs/stage-3s-management-ingress.md), with explicit direct HTTPS or trusted reverse proxy modes and unchanged loopback defaults.
+
+Stage 3T adds [the independent Update Manager control service and management UI](docs/stage-3t-update-manager.md), with verified release channels, scheduled same-schema updates and accurate connection status.
