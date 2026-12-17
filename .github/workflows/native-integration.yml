@@ -1,7 +1,7 @@
 name: CI - Native deployment
 on:
   push:
-    branches: [dev, main]
+    branches: [dev, main, stage3-deployment]
   workflow_dispatch:
 permissions:
   contents: read

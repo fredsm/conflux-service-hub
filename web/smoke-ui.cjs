@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const assets = path.join(__dirname, "../internal/management");
+const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("Content-Security-Policy","([^"]+)"\)/)[1];
 (async () => {
  const browser = await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH,args:["--no-sandbox"]}:{})});
  try {
@@ -16,7 +17,7 @@ const assets = path.join(__dirname, "../internal/management");
   await page.route("https://conflux.test/**",async route=>{
    const u=new URL(route.request().url()),method=route.request().method();
    const respond=(data,status=200)=>route.fulfill({status,contentType:"application/json",body:JSON.stringify(data)});
-   if(u.pathname==="/")return route.fulfill({contentType:"text/html",body:fs.readFileSync(path.join(assets,"index.html"))});
+   if(u.pathname==="/")return route.fulfill({contentType:"text/html",headers:{"Content-Security-Policy":csp},body:fs.readFileSync(path.join(assets,"index.html"))});
    if(u.pathname.startsWith("/ui/")){const name=u.pathname.slice(4);return route.fulfill({contentType:name.endsWith(".css")?"text/css":"text/javascript",body:fs.readFileSync(path.join(assets,"web",name))})}
    const p=u.pathname.replace("/management/v1","");
    if(p==="/auth/login"){signedIn=true;return respond({csrf_token:"mock"})}
@@ -43,6 +44,7 @@ const assets = path.join(__dirname, "../internal/management");
   await page.getByLabel("Password",{exact:true}).fill("test password");
   await page.getByRole("button",{name:"Sign in",exact:true}).click();
   await page.getByRole("heading",{name:"Overview",exact:true}).waitFor();
+  assert.equal(await page.locator(".shell").evaluate(el=>getComputedStyle(el).display),"grid");
   await page.getByRole("button",{name:"Fluxes",exact:true}).click();
   await page.getByRole("button",{name:"New draft"}).click();
   await page.getByLabel("Flux ID",{exact:true}).fill("test-draft");

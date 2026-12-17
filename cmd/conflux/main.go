@@ -45,8 +45,11 @@ func server(handler http.Handler) *http.Server {
 }
 
 func run() error {
-	addr:=flag.String("listen","127.0.0.1:8443","loopback management address")
-	probe:=flag.String("health-listen","127.0.0.1:8444","dedicated loopback updater probe address")
+	addr:=flag.String("listen","127.0.0.1:8443","management listen IP and port")
+	mode:=flag.String("management-mode",os.Getenv("CONFLUX_MANAGEMENT_MODE"),"local, direct-https, or trusted-proxy")
+ trusted:=flag.String("trusted-proxies",os.Getenv("CONFLUX_TRUSTED_PROXIES"),"comma-separated exact trusted proxy IPs")
+ proxyHost:=flag.String("proxy-host",os.Getenv("CONFLUX_PROXY_HOST"),"trusted proxy public hostname")
+ probe:=flag.String("health-listen","127.0.0.1:8444","dedicated loopback updater probe address")
 	cert:=flag.String("tls-cert",os.Getenv("CONFLUX_TLS_CERT"),"management TLS certificate")
 	key:=flag.String("tls-key",os.Getenv("CONFLUX_TLS_KEY"),"management TLS private key")
 	database:=flag.String("database","data/conflux.db","local SQLite database path")
@@ -76,7 +79,7 @@ func run() error {
 		fmt.Println("Administrator credentials provisioned locally.")
 		return nil
 	}
-	if err:=loopback(*addr);err!=nil{return err}
+	ingress,err:=management.NewIngress(*mode,*addr,*cert,*key,*trusted,*proxyHost);if err!=nil{return err}
 	if err:=loopback(*probe);err!=nil{return err}
 	if (*cert=="")!=(*key==""){return errors.New("TLS certificate and key must be supplied together")}
 	l,err:=net.Listen("tcp",*addr);if err!=nil{return err};defer l.Close()
@@ -90,7 +93,7 @@ func run() error {
 	human,err:=management.NewHumanAuth(app.Store,*minimum);if err!=nil{return err}
 	human.AttachVault(app.Vault)
  human.AttachOrchestrator(app.Orchestrator)
- managementServer:=server(management.HandlerWithHumanSecurity(version,app.Health,app.Library.Catalog,app.Orchestrator.List,human,app.Orchestrator.Events))
+ managementServer:=server(ingress.Wrap(management.HandlerWithHumanSecurity(version,app.Health,app.Library.Catalog,app.Orchestrator.List,human,app.Orchestrator.Events)))
 	probeServer:=server(management.ProbeHandler(version,app.Health))
 	if *cert!=""{managementServer.TLSConfig.Certificates=[]tls.Certificate{pair}}
 	ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()

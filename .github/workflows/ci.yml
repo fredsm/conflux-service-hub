@@ -1,9 +1,9 @@
 name: CI - Go Foundation
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, stage3-deployment]
   pull_request:
-    branches: [main, dev]
+    branches: [main, dev, stage3-deployment]
   workflow_dispatch:
 permissions:
   contents: read
