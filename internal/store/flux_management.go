@@ -47,6 +47,7 @@ func(s *Store) SaveManagedDraft(ctx context.Context,a SessionActor,d flux.Defini
  if actual!=base{return ManagedDraft{},ErrConflict}
  old,e:=scanDraft(tx.QueryRowContext(ctx,"SELECT base_revision,definition FROM flux_drafts WHERE id=?",d.ID))
  if e==nil{if old.Token!=expectedToken{return ManagedDraft{},ErrConflict}}else if !errors.Is(e,ErrNotFound){return ManagedDraft{},e}else if expectedToken!=""{return ManagedDraft{},ErrConflict}
+ if e=validatePipelineBindings(ctx,tx,d);e!=nil{return ManagedDraft{},e}
  for _,ref:=range d.SecretRefs{if _,e=validateVaultReference(ctx,tx,d.ID,ref,now);e!=nil{return ManagedDraft{},e}}
  if _,e:=flux.HTTPSettingsFor(d);e==nil{if _,e=validateHTTPDependencies(ctx,tx,d,now);e!=nil{return ManagedDraft{},e}}
  if _,e=tx.ExecContext(ctx,"INSERT INTO flux_drafts(id,base_revision,definition) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET base_revision=excluded.base_revision,definition=excluded.definition",d.ID,base,b);e!=nil{return ManagedDraft{},e}

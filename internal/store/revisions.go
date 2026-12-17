@@ -46,6 +46,7 @@ func (s *Store) SaveDraft(ctx context.Context,d flux.Definition,base uint64)erro
 	b,err:=json.Marshal(d)
 	if err!=nil{return err}
 	tx,err:=s.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ if err=validatePipelineBindings(ctx,tx,d);err!=nil{return err}
  for _,ref:=range d.SecretRefs{if _,err=validateVaultReference(ctx,tx,d.ID,ref,time.Now());err!=nil{return err}}
  _,err=tx.ExecContext(ctx,"INSERT INTO flux_drafts(id,base_revision,definition) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET base_revision=excluded.base_revision,definition=excluded.definition",d.ID,base,b)
 	if err!=nil{return err};return tx.Commit()

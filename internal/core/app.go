@@ -7,6 +7,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/dataplane"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/httpflux"
+ "github.com/fredsm/conflux-service-hub/internal/processing"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
 	"net/netip"
 	"time"
@@ -22,6 +23,7 @@ type App struct {
 	Library      *runtime.Library
 	Orchestrator *orchestrator.Manager
 	Plane        *dataplane.Manager
+ Processing *processing.Engine
 }
 
 func Open(ctx context.Context, databasePath string) (*App, error) {
@@ -71,7 +73,9 @@ func OpenWithVaultAndProtected(ctx context.Context, databasePath, keyDir string,
 		s.Close()
 		return nil, err
 	}
-	a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane}
+	engine, err := processing.NewEngine(processing.DefaultMemoryBudget)
+ if err != nil { _ = plane.Close(ctx); _ = s.Close(); return nil, err }
+ a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane, Processing:engine}
 	if err := m.Restore(ctx); err != nil {
 		_ = a.Close()
 		return nil, err

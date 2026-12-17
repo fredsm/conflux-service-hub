@@ -84,7 +84,7 @@ func TestSchema9CertificateMigration(t *testing.T){
 	a:=SessionActor{UserID:c.UserID,TokenHash:[]byte("admin-session")}
 	if _,e=s.CompleteLogin(ctx,c,"session",a.TokenHash,now);e!=nil{t.Fatal(e)}
 	if _,e=s.CreateClient(ctx,a,"watch","Watch","",now);e!=nil{t.Fatal(e)}
-	if _,e=s.db.Exec("DROP TABLE client_certificates; DELETE FROM schema_migrations WHERE version>=10; PRAGMA user_version=9");e!=nil{t.Fatal(e)}
+	if _,e=s.db.Exec("DROP TABLE pipeline_drafts; DROP TABLE pipeline_revisions; DROP TABLE pipeline_heads; DROP TABLE client_certificates; DELETE FROM schema_migrations WHERE version>=10; PRAGMA user_version=9");e!=nil{t.Fatal(e)}
 	if e=s.Close();e!=nil{t.Fatal(e)}
 	s,e=Open(ctx,path);if e!=nil{t.Fatal(e)};defer s.Close()
 	if e=s.Health(ctx);e!=nil{t.Fatal(e)}
@@ -101,7 +101,7 @@ func TestSchema10ListenerMigrationRemainsDisabled(t *testing.T){
 	if _,e=s.CompleteLogin(ctx,cred,"session",a.TokenHash,now);e!=nil{t.Fatal(e)}
 	legacy:=connectivity.Definition{ID:"legacy-http",Name:"Legacy",Kind:connectivity.ListenerKind,Configuration:connectivity.Configuration{Listener:&connectivity.Listener{Address:"127.0.0.1:9443",Protocol:"http"}}}
 	if _,e=s.PutConnectivity(ctx,a,legacy,0,now);e!=nil{t.Fatal(e)}
-	if _,e=s.db.Exec("DELETE FROM schema_migrations WHERE version=11; PRAGMA user_version=10");e!=nil{t.Fatal(e)}
+	if _,e=s.db.Exec("DROP TABLE pipeline_drafts; DROP TABLE pipeline_revisions; DROP TABLE pipeline_heads; DELETE FROM schema_migrations WHERE version>=11; PRAGMA user_version=10");e!=nil{t.Fatal(e)}
 	if e=s.Close();e!=nil{t.Fatal(e)}
 	s,e=Open(ctx,path);if e!=nil{t.Fatal(e)};defer s.Close()
 	if e=s.Health(ctx);e!=nil{t.Fatal(e)}

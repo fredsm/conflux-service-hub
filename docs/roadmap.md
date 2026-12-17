@@ -47,3 +47,5 @@ Stage 5G–5I: [API Relay, scoped upstream credentials and HTTP security](stage-
 Stage 5J–5L: [HTTP streaming, resource limits, timeouts and cancellation](stage-5-streaming.md). Per-Flux byte and duration settings are enforced; streaming is opt-in. The next checkpoint completes observability, management configuration and Stage 5 acceptance.
 
 Stage 5M–5O: [revision-scoped HTTP activity, typed management console and acceptance gates](stage-5-console.md). Stage 5 implementation is complete; final CI and actual LXC acceptance remain verification gates before deployment.
+
+Stage 6A–6C: [pipeline contracts, schema-12 registry and bounded execution engine](stage-6-foundation.md). No new data-plane capability is enabled. Stage 6D–6F adds mapping and validation; 6G–6I HTTP and direct processing; 6J–6L cryptographic foundation; 6M–6O crypto integration and management contracts; 6P–6R console and acceptance.

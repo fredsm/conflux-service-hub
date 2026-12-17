@@ -71,3 +71,5 @@ Stage 5A–5C adds [shared startup configuration and typed HTTP Flux preparation
 Stage 5D–5F introduces the [functional HTTP reverse proxy](docs/stage-5-http-proxy.md) using scoped routing, path/query mapping and bounded forwarding on schema 11. Stage 5G–5I adds [API Relay, Vault-backed upstream authentication and HTTP gateway security](docs/stage-5-relay-security.md). Stage 5J–5L adds [bounded streaming and per-Flux deadlines](docs/stage-5-streaming.md) for both adapters.
 
 Stage 5M–5O completes [HTTP activity, typed Proxy/Relay configuration and acceptance gates](docs/stage-5-console.md) on schema 11. Final CI and real LXC acceptance are separate verification gates.
+
+Stage 6A–6C adds [typed processing contracts, immutable pipeline revisions and bounded execution](docs/stage-6-foundation.md) on schema 12. Pipeline traffic integration, mapping and cryptography remain subsequent checkpoints.

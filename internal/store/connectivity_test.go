@@ -24,7 +24,10 @@ func TestConnectivitySchema7Migration(t *testing.T) {
 	legacy:=Resource{ID:"legacy",Name:"Legacy",Kind:"upstream",Settings:json.RawMessage(`{"opaque":"preserve-only"}`)}
 	if err=s.PutResource(ctx,legacy);err!=nil{t.Fatal(err)}
 	for _,stmt:=range []string{
-		"DROP TABLE client_certificates",
+		"DROP TABLE pipeline_drafts",
+  "DROP TABLE pipeline_revisions",
+  "DROP TABLE pipeline_heads",
+  "DROP TABLE client_certificates",
 		"DROP TABLE connectivity_managed",
 		"DELETE FROM permissions WHERE permission LIKE 'management.connectivity.%'",
 		"DELETE FROM schema_migrations WHERE version>=8",

@@ -21,8 +21,9 @@ func (m *Manager) ValidateReferences(ctx context.Context, d flux.Definition) err
 			return fmt.Errorf("resource reference %q: %w", id, err)
 		}
 	}
-	for _, ref := range []struct{ id, kind string }{{d.PolicyRef, "policy"}, {d.RequestPipeline, "pipeline"}, {d.ResponsePipeline, "pipeline"}} {
-		if ref.id == "" {
+	if err := m.store.ValidatePipelineBindings(ctx, d); err != nil { return err }
+	for _, ref := range []struct{ id, kind string; revision uint64 }{{d.PolicyRef, "policy", 0}, {d.RequestPipeline, "pipeline", d.RequestPipelineRevision}, {d.ResponsePipeline, "pipeline", d.ResponsePipelineRevision}} {
+		if ref.id == "" || ref.revision != 0 {
 			continue
 		}
 		r, err := m.store.Resource(ctx, ref.id)

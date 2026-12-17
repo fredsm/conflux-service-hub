@@ -13,6 +13,7 @@ else
   source_schema=$("$work/conflux" -build-info | python3 -c 'import json,sys;print(json.load(sys.stdin)["database_schema"])')
 fi
 go build -trimpath -ldflags '-X main.version=v0.2.0' -o "$work/candidate" ./cmd/conflux
+target_schema=$("$work/candidate" -schema-version)
 go build -trimpath -o "$work/conflux-updater" ./cmd/conflux-updater
 openssl genpkey -algorithm ED25519 -out "$work/private.pem"
 openssl pkey -in "$work/private.pem" -pubout -out "$work/public.pem"
@@ -50,7 +51,7 @@ if [[ $# == 1 ]]; then
 fi
 sudo systemctl start conflux
 health() {
-  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==int(sys.argv[2]),d' "$1" "${2:-11}"
+  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 http://127.0.0.1:8444/internal/ready | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==sys.argv[1] and d["status"]=="ok" and d["database_schema"]==int(sys.argv[2]),d' "$1" "${2:-$target_schema}"
 }
 source_health() {
   if [[ $source_schema == 3 ]]; then

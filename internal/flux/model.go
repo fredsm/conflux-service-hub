@@ -40,6 +40,8 @@ type Definition struct {
 	PolicyRef string `json:"policyRef,omitempty"`
 	RequestPipeline string `json:"requestPipeline,omitempty"`
 	ResponsePipeline string `json:"responsePipeline,omitempty"`
+ RequestPipelineRevision uint64 `json:"requestPipelineRevision,omitempty"`
+ ResponsePipelineRevision uint64 `json:"responsePipelineRevision,omitempty"`
 	Settings json.RawMessage `json:"settings,omitempty"`
 }
 
@@ -54,7 +56,8 @@ func (d Definition) Validate() error {
 	default:
 		return fmt.Errorf("unknown runtime %q", d.Runtime)
 	}
-	if len(d.SecretRefs)>64{return fmt.Errorf("too many secret references")}
+	if (d.RequestPipelineRevision != 0 && (!identifier.MatchString(d.RequestPipeline) || d.RequestPipelineRevision >= 1<<63)) || (d.ResponsePipelineRevision != 0 && (!identifier.MatchString(d.ResponsePipeline) || d.ResponsePipelineRevision >= 1<<63)) { return fmt.Errorf("invalid pipeline revision pin") }
+ if len(d.SecretRefs)>64{return fmt.Errorf("too many secret references")}
  seen:=map[string]bool{};for _,ref:=range d.SecretRefs{if _,ok:=vault.ReferenceID(ref);!ok||seen[ref]{return fmt.Errorf("invalid or duplicate secret reference")};seen[ref]=true}
  if len(d.Settings) > 0 && !json.Valid(d.Settings) {
 		return fmt.Errorf("invalid settings JSON")

@@ -117,7 +117,7 @@ func TestConnectivitySchema8MigrationPreservesDefinitionsAndVault(t *testing.T){
 	if _,e=v.Create(ctx,a,VaultCreate{ID:"legacy-secret",Type:"api-token",Name:"Legacy",Value:[]byte(`"legacy-token"`)},now);e!=nil{t.Fatal(e)}
 	d:=connectivity.Definition{ID:"legacy-edge",Name:"Legacy edge",Kind:connectivity.ListenerKind,Configuration:connectivity.Configuration{Listener:&connectivity.Listener{Protocol:"https",Address:"127.0.0.1:9443"}}}
 	if _,e=s.PutConnectivity(ctx,a,d,0,now);e!=nil{t.Fatal(e)}
-	if _,e=s.db.Exec("DROP TABLE client_certificates; DELETE FROM schema_migrations WHERE version>=9; PRAGMA user_version=8");e!=nil{t.Fatal(e)}
+	if _,e=s.db.Exec("DROP TABLE pipeline_drafts; DROP TABLE pipeline_revisions; DROP TABLE pipeline_heads; DROP TABLE client_certificates; DELETE FROM schema_migrations WHERE version>=9; PRAGMA user_version=8");e!=nil{t.Fatal(e)}
 	if e=s.Close();e!=nil{t.Fatal(e)}
 	s,e=Open(ctx,path);if e!=nil{t.Fatal(e)};defer s.Close()
 	if e=s.Health(ctx);e!=nil{t.Fatal(e)}

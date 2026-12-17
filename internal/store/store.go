@@ -168,6 +168,9 @@ func (s *Store) migrate(ctx context.Context) error {
 			if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 11: %w",err)}
 		}
 	}
+	if current < 12 {
+		if err := migratePipelines(ctx, tx); err != nil { return fmt.Errorf("migration 12: %w", err) }
+	}
 	return tx.Commit()
 }
 
