@@ -1,6 +1,9 @@
 package runtime
 
-import "time"
+import (
+	"github.com/fredsm/conflux-service-hub/internal/flux"
+	"time"
+)
 
 // HTTPMetrics contains only bounded, process-local counters, with no request
 // URL, identity, header, credential, payload or raw error labels.
@@ -28,6 +31,16 @@ type HTTPMetrics struct {
 	CacheMisses          uint64    `json:"cache_misses"`
 	CacheStores          uint64    `json:"cache_stores"`
 	CacheBypasses        uint64    `json:"cache_bypasses"`
+	CacheRangeHits       uint64    `json:"cache_range_hits"`
+	CacheRangeFills      uint64    `json:"cache_range_fills"`
+	CacheRevalidations   uint64    `json:"cache_revalidations"`
+	CacheEntries         uint64    `json:"cache_entries"`
+	CachePending         uint64    `json:"cache_pending"`
+	CacheReservedBytes   uint64    `json:"cache_reserved_bytes"`
+	CacheEvictions       uint64    `json:"cache_evictions"`
+	CacheExpirations     uint64    `json:"cache_expirations"`
+	CachePurges          uint64    `json:"cache_purges"`
+	CacheEnabled         bool      `json:"cache_enabled"`
 }
 
 // HTTPMetricsView is tied to the observed instance, never a stale desired
@@ -58,4 +71,17 @@ func (e *EmbeddedExecutor) HTTPMetrics(id string) HTTPMetricsView {
 	view.Counters = &metrics
 	view.Available = true
 	return view
+}
+
+// Purge only the exact observed running revision, not a stale runtime or
+// another Flux using the same cache policy.
+func (e *EmbeddedExecutor) PurgeCDNCache(id string, revision uint64) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	s := e.slots[id]
+	if s == nil || s.status.Revision != revision || s.status.State != flux.Running {
+		return false
+	}
+	p, ok := s.instance.(interface{ PurgeCache() bool })
+	return ok && p.PurgeCache()
 }

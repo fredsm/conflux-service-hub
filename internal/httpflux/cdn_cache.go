@@ -35,7 +35,7 @@ func (c *CDN) cacheKey(lease runtime.HTTPLease, src runtime.PreparedCDNSource, n
 	// mapped path and an opaque local version. No URL query or caller identity.
 	return sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%d\x00%d\x00%s\x00%s", lease.FluxID, lease.Revision, src.ID, src.Revision, c.prepared.CacheRevision, name, version)))
 }
-func (c *CDN) serveLocalCached(w http.ResponseWriter, r *http.Request, lease runtime.HTTPLease, src runtime.PreparedCDNSource, name string, obj storage.Object, cacheAllowed bool, cancel context.CancelCauseFunc, idle time.Duration, obs *observation, reject func(int, string)) {
+func (c *CDN) serveLocalCached(w http.ResponseWriter, r *http.Request, lease runtime.HTTPLease, src runtime.PreparedCDNSource, name string, obj storage.Object, cacheAllowed bool, epoch uint64, cancel context.CancelCauseFunc, idle time.Duration, obs *observation, reject func(int, string)) {
 	cache := c.cache.Load()
 	meta := obj.Metadata()
 	if cache == nil || !src.Cacheable || !cacheAllowed || meta.Version == "" || meta.Size < 0 || meta.Size > c.prepared.Settings.MaxResponseBytes || meta.Size > c.prepared.CachePolicy.MaxObjectBytes {
@@ -56,7 +56,7 @@ func (c *CDN) serveLocalCached(w http.ResponseWriter, r *http.Request, lease run
 		return
 	}
 	c.cacheMisses.Add(1)
-	fill := cache.Begin(key, meta.Size, cdncache.Metadata{}, now.Add(time.Duration(c.prepared.CachePolicy.DefaultTTLSeconds)*time.Second), now)
+	fill := cache.BeginAt(key, meta.Size, cdncache.Metadata{}, now.Add(time.Duration(c.prepared.CachePolicy.DefaultTTLSeconds)*time.Second), now, epoch)
 	defer fill.Abort()
 	c.serveLocal(w, r, lease, src, name, obj, obj, fill, cancel, idle, obs, reject)
 	if fill == nil || obs.outcome != "completed" || obs.status != 200 || r.Context().Err() != nil {
@@ -75,7 +75,7 @@ func (c *CDN) serveLocalCached(w http.ResponseWriter, r *http.Request, lease run
 }
 
 // remoteFreshness handles a conservative subset of shared-cache directives.
-// No stale serving, revalidation, unsupported variation, cookie responses,
+// No stale serving, unsupported variation, cookie responses,
 // private/no-store/no-cache, or ambiguous origin directives are cacheable.
 func remoteFreshness(p connectivity.CachePolicy, h http.Header, started, now time.Time) (time.Time, bool) {
 	for _, key := range []string{"Vary", "Set-Cookie", "Pragma", "WWW-Authenticate", "Proxy-Authenticate"} {
@@ -176,6 +176,51 @@ func remoteFreshness(p connectivity.CachePolicy, h http.Header, started, now tim
 
 func cacheHeader(h http.Header) cdncache.Metadata {
 	return cdncache.Metadata{ContentType: h.Get("Content-Type"), ETag: h.Get("ETag"), LastModified: h.Get("Last-Modified"), AcceptRanges: h.Get("Accept-Ranges"), Disposition: h.Get("Content-Disposition")}
+}
+
+// Only an explicit, fresh 304 with the exact strong validator can extend
+// a previously eligible body. Otherwise discard it and fetch live.
+func (c *CDN) revalidateRemote(ctx context.Context, lease runtime.HTTPLease, src runtime.PreparedCDNSource, name string, cache *cdncache.Cache, stale *cdncache.Handle) (bool, error) {
+	route, ok := runtime.AdmittedRoute(ctx)
+	if !ok || !route.MethodAllowed("HEAD") {
+		return false, nil
+	}
+	tag := cdnDecodeTag(cdnTagPrefix(lease, src), stale.Metadata().ETag)
+	weak, _, valid := cdnTagParts(tag)
+	if !valid || weak != "" {
+		return false, nil
+	}
+	headers := make(http.Header)
+	headers.Set("If-None-Match", tag)
+	started := time.Now()
+	resp, err := src.Fetch(ctx, lease, rangeOutbound("HEAD", name, headers))
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 304 {
+		switch resp.StatusCode {
+		case 200, 404, 405, 412, 501:
+			return false, nil
+		default:
+			return false, cdncache.ErrUnavailable
+		}
+	}
+	safe := copyHeaders(resp.Header, nil, []string{"ETag", "Content-Encoding", "Content-Range"}, true)
+	if len(safe.Values("ETag")) != 1 || safe.Get("ETag") != tag || resp.Header.Get("Content-Range") != "" || resp.Uncompressed || len(resp.Trailer) > 0 || resp.Header.Get("Content-Encoding") != "" && !strings.EqualFold(resp.Header.Get("Content-Encoding"), "identity") {
+		return false, nil
+	}
+	// A missing freshness directive is not proof that the old lifetime may
+	// be extended. Normal retrieval handles origins that omit it on 304.
+	if len(resp.Header.Values("Cache-Control")) == 0 && len(resp.Header.Values("Expires")) == 0 {
+		return false, nil
+	}
+	now := time.Now()
+	expires, valid := remoteFreshness(*c.prepared.CachePolicy, resp.Header, started, now)
+	if !valid || c.prepared.Check(ctx, lease) != nil {
+		return false, nil
+	}
+	return cache.Refresh(stale, expires, now), nil
 }
 
 // Remote cache hits still require the pinned desired revision and admission.

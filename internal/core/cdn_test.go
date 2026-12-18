@@ -225,6 +225,124 @@ func TestHybridCDNDelivery(t *testing.T) {
 	}
 }
 
+func TestCDNSegmentsRevalidationAndPurge(t *testing.T) {
+	ctx := context.Background()
+	db := filepath.Join(t.TempDir(), "db")
+	dir := t.TempDir()
+	const segment = 65536
+	content := strings.Repeat("A", segment) + strings.Repeat("B", segment) + strings.Repeat("C", segment)
+	if err := os.WriteFile(filepath.Join(dir, "local.bin"), []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var heads, gets, smallGets atomic.Int64
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/small.txt" {
+			if r.Method == "GET" {
+				smallGets.Add(1)
+			}
+			w.Header().Set("ETag", `"small-v1"`)
+			w.Header().Set("Cache-Control", "public, max-age=2")
+			http.ServeContent(w, r, "small.txt", time.Unix(1700000000, 0), strings.NewReader("small"))
+			return
+		}
+		if r.URL.Path != "/large.bin" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method == "HEAD" {
+			heads.Add(1)
+		} else {
+			gets.Add(1)
+		}
+		w.Header().Set("ETag", `"large-v1"`)
+		w.Header().Set("Cache-Control", "public, max-age=60")
+		http.ServeContent(w, r, "large.bin", time.Unix(1700000000, 0), strings.NewReader(content))
+	}))
+	defer origin.Close()
+	a, err := OpenWithStorageRoots(ctx, db, vault.DefaultKeyDir(db), nil, []string{dir}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	now := time.Now()
+	if err = a.Store.BootstrapAdmin(ctx, "admin-id", "admin", "hash"); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := a.Store.CredentialByName(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := store.SessionActor{UserID: cred.UserID, TokenHash: []byte("session-hash")}
+	if _, err = a.Store.CompleteLogin(ctx, cred, "session", actor.TokenHash, now); err != nil {
+		t.Fatal(err)
+	}
+	root := connectivity.Definition{ID: "segment-root", Name: "Root", Kind: connectivity.StorageKind, Configuration: connectivity.Configuration{Storage: &connectivity.Storage{Root: dir}}}
+	upstream := connectivity.Definition{ID: "segment-origin", Name: "Origin", Kind: connectivity.UpstreamKind, Configuration: connectivity.Configuration{Upstream: &connectivity.Upstream{Origin: origin.URL, AllowPlainHTTP: true, AllowLoopback: true, AllowedCIDRs: []string{"127.0.0.1/32"}}}}
+	policy := connectivity.Definition{ID: "segment-cache", Name: "Segments", Kind: connectivity.CachePolicyKind, Configuration: connectivity.Configuration{CachePolicy: &connectivity.CachePolicy{Mode: connectivity.CacheDisk, MaxBytes: 1 << 20, MaxObjectBytes: segment, DefaultTTLSeconds: 60, MaxTTLSeconds: 120, CacheRanges: true, SegmentBytes: segment}}}
+	for _, item := range []connectivity.Definition{root, upstream, policy} {
+		if _, err = a.Store.PutConnectivity(ctx, actor, item, 0, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	def := flux.Definition{APIVersion: "conflux/v1alpha1", ID: "segments", Name: "Segments", Type: flux.CDNType, Runtime: flux.Embedded, Enabled: true, ResourceRefs: []string{root.ID, upstream.ID, policy.ID}, Settings: json.RawMessage(`{"sources":[{"kind":"local","resource_id":"segment-root"},{"kind":"remote","resource_id":"segment-origin"}],"fallback_on_not_found":true,"cache_policy_id":"segment-cache","max_response_bytes":131072}`)}
+	rec, err := a.Orchestrator.Apply(ctx, def, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := connectivity.Route{FluxID: def.ID, PathPrefix: "/segments", Action: "read"}
+	request := func(name, rng string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/segments/"+name, nil)
+		if rng != "" {
+			req.Header.Set("Range", rng)
+		}
+		req = req.WithContext(runtime.WithAdmittedRoute(req.Context(), route))
+		w := httptest.NewRecorder()
+		if !a.Orchestrator.DispatchHTTP(def.ID, rec.Revision, w, req) {
+			t.Fatal("dispatch unavailable")
+		}
+		return w
+	}
+	for _, name := range []string{"large.bin", "local.bin"} {
+		w := request(name, "bytes=65530-65541")
+		if w.Code != 206 || w.Body.String() != "AAAAAABBBBBB" || w.Header().Get("Content-Range") != "bytes 65530-65541/196608" {
+			t.Fatalf("%s %d %q %v", name, w.Code, w.Body, w.Header())
+		}
+		w = request(name, "bytes=65535-65538")
+		if w.Code != 206 || w.Body.String() != "ABBB" {
+			t.Fatalf("overlap %s %d %q", name, w.Code, w.Body)
+		}
+	}
+	if heads.Load() != 1 || gets.Load() != 2 {
+		t.Fatalf("origin calls HEAD %d GET %d", heads.Load(), gets.Load())
+	}
+	w := request("small.txt", "")
+	if w.Code != 200 || w.Body.String() != "small" {
+		t.Fatal("small origin")
+	}
+	time.Sleep(2200 * time.Millisecond)
+	w = request("small.txt", "")
+	if w.Code != 200 || w.Body.String() != "small" || smallGets.Load() != 1 {
+		t.Fatalf("strong HEAD revalidation failed %d %d", w.Code, smallGets.Load())
+	}
+	metrics := a.Orchestrator.HTTPMetrics(def.ID)
+	if !metrics.Available || metrics.Counters.CacheRangeHits != 2 || metrics.Counters.CacheRangeFills != 4 || metrics.Counters.CacheRevalidations != 1 {
+		t.Fatalf("metrics %+v", metrics.Counters)
+	}
+	if err = a.Orchestrator.PurgeCDNCache(ctx, actor, def.ID, rec.Revision+1, time.Now()); err == nil {
+		t.Fatal("stale revision purge")
+	}
+	if err = a.Orchestrator.PurgeCDNCache(ctx, actor, def.ID, rec.Revision, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if m := a.Orchestrator.HTTPMetrics(def.ID); m.Counters.CacheEntries != 0 || m.Counters.CacheReservedBytes != 0 || m.Counters.CachePurges != 1 {
+		t.Fatalf("purge %+v", m.Counters)
+	}
+	w = request("large.bin", "bytes=65535-65538")
+	if w.Code != 206 || w.Body.String() != "ABBB" || heads.Load() != 2 || gets.Load() != 4 {
+		t.Fatalf("post-purge %d %d %d", w.Code, heads.Load(), gets.Load())
+	}
+}
+
 func TestLocalCDNDelivery(t *testing.T) {
 	ctx := context.Background()
 	db := filepath.Join(t.TempDir(), "db")

@@ -221,7 +221,7 @@ test "$(native_direct_get)" = '{"ok":true}'
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-local-root","name":"Native local files","kind":"storage","storage":{"root":"/srv/conflux/native-cdn","backend":"local"}},"expected_revision":0}' "$base/management/v1/connectivity/native-local-root" >/dev/null
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-local-root/storage-status" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["available"] and d["revision"]==1,d'
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-maps/storage-status" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert not d["available"],d'
-local_draft=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-local","name":"Native local CDN","type":"cdn","runtime":"embedded","enabled":true,"resourceRefs":["native-local-root"],"settings":{"sources":[{"kind":"local","resource_id":"native-local-root"}],"max_response_bytes":64}},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/native-local")
+local_draft=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-local","name":"Native local CDN","type":"cdn","runtime":"embedded","enabled":true,"resourceRefs":["native-local-root","native-cache"],"settings":{"sources":[{"kind":"local","resource_id":"native-local-root"}],"cache_policy_id":"native-cache","max_response_bytes":64}},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/native-local")
 local_token=$(printf '%s' "$local_draft" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$local_token\"}" "$base/management/v1/flux-drafts/native-local/validate" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["activatable"] and not d["storage_tested"],d'
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$local_token\"}" "$base/management/v1/flux-drafts/native-local/activate" | grep '"activation":"applied"'
@@ -235,6 +235,13 @@ test "$(native_local_get --fail -H 'Range: bytes=3-6' -D "$work/cdn-range-header
 grep -i '^Content-Range: bytes 3-6/16' "$work/cdn-range-headers"
 native_local_get --fail -I | grep -i '^Content-Length: 16'
 test "$(native_local_get -H 'Range: bytes=99-' -o /dev/null -w '%{http_code}')" = 416
+# Stage 7M: overlapping local ranges use the same complete disk segment.
+for attempt in $(seq 1 20); do
+ if curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/fluxes/native-local/http-metrics" | python3 -c 'import json,sys;assert json.load(sys.stdin)["metrics"]["counters"]["cache_range_fills"] >= 1'; then break; fi
+ sleep 0.2
+done
+test "$(native_local_get --fail -H 'Range: bytes=4-7')" = 4567
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/fluxes/native-local/http-metrics" | python3 -c 'import json,sys;d=json.load(sys.stdin)["metrics"]["counters"];assert d["cache_range_fills"] >= 1 and d["cache_range_hits"] >= 1,d'
 
 # Stage 6R: publish and pin keyed pipelines through protected management APIs,
 # then exercise the actual HTTPS service listener and live grant revocation.
@@ -268,6 +275,12 @@ test "$(service_code /cached/cache-test.txt)" = 401
 mgmt fluxes/native-cached/http-metrics | python3 -c 'import json,sys;d=json.load(sys.stdin)["metrics"]["counters"];assert d["cache_hits"] >= 1 and d["cache_bypasses"] >= 1,d'
 
 mgmt auth/reauthenticate -d '{"password":"native-test password"}' >/dev/null
+# Stage 7O: purge is revision-fenced, CSRF protected and audited.
+test "$(curl --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"expected_revision":2}' -o /dev/null -w '%{http_code}' "$base/management/v1/fluxes/native-local/cache/purge")" = 409
+mgmt fluxes/native-local/cache/purge -d '{"expected_revision":1}' | python3 -c 'import json,sys;assert json.load(sys.stdin)["purged"]'
+mgmt fluxes/native-local/http-metrics | python3 -c 'import json,sys;d=json.load(sys.stdin)["metrics"]["counters"];assert d["cache_entries"]==0 and d["cache_purges"]==1,d'
+test "$(native_local_get --fail -H 'Range: bytes=4-7')" = 4567
+
 test "$(curl --silent --cacert "$cert" -o /dev/null -w '%{http_code}' "$base/management/v1/pipelines")" = 401
 test "$(service_code /management/v1/pipelines)" = 404
 payload_key=$(openssl rand -base64 32)

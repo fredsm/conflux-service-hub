@@ -72,7 +72,7 @@ func (l *Library) PrepareCDN(ctx context.Context, d flux.Definition) (PreparedCD
 		return PreparedCDN{}, errors.New("CDN dependency unavailable")
 	}
 	if s.CachePolicyID != "" {
-		if p.CachePolicy == nil || !p.CachePolicy.Valid() || p.CachePolicy.CacheRanges || p.CacheRevision < 1 || p.CacheBudget == nil {
+		if p.CachePolicy == nil || !p.CachePolicy.Valid() || p.CacheRevision < 1 || p.CacheBudget == nil {
 			return PreparedCDN{}, errors.New("CDN cache dependency unavailable")
 		}
 	} else if p.CachePolicy != nil {

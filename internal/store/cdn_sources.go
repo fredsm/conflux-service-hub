@@ -58,7 +58,7 @@ func cdnSnapshots(ctx context.Context, tx *sql.Tx, d flux.Definition, now time.T
 			return settings, nil, e
 		}
 		p := rec.Definition.CachePolicy
-		if p == nil || !p.Valid() || p.CacheRanges {
+		if p == nil || !p.Valid() {
 			return settings, nil, flux.ErrCDNSettings
 		}
 		out = append(out, CDNSourceSnapshot{ID: settings.CachePolicyID, Kind: connectivity.CachePolicyKind, Revision: rec.Revision, CachePolicy: *p})

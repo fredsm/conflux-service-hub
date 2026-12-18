@@ -21,13 +21,14 @@ import (
 )
 
 type CDN struct {
-	id                                                 string
-	prepared                                           runtime.PreparedCDN
-	running                                            atomic.Bool
-	slots                                              chan struct{}
-	metrics                                            httpCounters
-	cache                                              atomic.Pointer[cdncache.Cache]
-	cacheHits, cacheMisses, cacheStores, cacheBypasses atomic.Uint64
+	id                                                  string
+	prepared                                            runtime.PreparedCDN
+	running                                             atomic.Bool
+	slots                                               chan struct{}
+	metrics                                             httpCounters
+	cache                                               atomic.Pointer[cdncache.Cache]
+	cacheHits, cacheMisses, cacheStores, cacheBypasses  atomic.Uint64
+	cacheRangeHits, cacheRangeFills, cacheRevalidations atomic.Uint64
 }
 
 func NewCDN(id string, p runtime.PreparedCDN) (*CDN, error) {
@@ -58,6 +59,7 @@ func (c *CDN) Start(ctx context.Context) error {
 		if prior := c.cache.Swap(cache); prior != nil {
 			prior.Close()
 		}
+		cache.StartMaintenance()
 	}
 	c.running.Store(true)
 	return nil
@@ -79,7 +81,24 @@ func (c *CDN) HTTPMetrics() runtime.HTTPMetrics {
 	m.CacheMisses = c.cacheMisses.Load()
 	m.CacheStores = c.cacheStores.Load()
 	m.CacheBypasses = c.cacheBypasses.Load()
+	m.CacheRangeHits = c.cacheRangeHits.Load()
+	m.CacheRangeFills = c.cacheRangeFills.Load()
+	m.CacheRevalidations = c.cacheRevalidations.Load()
+	if cache := c.cache.Load(); cache != nil {
+		m.CacheEnabled = true
+		s := cache.Stats()
+		m.CacheEntries = uint64(s.Entries)
+		m.CachePending = uint64(s.Pending)
+		m.CacheReservedBytes = uint64(s.ReservedBytes)
+		m.CacheEvictions = s.Evictions
+		m.CacheExpirations = s.Expirations
+		m.CachePurges = s.Purges
+	}
 	return m
+}
+func (c *CDN) PurgeCache() bool {
+	cache := c.cache.Load()
+	return cache != nil && cache.Purge()
 }
 
 func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -146,6 +165,11 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cacheAllowed := cacheRequest(r)
+	rangeAllowed := settings.RangeRequests && rangeCacheRequest(r)
+	var cacheEpoch uint64
+	if cache := c.cache.Load(); cache != nil {
+		cacheEpoch = cache.Epoch()
+	}
 	r = r.Clone(ctx)
 	if !settings.RangeRequests {
 		r.Header.Del("Range")
@@ -160,7 +184,10 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	for i, src := range c.prepared.Sources {
 		if src.Fetch != nil {
-			if c.serveRemote(w, r, lease, src, names[i], cacheAllowed, cancel, idle, obs, reject) {
+			if rangeAllowed && c.serveRemoteRange(w, r, lease, src, names[i], cacheEpoch, cancel, idle, obs, reject) {
+				return
+			}
+			if c.serveRemote(w, r, lease, src, names[i], cacheAllowed, cacheEpoch, cancel, idle, obs, reject) {
 				continue
 			}
 			return
@@ -180,7 +207,10 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		c.serveLocalCached(w, r, lease, src, names[i], obj, cacheAllowed, cancel, idle, obs, reject)
+		if rangeAllowed && c.serveLocalRange(w, r, lease, src, names[i], obj, cacheEpoch, cancel, idle, obs, reject) {
+			return
+		}
+		c.serveLocalCached(w, r, lease, src, names[i], obj, cacheAllowed, cacheEpoch, cancel, idle, obs, reject)
 		return
 	}
 	reject(404, "object_not_found")

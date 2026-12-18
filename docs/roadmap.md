@@ -65,3 +65,5 @@ Stage 7D-7F: [functional local/mounted CDN, range streaming and secure runtime i
 Stage 7G-7I: [remote origin delivery, bounded range streaming and ordered hybrid sources](stage-7-remote-cdn.md) on schema 14. Cache execution remains disabled until 7J-7L.
 
 Stage 7J-7L: [whole-object cache engine, freshness, and CDN population](stage-7-cache.md) on schema 14. Range caching, revalidation and advanced lifecycle management remain subsequent checkpoints.
+
+Stage 7M–7O: [disk segment caching, strong-validator revalidation and protected cache lifecycle controls](stage-7-segments.md) on schema 14.

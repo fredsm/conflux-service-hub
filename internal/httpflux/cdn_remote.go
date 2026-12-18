@@ -182,7 +182,7 @@ func cdnPartial(value string, q cdnRange) (int64, bool) {
 
 // serveRemote reports a miss only for an actual origin 404 before any
 // downstream headers have been sent. Other failures cannot fall back.
-func (c *CDN) serveRemote(w http.ResponseWriter, r *http.Request, lease runtime.HTTPLease, src runtime.PreparedCDNSource, name string, cacheAllowed bool, cancel context.CancelCauseFunc, idle time.Duration, obs *observation, reject func(int, string)) bool {
+func (c *CDN) serveRemote(w http.ResponseWriter, r *http.Request, lease runtime.HTTPLease, src runtime.PreparedCDNSource, name string, cacheAllowed bool, epoch uint64, cancel context.CancelCauseFunc, idle time.Duration, obs *observation, reject func(int, string)) bool {
 	ctx := r.Context()
 	cache := c.cache.Load()
 	var key cdncache.Key
@@ -195,6 +195,25 @@ func (c *CDN) serveRemote(w http.ResponseWriter, r *http.Request, lease runtime.
 				return false
 			}
 			c.cacheMisses.Add(1)
+			if stale := cache.LookupStale(key, time.Now()); stale != nil {
+				refreshed, err := c.revalidateRemote(ctx, lease, src, name, cache, stale)
+				if refreshed {
+					defer stale.Close()
+					c.cacheRevalidations.Add(1)
+					c.serveRemoteHit(w, r, lease, stale, cancel, idle, obs, reject)
+					return false
+				}
+				cache.Discard(stale)
+				stale.Close()
+				if err != nil {
+					if ctx.Err() != nil {
+						reject(504, "response_timeout")
+					} else {
+						reject(502, "origin_unavailable")
+					}
+					return false
+				}
+			}
 		} else {
 			c.cacheBypasses.Add(1)
 			cache = nil
@@ -368,7 +387,10 @@ func (c *CDN) serveRemote(w http.ResponseWriter, r *http.Request, lease runtime.
 		if cache != nil && resp.StatusCode == 200 && expected >= 0 {
 			now := time.Now()
 			if expires, ok := remoteFreshness(*c.prepared.CachePolicy, resp.Header, started, now); ok {
-				fill = cache.Begin(key, expected, cacheHeader(h), expires, now)
+				meta := cacheHeader(h)
+				weak, _, valid := cdnTagParts(meta.ETag)
+				meta.Revalidate = valid && weak == ""
+				fill = cache.BeginAt(key, expected, meta, expires, now, epoch)
 			}
 		}
 		defer fill.Abort()

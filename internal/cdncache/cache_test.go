@@ -117,3 +117,67 @@ func TestProcessBudgetAcrossCaches(t *testing.T) {
 		t.Fatal("budget mismatch")
 	}
 }
+
+func TestPurgeFencesPendingAndPinned(t *testing.T) {
+	c, _ := New(testPolicy(connectivity.CacheMemory), &Budget{}, "")
+	defer c.Close()
+	now := time.Now()
+	expiry := now.Add(time.Second)
+	epoch := c.Epoch()
+	f := c.BeginAt(Key{1}, 4, Metadata{}, expiry, now, epoch)
+	f.Observe([]byte("abcd"))
+	if !f.Commit(now) {
+		t.Fatal("fill")
+	}
+	h := c.Lookup(Key{1}, now)
+	defer h.Close()
+	pending := c.BeginAt(Key{2}, 4, Metadata{}, expiry, now, epoch)
+	pending.Observe([]byte("efgh"))
+	if !c.Purge() || c.Lookup(Key{1}, now) != nil || pending.Commit(now) {
+		t.Fatal("purge fence")
+	}
+	if c.BeginAt(Key{3}, 1, Metadata{}, expiry, now, epoch) != nil {
+		t.Fatal("old request reserved new fill")
+	}
+	b, err := io.ReadAll(io.NewSectionReader(h, 0, 4))
+	if err != nil || string(b) != "abcd" {
+		t.Fatal("pinned reader invalidated")
+	}
+	if s := c.Stats(); s.Entries != 0 || s.Pending != 0 || s.ReservedBytes != 4 || s.Purges != 1 {
+		t.Fatalf("stats %+v", s)
+	}
+	h.Close()
+	if c.Stats().ReservedBytes != 0 {
+		t.Fatal("pin not released")
+	}
+}
+func TestExpiredCandidateRequiresRefresh(t *testing.T) {
+	c, _ := New(testPolicy(connectivity.CacheMemory), &Budget{}, "")
+	defer c.Close()
+	now := time.Now()
+	expires := now.Add(time.Second)
+	f := c.Begin(Key{1}, 4, Metadata{Revalidate: true, ETag: `"strong"`}, expires, now)
+	f.Observe([]byte("abcd"))
+	if !f.Commit(now) {
+		t.Fatal("commit")
+	}
+	if c.Lookup(Key{1}, expires) != nil {
+		t.Fatal("stale delivery")
+	}
+	stale := c.LookupStale(Key{1}, expires)
+	if stale == nil {
+		t.Fatal("missing revalidation candidate")
+	}
+	if !c.Refresh(stale, expires.Add(time.Second), expires) {
+		t.Fatal("refresh")
+	}
+	stale.Close()
+	hit := c.Lookup(Key{1}, expires)
+	if hit == nil {
+		t.Fatal("refreshed miss")
+	}
+	hit.Close()
+	if c.LookupStale(Key{1}, expires.Add(2*time.Minute)) != nil || c.Stats().Entries != 0 {
+		t.Fatal("retention not bounded")
+	}
+}

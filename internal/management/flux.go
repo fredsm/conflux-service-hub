@@ -36,9 +36,32 @@ func (h *HumanAuth) registerFlux(mux *http.ServeMux, protect protectFunc) {
 		"POST /management/v1/flux-drafts/{id}/activate": h.draftActivate,
 		"POST /management/v1/fluxes/{id}/enabled":       h.fluxEnable,
 		"POST /management/v1/fluxes/{id}/rollback":      h.fluxRollback,
+		"POST /management/v1/fluxes/{id}/cache/purge":   h.fluxCachePurge,
 	} {
 		mux.HandleFunc(p, protect(security.FluxWrite, f))
 	}
+}
+func (h *HumanAuth) fluxCachePurge(w http.ResponseWriter, r *http.Request) {
+	if !csrf(w, r) {
+		return
+	}
+	var body struct {
+		ExpectedRevision uint64 `json:"expected_revision"`
+	}
+	if s, c := DecodeJSON(w, r, &body); s != 0 {
+		writeError(w, r, s, c)
+		return
+	}
+	if body.ExpectedRevision == 0 || body.ExpectedRevision >= 1<<63 {
+		writeError(w, r, 400, "invalid_revision")
+		return
+	}
+	id := r.PathValue("id")
+	if err := h.orchestrator.PurgeCDNCache(r.Context(), actor(r), id, body.ExpectedRevision, h.now()); err != nil {
+		h.fluxError(w, r, err, "flux.cache.purge", store.FluxRecord{})
+		return
+	}
+	writeJSON(w, map[string]any{"purged": true, "revision": body.ExpectedRevision})
 }
 func (h *HumanAuth) fluxError(w http.ResponseWriter, r *http.Request, e error, action string, rec store.FluxRecord) {
 	switch {

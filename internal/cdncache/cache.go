@@ -1,4 +1,4 @@
-// Package cdncache implements disposable, bounded whole-object storage.
+// Package cdncache implements disposable, bounded whole-object and segment storage.
 // It has no authority to resolve routes, files, origins or credentials.
 package cdncache
 
@@ -65,6 +65,8 @@ func (b *Budget) release(mode string, n int64) {
 // raw origin headers, authorization, cookies or untrusted paths.
 type Metadata struct {
 	ContentType, ETag, LastModified, AcceptRanges, Disposition string
+	Total                                                      int64
+	Revalidate                                                 bool
 }
 
 func (m Metadata) bounded() bool {
@@ -73,35 +75,40 @@ func (m Metadata) bounded() bool {
 
 type Key [32]byte
 type entry struct {
-	key     Key
-	size    int64
-	meta    Metadata
-	expires time.Time
-	used    uint64
-	data    []byte
-	file    *os.File
-	pins    int
-	retired bool
+	key         Key
+	size        int64
+	meta        Metadata
+	expires     time.Time
+	retainUntil time.Time
+	epoch       uint64
+	used        uint64
+	data        []byte
+	file        *os.File
+	pins        int
+	retired     bool
 }
 type Cache struct {
-	mu      sync.Mutex
-	policy  connectivity.CachePolicy
-	budget  *Budget
-	root    string
-	entries map[Key]*entry
-	pending map[Key]*entry
-	bytes   int64
-	count   int
-	tick    uint64
-	closed  bool
+	mu                             sync.Mutex
+	policy                         connectivity.CachePolicy
+	budget                         *Budget
+	root                           string
+	entries                        map[Key]*entry
+	pending                        map[Key]*entry
+	bytes                          int64
+	count                          int
+	tick                           uint64
+	closed                         bool
+	epoch                          uint64
+	stop                           chan struct{}
+	evictions, expirations, purges uint64
 }
 
 // New performs no I/O; Probe is called only when starting a real instance.
 func New(p connectivity.CachePolicy, b *Budget, root string) (*Cache, error) {
-	if !p.Valid() || p.CacheRanges || b == nil || p.Mode == connectivity.CacheDisk && root == "" {
+	if !p.Valid() || b == nil || p.Mode == connectivity.CacheDisk && root == "" {
 		return nil, ErrUnavailable
 	}
-	return &Cache{policy: p, budget: b, root: root, entries: make(map[Key]*entry), pending: make(map[Key]*entry)}, nil
+	return &Cache{policy: p, budget: b, root: root, entries: make(map[Key]*entry), pending: make(map[Key]*entry), epoch: 1}, nil
 }
 func (c *Cache) Probe() error {
 	if c.policy.Mode == connectivity.CacheDisk {
@@ -132,8 +139,9 @@ func (c *Cache) retire(e *entry) {
 }
 func (c *Cache) expire(now time.Time) {
 	for _, e := range c.entries {
-		if !now.Before(e.expires) {
+		if !now.Before(e.retainUntil) {
 			c.retire(e)
+			c.expirations++
 		}
 	}
 }
@@ -148,6 +156,7 @@ func (c *Cache) evict() bool {
 		return false
 	}
 	c.retire(oldest)
+	c.evictions++
 	return true
 }
 
@@ -161,7 +170,7 @@ func (c *Cache) Lookup(key Key, now time.Time) *Handle {
 	}
 	c.expire(now)
 	e := c.entries[key]
-	if e == nil {
+	if e == nil || !now.Before(e.expires) {
 		return nil
 	}
 	e.pins++
@@ -178,6 +187,11 @@ type Handle struct {
 
 func (h *Handle) Size() int64        { return h.e.size }
 func (h *Handle) Metadata() Metadata { return h.e.meta }
+func (h *Handle) Expires() time.Time {
+	h.cache.mu.Lock()
+	defer h.cache.mu.Unlock()
+	return h.e.expires
+}
 func (h *Handle) ReadAt(p []byte, off int64) (int, error) {
 	if h.e.file != nil {
 		return h.e.file.ReadAt(p, off)
@@ -200,12 +214,19 @@ func (h *Handle) Close() error {
 // Begin reserves the entire known size before any body is read. Duplicate
 // fills bypass rather than creating unbounded queues or allocations.
 func (c *Cache) Begin(key Key, size int64, meta Metadata, expires, now time.Time) *Fill {
+	return c.BeginAt(key, size, meta, expires, now, c.Epoch())
+}
+func (c *Cache) Epoch() uint64 { c.mu.Lock(); defer c.mu.Unlock(); return c.epoch }
+
+// A request captures the epoch before origin or filesystem IO. Purge fences
+// even a fill that has not yet acquired its reservation.
+func (c *Cache) BeginAt(key Key, size int64, meta Metadata, expires, now time.Time, epoch uint64) *Fill {
 	if size < 0 || size > c.policy.MaxObjectBytes || !meta.bounded() || !now.Before(expires) {
 		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed {
+	if c.closed || epoch != c.epoch {
 		return nil
 	}
 	c.expire(now)
@@ -222,10 +243,13 @@ func (c *Cache) Begin(key Key, size int64, meta Metadata, expires, now time.Time
 			return nil
 		}
 	}
-	e := &entry{key: key, size: size, meta: meta, expires: expires}
+	e := &entry{key: key, size: size, meta: meta, expires: expires, retainUntil: expires, epoch: epoch}
+	if meta.Revalidate {
+		e.retainUntil = expires.Add(time.Minute)
+	}
 	c.bytes += size
 	c.count++
-	if c.policy.Mode == connectivity.CacheDisk {
+	if c.policy.Mode == connectivity.CacheDisk && size > 0 {
 		f, err := anonymousFile(c.root)
 		if err != nil {
 			c.free(e)
@@ -267,6 +291,18 @@ func (f *Fill) Observe(p []byte) {
 	}
 	f.written += int64(len(p))
 }
+
+// Shorten before commit if the origin's response limits freshness further.
+func (f *Fill) Shorten(expires time.Time) {
+	if f == nil || f.done || !expires.Before(f.e.expires) {
+		return
+	}
+	f.e.expires = expires
+	f.e.retainUntil = expires
+	if f.e.meta.Revalidate {
+		f.e.retainUntil = expires.Add(time.Minute)
+	}
+}
 func (f *Fill) Commit(now time.Time) bool {
 	if f == nil || f.done {
 		return false
@@ -276,7 +312,7 @@ func (f *Fill) Commit(now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.pending, f.e.key)
-	if c.closed || f.written != f.e.size || !now.Before(f.e.expires) {
+	if c.closed || f.e.epoch != c.epoch || f.written != f.e.size || !now.Before(f.e.expires) {
 		c.free(f.e)
 		return false
 	}
@@ -299,12 +335,115 @@ func (f *Fill) Abort() {
 func (c *Cache) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.closed {
+		return
+	}
 	c.closed = true
+	if c.stop != nil {
+		close(c.stop)
+	}
 	for _, e := range c.entries {
 		c.retire(e)
 	}
 	// Pending request owners will abort/commit; keep their reservation until
 	// they finish instead of closing a descriptor under a running writer.
+}
+
+// Stale candidates are never delivery hits. They remain bounded and may
+// only be refreshed after the caller proves the strong origin validator.
+func (c *Cache) LookupStale(key Key, now time.Time) *Handle {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	c.expire(now)
+	e := c.entries[key]
+	if e == nil || !e.meta.Revalidate || now.Before(e.expires) {
+		return nil
+	}
+	e.pins++
+	return &Handle{cache: c, e: e}
+}
+func (c *Cache) Refresh(h *Handle, expires, now time.Time) bool {
+	if h == nil || h.cache != c || !now.Before(expires) {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e := h.e
+	if c.closed || e.retired || c.entries[e.key] != e || !e.meta.Revalidate || !now.Before(e.retainUntil) {
+		return false
+	}
+	e.expires = expires
+	e.retainUntil = expires.Add(time.Minute)
+	c.tick++
+	e.used = c.tick
+	return true
+}
+func (c *Cache) Discard(h *Handle) {
+	if h == nil || h.cache != c {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries[h.e.key] == h.e {
+		c.retire(h.e)
+	}
+}
+
+type Stats struct {
+	Entries, Pending, ReservedEntries int
+	ReservedBytes                     int64
+	Evictions, Expirations, Purges    uint64
+}
+
+func (c *Cache) Stats() Stats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return Stats{Entries: len(c.entries), Pending: len(c.pending), ReservedEntries: c.count, ReservedBytes: c.bytes, Evictions: c.evictions, Expirations: c.expirations, Purges: c.purges}
+}
+func (c *Cache) Purge() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	c.epoch++
+	c.purges++
+	for _, e := range c.entries {
+		c.retire(e)
+	}
+	return true
+}
+
+// Sweep is bounded by the per-Flux entry cap; no network or filesystem
+// enumeration is performed. The worker ends with the running instance.
+func (c *Cache) StartMaintenance() {
+	c.mu.Lock()
+	if c.closed || c.stop != nil {
+		c.mu.Unlock()
+		return
+	}
+	stop := make(chan struct{})
+	c.stop = stop
+	c.mu.Unlock()
+	go func() {
+		ticker := time.NewTicker(15 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case now := <-ticker.C:
+				c.mu.Lock()
+				if !c.closed {
+					c.expire(now)
+				}
+				c.mu.Unlock()
+			}
+		}
+	}()
 }
 
 // Reader observes only bytes actually returned by the origin reader. A
