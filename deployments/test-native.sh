@@ -125,9 +125,9 @@ curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Con
 test "$(curl --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$cdn_token\"}" -o /dev/null -w '%{http_code}' "$base/management/v1/flux-drafts/native-cdn/activate")" = 400
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-edge","name":"Native edge","kind":"listener","listener":{"address":"127.0.0.1:19443","protocol":"https"}},"expected_revision":0}' "$base/management/v1/connectivity/native-edge" | grep '"revision":1'
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-route","name":"Native route","kind":"route","route":{"listener_id":"native-edge","host":"*","path_prefix":"/maps","flux_id":"native-draft","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-route" | grep '"revision":1'
-# Stage 4A-C registry metadata must not open a data-plane socket.
+# Stage 4A–C registry metadata must not open a data-plane socket.
 python3 -c 'import socket; s=socket.socket(); s.settimeout(2); assert s.connect_ex(("127.0.0.1",19443)) != 0, "configuration-only listener unexpectedly active"; s.close()'
-# Stage 4D-F: import disposable CA and leaf as separate Vault material records.
+# Stage 4D–F: import disposable CA and leaf as separate Vault material records.
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -subj '/CN=Native test CA' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$work/native-ca.key" -out "$work/native-ca.crt"
 openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj '/CN=edge.internal' -keyout "$work/native-edge.key" -out "$work/native-edge.csr"
 cat >"$work/native-edge.ext" <<'EOF'
@@ -144,7 +144,7 @@ curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Con
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-edge","name":"Native edge","kind":"listener","listener":{"address":"127.0.0.1:19443","protocol":"https","certificate_profile_id":"native-certificate","client_trust_profile_id":"native-trust"}},"expected_revision":1}' "$base/management/v1/connectivity/native-edge" | grep '"revision":2'
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-certificate/tls-status" | grep '"valid":true'
 python3 -c 'import socket; s=socket.socket(); s.settimeout(2); assert s.connect_ex(("127.0.0.1",19443)) != 0, "configuration-only listener unexpectedly active"; s.close()'
-# Stage 4J-L: explicitly enable the configured listener in production.
+# Stage 4J–L: explicitly enable the configured listener in production.
 # Use server-only TLS here; mTLS admission is exercised by Go integration tests.
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-edge","name":"Native edge","kind":"listener","listener":{"address":"127.0.0.1:19443","protocol":"https","certificate_profile_id":"native-certificate","enabled":true}},"expected_revision":2}' "$base/management/v1/connectivity/native-edge" | grep '"revision":3'
 service_status() {
@@ -161,7 +161,7 @@ service_code() {
 test "$(service_code /maps)" = 401
 test "$(service_code /management/v1/system)" = 404
 test "$(service_code /internal/ready)" = 404
-# Stage 4M-O: protected status, route preview and no-network upstream checks.
+# Stage 4M–O: protected status, route preview and no-network upstream checks.
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/ui/connectivity.js" -o "$work/connectivity.js"
 grep -q "ConnectivityListeners" "$work/connectivity.js"
 test "$(curl --silent --cacert "$cert" -o /dev/null -w '%{http_code}' "$base/management/v1/connectivity-diagnostics")" = 401
@@ -217,7 +217,7 @@ native_direct_get() {
 }
 test "$(service_code /local)" = 401
 test "$(native_direct_get)" = '{"ok":true}'
-# Stage 7D-7F: an authenticated CDN on the real systemd service.
+# Stage 7D–7F: an authenticated CDN on the real systemd service.
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-local-root","name":"Native local files","kind":"storage","storage":{"root":"/srv/conflux/native-cdn","backend":"local"}},"expected_revision":0}' "$base/management/v1/connectivity/native-local-root" >/dev/null
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-local-root/storage-status" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["available"] and d["revision"]==1,d'
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-maps/storage-status" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert not d["available"],d'
@@ -242,7 +242,7 @@ mgmt() {
   local endpoint=$1; shift
   curl --fail --silent --show-error --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' "$@" "$base/management/v1/$endpoint"
 }
-# Stage 7J-7L: real disk-backed whole-object CDN. The origin fixture
+# Stage 7J–7L: real disk-backed whole-object CDN. The origin fixture
 # changes after population; a normal hit remains fresh until its TTL.
 mgmt connectivity/native-whole-cache -X PUT -d '{"definition":{"id":"native-whole-cache","name":"Whole cache","kind":"cache-policy","cache_policy":{"mode":"disk","max_bytes":1048576,"max_object_bytes":65536,"default_ttl_seconds":60,"max_ttl_seconds":120}},"expected_revision":0}' >/dev/null
 cached_draft=$(mgmt flux-drafts/native-cached -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-cached","name":"Native cached CDN","type":"cdn","runtime":"embedded","enabled":true,"resourceRefs":["native-proxy-origin","native-whole-cache"],"settings":{"sources":[{"kind":"remote","resource_id":"native-proxy-origin"}],"cache_policy_id":"native-whole-cache"}},"base_revision":0,"expected_token":""}')
