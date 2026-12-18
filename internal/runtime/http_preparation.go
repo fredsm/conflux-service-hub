@@ -15,6 +15,7 @@ type HTTPDependencyResolver func(context.Context, flux.Definition) (int64, error
 type PreparedHTTP struct {
 	Settings         flux.HTTPSettings
 	UpstreamRevision int64
+	Pipelines        PreparedPipelines
 }
 
 func (l *Library) RegisterHTTPPreparation(resolver HTTPDependencyResolver) error {
@@ -36,6 +37,10 @@ func (l *Library) PrepareHTTP(ctx context.Context, d flux.Definition) (PreparedH
 	if err != nil {
 		return PreparedHTTP{}, err
 	}
+	pipelines, err := l.preparePipelines(ctx, d)
+	if err != nil {
+		return PreparedHTTP{}, err
+	}
 	l.mu.RLock()
 	resolver := l.httpResolver
 	l.mu.RUnlock()
@@ -49,7 +54,7 @@ func (l *Library) PrepareHTTP(ctx context.Context, d flux.Definition) (PreparedH
 	if revision < 1 {
 		return PreparedHTTP{}, errors.New("invalid upstream revision")
 	}
-	return PreparedHTTP{Settings: settings, UpstreamRevision: revision}, nil
+	return PreparedHTTP{Settings: settings, UpstreamRevision: revision, Pipelines: pipelines}, nil
 }
 
 // HTTPFactory receives only validated, scoped settings. A factory must not

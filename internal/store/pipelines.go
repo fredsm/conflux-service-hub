@@ -216,7 +216,7 @@ func (s *Store) ListPipelines(ctx context.Context, after string, limit int) ([]P
 }
 
 // Validate only explicit revision pins. Legacy unversioned references remain
-// readable, but the existing runtime still rejects all pipeline attachments.
+// readable, but executable adapters require exact published revision pins.
 func validatePipelineBindings(ctx context.Context, q queryer, d flux.Definition) error {
 	for _, b := range []struct {
 		id  string
@@ -234,7 +234,7 @@ func validatePipelineBindings(ctx context.Context, q queryer, d flux.Definition)
 			return err
 		}
 		p, err := processing.Compile(r.Definition)
-		if err != nil || !p.Allows(b.dir) {
+		if err != nil || (!p.Allows(b.dir) && !(flux.IsDirectType(d.Type) && b.dir == processing.Request && p.Allows(processing.Direct))) {
 			return processing.ErrDefinition
 		}
 	}

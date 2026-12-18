@@ -9,6 +9,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
+	"github.com/fredsm/conflux-service-hub/internal/processing"
 	"github.com/fredsm/conflux-service-hub/internal/security"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
@@ -43,7 +44,7 @@ func (h *HumanAuth) fluxError(w http.ResponseWriter, r *http.Request, e error, a
 	switch {
 	case errors.Is(e, store.ErrConflict):
 		writeError(w, r, 409, "revision_conflict")
-	case errors.Is(e, flux.ErrHTTPSettings) || errors.Is(e, connectivity.ErrReference) || errors.Is(e, store.ErrVaultInvalid):
+	case errors.Is(e, flux.ErrHTTPSettings) || errors.Is(e, connectivity.ErrReference) || errors.Is(e, store.ErrVaultInvalid) || errors.Is(e, processing.ErrDefinition):
 		writeError(w, r, 400, "invalid_flux_definition")
 	case errors.Is(e, orchestrator.ErrInvalidFlux):
 		writeError(w, r, 400, "flux_not_activatable")
@@ -64,6 +65,8 @@ func (h *HumanAuth) fluxError(w http.ResponseWriter, r *http.Request, e error, a
 // settings are still redacted. Never return secret values.
 func safeDefinition(d flux.Definition) flux.Definition {
 	if s, e := flux.HTTPSettingsFor(d); e == nil {
+		d.Settings, _ = json.Marshal(s)
+	} else if s, e := flux.DirectSettingsFor(d); e == nil {
 		d.Settings, _ = json.Marshal(s)
 	} else {
 		d.Settings = nil
@@ -312,7 +315,7 @@ func (h *HumanAuth) fluxHTTPMetrics(w http.ResponseWriter, r *http.Request) {
 		h.fluxError(w, r, e, "flux.metrics", rec)
 		return
 	}
-	if !flux.IsHTTPType(rec.Definition.Type) {
+	if !flux.IsHTTPType(rec.Definition.Type) && !flux.IsDirectType(rec.Definition.Type) {
 		writeError(w, r, 400, "not_http_flux")
 		return
 	}

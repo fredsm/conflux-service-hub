@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
+	"github.com/fredsm/conflux-service-hub/internal/processing"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 )
 
@@ -22,13 +23,15 @@ import (
 // resolves the registered origin and rechecks the exact desired revision.
 type Outbound func(context.Context, string, uint64, string, *http.Request) (*http.Response, error)
 type Proxy struct {
-	id       string
-	relay    bool
-	settings flux.HTTPSettings
-	do       Outbound
-	running  atomic.Bool
-	slots    chan struct{}
-	metrics  httpCounters
+	id        string
+	relay     bool
+	settings  flux.HTTPSettings
+	do        Outbound
+	running   atomic.Bool
+	slots     chan struct{}
+	metrics   httpCounters
+	pipelines runtime.PreparedPipelines
+	engine    *processing.Engine
 }
 
 // Buffered mode retains the conservative Stage 5D-F safety ceilings.
@@ -40,6 +43,20 @@ func NewProxy(id string, s flux.HTTPSettings, do Outbound) (*Proxy, error) {
 		return nil, errors.New("invalid proxy configuration")
 	}
 	return &Proxy{id: id, settings: s, do: do, slots: make(chan struct{}, s.MaxConcurrentRequests), metrics: httpCounters{started: time.Now().UTC()}}, nil
+}
+
+func NewPreparedProxy(id string, p runtime.PreparedHTTP, do Outbound, engine *processing.Engine, relay bool) (*Proxy, error) {
+	proxy, err := NewProxy(id, p.Settings, do)
+	if err != nil {
+		return nil, err
+	}
+	if (p.Pipelines.Request != nil || p.Pipelines.Response != nil) && (engine == nil || p.Settings.Streaming) {
+		return nil, processing.ErrDefinition
+	}
+	proxy.relay = relay
+	proxy.pipelines = p.Pipelines
+	proxy.engine = engine
+	return proxy, nil
 }
 
 // ManagesHTTPBodyLimits marks this trusted adapter as owning ingress limits.
@@ -112,6 +129,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject(400, "invalid_query")
 		return
 	}
+	if p.pipelines.Response != nil {
+		for _, h := range []string{"Range", "If-Range", "If-None-Match", "If-Modified-Since"} {
+			if len(r.Header.Values(h)) != 0 {
+				reject(400, "processing_range_unsupported")
+				return
+			}
+		}
+	}
 	select {
 	case p.slots <- struct{}{}:
 		p.metrics.acquire()
@@ -146,6 +171,18 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		limit = min(bufferedRequestCap, limit)
 		maxResponse = min(bufferedResponseCap, maxResponse)
 	}
+	requestOutputLimit := limit
+	responseOutputLimit := maxResponse
+	limit = planInputCap(limit, p.pipelines.Request)
+	maxResponse = planInputCap(maxResponse, p.pipelines.Response)
+	if p.hasPipelines() {
+		release, e := p.engine.ReserveIO(ioReservation(limit, maxResponse, p.pipelines))
+		if e != nil {
+			reject(429, "flux_busy")
+			return
+		}
+		defer release()
+	}
 	requestIdle := time.Duration(p.settings.RequestIdleSeconds) * time.Second
 	responseIdle := time.Duration(p.settings.ResponseIdleSeconds) * time.Second
 	rejectBody := func(status int, code string) {
@@ -161,6 +198,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rejectBody(413, "request_too_large")
 		return
 	}
+	var buffered []byte
 	var reader io.ReadCloser = http.NoBody
 	length := int64(0)
 	var upload *uploadBody
@@ -187,6 +225,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				rejectBody(400, "invalid_framing")
 				return
 			}
+			buffered = body
 			if len(body) > 0 {
 				reader = io.NopCloser(bytes.NewReader(body))
 				length = int64(len(body))
@@ -208,6 +247,35 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Content-Encoding") != "" && reqHeaders.Get("Content-Encoding") == "" {
 		rejectBody(400, "unsupported_content_encoding")
 		return
+	}
+	if p.pipelines.Request != nil {
+		if !pipelineMedia(r.Header, p.pipelines.Request.Format()) {
+			rejectBody(415, "unsupported_processing_media")
+			return
+		}
+		transformed, e := p.engine.Execute(ctx, p.pipelines.Request, processing.Request, buffered)
+		if e != nil {
+			status, code := pipelineError(e, false)
+			rejectBody(status, code)
+			return
+		}
+		if int64(len(transformed)) > requestOutputLimit {
+			clear(transformed)
+			rejectBody(413, "request_too_large")
+			return
+		}
+		// Buffered request content is owned by the transport after dispatch;
+		// do not mutate its backing slice while an asynchronous read may finish.
+		length = int64(len(transformed))
+		reader = http.NoBody
+		if length > 0 {
+			reader = io.NopCloser(bytes.NewReader(transformed))
+		}
+		clearRepresentation(reqHeaders)
+		reqHeaders.Set("Content-Type", p.pipelines.Request.OutputMediaType())
+	}
+	if p.pipelines.Response != nil {
+		reqHeaders.Set("Accept-Encoding", "identity")
 	}
 	out := &http.Request{Method: r.Method, URL: &url.URL{Path: target, RawQuery: query}, Header: reqHeaders, Body: reader, ContentLength: length}
 	// A custom GetBody is intentionally absent, and the secure transport does
@@ -296,6 +364,51 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			headers.Set("Location", target)
 		}
 	}
+	var processed []byte
+	if p.pipelines.Response != nil {
+		if resp.StatusCode == 206 {
+			reject(502, "processing_range_unsupported")
+			return
+		}
+		if !noBody {
+			if !pipelineMedia(resp.Header, p.pipelines.Response.Format()) || len(resp.Trailer) != 0 {
+				reject(502, "unsupported_processing_media")
+				return
+			}
+			raw, e := collectResponse(ctx, cancel, resp.Body, maxResponse, resp.ContentLength, responseIdle)
+			if e != nil {
+				status, code := processingResponseReadError(e, ctx)
+				reject(status, code)
+				return
+			}
+			if len(resp.Trailer) != 0 {
+				clear(raw)
+				reject(502, "invalid_upstream_response")
+				return
+			}
+			processed, e = p.engine.Execute(ctx, p.pipelines.Response, processing.Response, raw)
+			clear(raw)
+			if e != nil {
+				status, code := pipelineError(e, true)
+				reject(status, code)
+				return
+			}
+			if int64(len(processed)) > responseOutputLimit {
+				clear(processed)
+				reject(502, "upstream_response_too_large")
+				return
+			}
+			defer clear(processed)
+		}
+		if ctx.Err() != nil {
+			reject(504, "upstream_timeout")
+			return
+		}
+		clearRepresentation(headers)
+		if !noBody || r.Method == "HEAD" {
+			headers.Set("Content-Type", p.pipelines.Response.OutputMediaType())
+		}
+	}
 	for k, v := range headers {
 		for _, value := range v {
 			w.Header().Add(k, value)
@@ -304,7 +417,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// A gateway serving authenticated clients must not be cached by default.
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if resp.ContentLength >= 0 && resp.StatusCode != 204 && resp.StatusCode != 205 {
+	if p.pipelines.Response != nil && !noBody {
+		w.Header().Set("Content-Length", strconv.Itoa(len(processed)))
+	} else if p.pipelines.Response == nil && resp.ContentLength >= 0 && resp.StatusCode != 204 && resp.StatusCode != 205 {
 		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
 	}
 	if err := rc.SetWriteDeadline(nextDeadline(ctx, responseIdle)); err != nil && !errors.Is(err, http.ErrNotSupported) {
@@ -314,6 +429,22 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(resp.StatusCode)
 	obs.status = resp.StatusCode
 	if noBody {
+		obs.complete()
+		return
+	}
+	if p.pipelines.Response != nil {
+		n, e := w.Write(processed)
+		if n > 0 {
+			p.metrics.responseBytes.Add(uint64(n))
+		}
+		if e != nil || n != len(processed) {
+			obs.abort(e, ctx)
+			panic(http.ErrAbortHandler)
+		}
+		if e = rc.Flush(); e != nil && !errors.Is(e, http.ErrNotSupported) {
+			obs.abort(e, ctx)
+			panic(http.ErrAbortHandler)
+		}
 		obs.complete()
 		return
 	}

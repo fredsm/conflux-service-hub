@@ -51,3 +51,5 @@ Stage 5M–5O: [revision-scoped HTTP activity, typed management console and acce
 Stage 6A–6C: [pipeline contracts, schema-12 registry and bounded execution engine](stage-6-foundation.md). No new data-plane capability is enabled. Stage 6D–6F adds mapping and validation; 6G–6I HTTP and direct processing; 6J–6L cryptographic foundation; 6M–6O crypto integration and management contracts; 6P–6R console and acceptance.
 
 Stage 6D–6F: [structured mapping, validation, conditional steps, content conversion](stage-6-mapping.md) on schema 12. The internal library is available for testing; production pipeline traffic and direct processing remain 6G–6I.
+
+Stage 6G–6I: [HTTP request/response pipeline execution and local direct/transform Fluxes](stage-6-http-processing.md) on schema 12. Cryptography remains Stage 6J–6M; full pipeline management follows 6O–6P.

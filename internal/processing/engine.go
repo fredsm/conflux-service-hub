@@ -16,9 +16,10 @@ const MaxMemoryBudget = 256 << 20
 // the reservation covers the engine's working copy and potential output.
 // Later allocating operations must account for their own working memory.
 type Engine struct {
-	mu       sync.Mutex
-	budget   int
-	reserved int
+	mu         sync.Mutex
+	budget     int
+	reserved   int
+	ioReserved int
 }
 
 func NewEngine(budget int) (*Engine, error) {
@@ -159,4 +160,21 @@ func (e *Engine) Execute(ctx context.Context, p *Plan, direction Direction, inpu
 	}
 	success = true
 	return data, nil
+}
+
+// ReserveIO bounds transport-owned buffers separately from execution scratch.
+// Callers hold this reservation until the request's buffers are no longer used.
+func (e *Engine) ReserveIO(n int) (func(), error) {
+	if n < 0 {
+		return nil, ErrLimit
+	}
+	e.mu.Lock()
+	if n > e.budget-e.ioReserved {
+		e.mu.Unlock()
+		return nil, ErrBusy
+	}
+	e.ioReserved += n
+	e.mu.Unlock()
+	var once sync.Once
+	return func() { once.Do(func() { e.mu.Lock(); e.ioReserved -= n; e.mu.Unlock() }) }, nil
 }

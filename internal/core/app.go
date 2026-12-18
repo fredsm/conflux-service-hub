@@ -4,17 +4,17 @@ package core
 import (
 	"context"
 	"errors"
-	"github.com/fredsm/conflux-service-hub/internal/dataplane"
-	"github.com/fredsm/conflux-service-hub/internal/flux"
-	"github.com/fredsm/conflux-service-hub/internal/httpflux"
- "github.com/fredsm/conflux-service-hub/internal/processing"
-	"github.com/fredsm/conflux-service-hub/internal/vault"
 	"net/netip"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/dataplane"
+	"github.com/fredsm/conflux-service-hub/internal/flux"
+	"github.com/fredsm/conflux-service-hub/internal/httpflux"
 	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
+	"github.com/fredsm/conflux-service-hub/internal/processing"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/store"
+	"github.com/fredsm/conflux-service-hub/internal/vault"
 )
 
 type App struct {
@@ -23,7 +23,7 @@ type App struct {
 	Library      *runtime.Library
 	Orchestrator *orchestrator.Manager
 	Plane        *dataplane.Manager
- Processing *processing.Engine
+	Processing   *processing.Engine
 }
 
 func Open(ctx context.Context, databasePath string) (*App, error) {
@@ -55,6 +55,21 @@ func OpenWithVaultAndProtected(ctx context.Context, databasePath, keyDir string,
 		s.Close()
 		return nil, err
 	}
+	engine, err := processing.NewEngine(processing.DefaultMemoryBudget)
+	if err != nil {
+		_ = s.Close()
+		return nil, err
+	}
+	if err = l.RegisterPipelinePreparation(func(ctx context.Context, id string, revision uint64) (*processing.Plan, error) {
+		r, err := s.PipelineRevision(ctx, id, revision)
+		if err != nil {
+			return nil, err
+		}
+		return processing.Compile(r.Definition)
+	}); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
 	m := orchestrator.New(s, l)
 	plane, err := dataplane.New(v, m, m.Events, binds)
 	if err != nil {
@@ -62,20 +77,27 @@ func OpenWithVaultAndProtected(ctx context.Context, databasePath, keyDir string,
 		return nil, err
 	}
 	if err = l.RegisterHTTPProxy(func(d flux.Definition, p runtime.PreparedHTTP) (runtime.Instance, error) {
-		return httpflux.NewProxy(d.ID, p.Settings, plane.DoFluxUpstream)
+		return httpflux.NewPreparedProxy(d.ID, p, plane.DoFluxUpstream, engine, false)
 	}); err != nil {
 		s.Close()
 		return nil, err
 	}
 	if err = l.RegisterAPIRelay(func(d flux.Definition, p runtime.PreparedHTTP) (runtime.Instance, error) {
-		return httpflux.NewRelay(d.ID, p.Settings, plane.DoFluxUpstream)
+		return httpflux.NewPreparedProxy(d.ID, p, plane.DoFluxUpstream, engine, true)
 	}); err != nil {
 		s.Close()
 		return nil, err
 	}
-	engine, err := processing.NewEngine(processing.DefaultMemoryBudget)
- if err != nil { _ = plane.Close(ctx); _ = s.Close(); return nil, err }
- a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane, Processing:engine}
+	for _, kind := range []string{flux.DirectHandlerType, flux.TransformType} {
+		if err = l.RegisterDirect(kind, func(d flux.Definition, p runtime.PreparedDirect) (runtime.Instance, error) {
+			return httpflux.NewDirect(d.ID, p, engine)
+		}); err != nil {
+			_ = plane.Close(ctx)
+			_ = s.Close()
+			return nil, err
+		}
+	}
+	a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane, Processing: engine}
 	if err := m.Restore(ctx); err != nil {
 		_ = a.Close()
 		return nil, err

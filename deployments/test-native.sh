@@ -165,7 +165,7 @@ curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Con
 test "$(curl --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$relay_token\"}" -o /dev/null -w '%{http_code}' "$base/management/v1/flux-drafts/relay-draft/activate")" = 200
 test "$(curl --silent --cacert "$cert" -b "$jar" -o /dev/null -w '%{http_code}' "$base/management/v1/fluxes/relay-draft")" = 200
 # Stage 5D-F: the native binary exposes the implemented HTTP capabilities.
-curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/library" | python3 -c 'import json,sys;d={v["id"]:v["available"] for v in json.load(sys.stdin)};assert d["http-proxy"] and d["api-relay"],d'
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/library" | python3 -c 'import json,sys;d={v["id"]:v["available"] for v in json.load(sys.stdin)};assert d["http-proxy"] and d["api-relay"] and d["direct-handler"] and d["transform"],d'
 mkdir "$work/proxy-content"
 printf '%s' 'native-proxy-content' > "$work/proxy-content/proxy-test.txt"
 dd if=/dev/zero of="$work/proxy-content/proxy-large.bin" bs=1048576 count=2 2>/dev/null
@@ -180,9 +180,9 @@ curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Con
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-proxy-route","name":"Native proxy route","kind":"route","route":{"listener_id":"native-edge","host":"edge.internal","path_prefix":"/proxy","flux_id":"native-proxy","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-proxy-route" >/dev/null
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"id":"native-proxy-client","name":"Native proxy client"}' "$base/management/v1/clients" >/dev/null
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PATCH -d '{"enabled":true}' "$base/management/v1/clients/native-proxy-client" >/dev/null
-proxy_cred=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"label":"native","scopes":[{"resource":"flux:native-proxy","action":"read"},{"resource":"flux:relay-draft","action":"read"}]}' "$base/management/v1/clients/native-proxy-client/credentials")
+proxy_cred=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"label":"native","scopes":[{"resource":"flux:native-proxy","action":"read"},{"resource":"flux:relay-draft","action":"read"},{"resource":"flux:native-direct","action":"read"}]}' "$base/management/v1/clients/native-proxy-client/credentials")
 native_proxy_token=$(printf '%s' "$proxy_cred" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
-curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"client_id":"native-proxy-client","enabled":true,"expected_revision":0,"name":"Native proxy access","rules":[{"effect":"allow","resource":"flux:native-proxy","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:relay-draft","action":"read","methods":["GET"]}]}' "$base/management/v1/policies/native-proxy-policy" >/dev/null
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"client_id":"native-proxy-client","enabled":true,"expected_revision":0,"name":"Native proxy access","rules":[{"effect":"allow","resource":"flux:native-proxy","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:relay-draft","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:native-direct","action":"read","methods":["GET"]}]}' "$base/management/v1/policies/native-proxy-policy" >/dev/null
 native_proxy_get() {
   curl --fail --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "https://edge.internal:19443/proxy/proxy-test.txt"
 }
@@ -194,6 +194,17 @@ cmp "$work/proxy-content/proxy-large.bin" "$work/proxy-download.bin"
 # Both HTTP adapters share the actual admitted listener and scoped egress.
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-relay-route","name":"Native relay route","kind":"route","route":{"listener_id":"native-edge","host":"edge.internal","path_prefix":"/relay","flux_id":"relay-draft","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-relay-route" >/dev/null
 test "$(curl --fail --silent --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "https://edge.internal:19443/relay/ignored?ignored=yes")" = native-proxy-content
+# Stage 6I: local processing has no upstream and retains the same secured ingress.
+direct_draft=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-direct","name":"Native direct","type":"direct-handler","runtime":"embedded","enabled":true,"settings":{"mode":"static","methods":["GET"],"static_format":"json","static_body":"{\"ok\":true}"}},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/native-direct")
+direct_token=$(printf '%s' "$direct_draft" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$direct_token\"}" "$base/management/v1/flux-drafts/native-direct/validate" | python3 -c 'import json,sys;assert json.load(sys.stdin)["valid"]'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$direct_token\"}" "$base/management/v1/flux-drafts/native-direct/activate" | grep '"activation":"applied"'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-direct-route","name":"Native direct route","kind":"route","route":{"listener_id":"native-edge","host":"edge.internal","path_prefix":"/local","flux_id":"native-direct","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-direct-route" >/dev/null
+native_direct_get() {
+ curl --fail --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "https://edge.internal:19443/local"
+}
+test "$(service_code /local)" = 401
+test "$(native_direct_get)" = '{"ok":true}'
 # Stage 5M-O: observed HTTP activity is authenticated and revision scoped.
 test "$(curl --silent --cacert "$cert" -o /dev/null -w '%{http_code}' "$base/management/v1/fluxes/native-proxy/http-metrics")" = 401
 # HTTP clients may finish reading before the handler publishes its final counters.
@@ -222,6 +233,7 @@ curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivit
 service_status
 test "$(service_code /maps)" = 401
 test "$(native_proxy_get)" = native-proxy-content
+test "$(native_direct_get)" = '{"ok":true}'
 kill "$proxy_pid"
 wait "$proxy_pid" || true
 proxy_pid=

@@ -139,3 +139,21 @@ func TestDefinitionValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTransportBudgetRelease(t *testing.T) {
+	e, _ := NewEngine(64)
+	release, err := e.ReserveIO(64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = e.ReserveIO(1); !errors.Is(err, ErrBusy) {
+		t.Fatal(err)
+	}
+	release()
+	release()
+	again, err := e.ReserveIO(64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again()
+}

@@ -75,3 +75,5 @@ Stage 5M–5O completes [HTTP activity, typed Proxy/Relay configuration and acce
 Stage 6A–6C adds [typed processing contracts, immutable pipeline revisions and bounded execution](docs/stage-6-foundation.md) on schema 12. Pipeline traffic integration, mapping and cryptography remain subsequent checkpoints.
 
 Stage 6D–6F adds [bounded JSON mapping, validation, conditions and content conversion](docs/stage-6-mapping.md) on schema 12. HTTP integration remains disabled until the next checkpoint.
+
+Stage 6G–6I adds [pinned HTTP processing and direct/transform Fluxes](docs/stage-6-http-processing.md) on schema 12. Streaming remains unchanged without pipelines; cryptographic capabilities are not yet enabled.

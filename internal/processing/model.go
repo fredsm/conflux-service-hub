@@ -296,3 +296,24 @@ func (p *Plan) OutputFormat() Format    { return p.outputFormat }
 func (p *Plan) Duration() time.Duration {
 	return time.Duration(p.limits.DurationMillis) * time.Millisecond
 }
+
+func (p *Plan) InputLimit() int  { return min(p.limits.InputBytes, p.limits.IntermediateBytes) }
+func (p *Plan) OutputLimit() int { return p.limits.OutputBytes }
+func (p *Plan) OutputMediaType() string {
+	media := "application/octet-stream"
+	switch p.outputFormat {
+	case JSON:
+		media = "application/json"
+	case Text:
+		media = "text/plain; charset=utf-8"
+	}
+	for i := len(p.steps) - 1; i >= 0; i-- {
+		if c := p.steps[i].Conversion; c != nil {
+			if c.Encoding == "json-to-form" {
+				return "application/x-www-form-urlencoded"
+			}
+			break
+		}
+	}
+	return media
+}

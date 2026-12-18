@@ -59,7 +59,7 @@ func HTTPSettingsFor(d Definition) (HTTPSettings, error) {
 		MaxConcurrentRequests: 16,
 	}
 	if !IsHTTPType(d.Type) || d.Validate() != nil || d.Runtime != Embedded ||
-		d.PolicyRef != "" || d.RequestPipeline != "" || d.ResponsePipeline != "" ||
+		d.PolicyRef != "" || !PinnedPipelines(d) ||
 		len(d.Settings) == 0 || len(d.Settings) > 16<<10 {
 		return s, ErrHTTPSettings
 	}
@@ -165,6 +165,9 @@ func HTTPSettingsFor(d Definition) (HTTPSettings, error) {
 	default:
 		return s, ErrHTTPSettings
 	}
+	if s.Streaming && (d.RequestPipeline != "" || d.ResponsePipeline != "") {
+		return s, ErrHTTPSettings
+	}
 	if s.MaxRequestBytes < 1 || s.MaxRequestBytes > 1<<40 || s.MaxResponseBytes < 1 || s.MaxResponseBytes > 1<<40 ||
 		s.ConnectTimeoutSeconds < 1 || s.ConnectTimeoutSeconds > 60 ||
 		s.ResponseHeaderTimeoutSeconds < 1 || s.ResponseHeaderTimeoutSeconds > 300 ||
@@ -225,8 +228,8 @@ func authHeader(name string) bool {
 }
 
 // ValidateManagedSettings preserves the historical empty-settings draft
-// contract for unavailable capabilities; only the two typed HTTP types may
-// carry non-empty settings. Legacy opaque definitions remain readable.
+// contract for unavailable capabilities; typed HTTP and direct services may
+// carry validated non-empty settings. Legacy opaque definitions remain readable.
 func ValidateManagedSettings(d Definition) error {
 	if len(d.Settings) == 0 {
 		return nil
@@ -237,6 +240,10 @@ func ValidateManagedSettings(d Definition) error {
 	}
 	if IsHTTPType(d.Type) {
 		_, err := HTTPSettingsFor(d)
+		return err
+	}
+	if IsDirectType(d.Type) {
+		_, err := DirectSettingsFor(d)
 		return err
 	}
 	return ErrHTTPSettings
