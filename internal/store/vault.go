@@ -207,7 +207,7 @@ func(v *Vault) Resolve(ctx context.Context,p security.Principal,ref string,now t
  if p.Kind!=security.Flux||!vault.ValidID(p.ID){return nil,ErrDenied}
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return nil,e};defer tx.Rollback()
  r,e:=validateVaultReference(ctx,tx,p.ID,ref,now);if e!=nil{return nil,e}
- if vault.IsPayloadKeyType(r.Type){return nil,ErrDenied}
+ if vault.IsPayloadKeyType(r.Type)||r.Type=="ssh-host-key"{return nil,ErrDenied}
  var body []byte;var d flux.Definition
  if e=tx.QueryRowContext(ctx,"SELECT definition FROM fluxes WHERE id=?",p.ID).Scan(&body);e!=nil{return nil,ErrDenied}
  if json.Unmarshal(body,&d)!=nil||d.ID!=p.ID||!d.Enabled||!slices.Contains(d.SecretRefs,ref){return nil,ErrDenied}

@@ -266,7 +266,7 @@ func (h *HumanAuth) draftValidate(w http.ResponseWriter, r *http.Request) {
 		available:=false
 		if err==nil {
 			code="capability_unavailable"
-			if d.Definition.Type==flux.FileServiceType {
+			if d.Definition.Type==flux.FileServiceType||d.Definition.Type==flux.SFTPType {
 				candidate:=d.Definition;candidate.Enabled=true
 				available=h.orchestrator.ValidateManaged(r.Context(),candidate)==nil
 				if available{code="configuration_valid"}

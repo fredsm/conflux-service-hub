@@ -56,6 +56,7 @@ func run() error {
 	cert:=flag.String("tls-cert",os.Getenv("CONFLUX_TLS_CERT"),"management TLS certificate")
 	key:=flag.String("tls-key",os.Getenv("CONFLUX_TLS_KEY"),"management TLS private key")
 	database:=flag.String("database",startup.Env(startup.DatabaseEnv,"data/conflux.db"),"local SQLite database path")
+ sftpBinds:=flag.String("sftp-binds",os.Getenv("CONFLUX_SFTP_BINDS"),"comma-separated exact deployment-approved SFTP IP:port addresses (default none)")
  fileServices:=flag.Bool("enable-file-services",os.Getenv("CONFLUX_ENABLE_FILE_SERVICES")=="true","enable HTTPS File Service runtime (default false)")
  writableRoots:=flag.String("writable-storage-roots",os.Getenv("CONFLUX_WRITABLE_STORAGE_ROOTS"),"comma-separated explicitly writable subset of storage roots")
  storageRoots:=flag.String("storage-roots",os.Getenv("CONFLUX_STORAGE_ROOTS"),"comma-separated exact operator-approved CDN storage roots (default: none)")
@@ -100,7 +101,9 @@ func run() error {
  if *storageRoots!=""{for _,root:=range strings.Split(*storageRoots,","){approved=append(approved,strings.TrimSpace(root))}}
  if *writableRoots!=""{for _,root:=range strings.Split(*writableRoots,","){writable=append(writable,strings.TrimSpace(root))}}
  for _,p:=range []string{*cert,*key}{if p!=""{absolute,e:=filepath.Abs(p);if e!=nil{cancelStartup();return e};excluded=append(excluded,absolute)}}
- app,err:=core.OpenWithFileServices(startup,*database,*keyDir,protected,approved,excluded,*fileServices,writable);cancelStartup();if err!=nil{return err}
+ var sshAddresses []netip.AddrPort
+ if *sftpBinds!=""{for _,value:=range strings.Split(*sftpBinds,","){addr,e:=netip.ParseAddrPort(strings.TrimSpace(value));if e!=nil{cancelStartup();return errors.New("invalid SFTP bind")};sshAddresses=append(sshAddresses,addr)}}
+ app,err:=core.OpenWithSFTP(startup,*database,*keyDir,protected,approved,excluded,*fileServices,writable,sshAddresses);cancelStartup();if err!=nil{return err}
 	defer app.Close()
 	human,err:=management.NewHumanAuth(app.Store,*minimum);if err!=nil{return err}
 	human.AttachVault(app.Vault)

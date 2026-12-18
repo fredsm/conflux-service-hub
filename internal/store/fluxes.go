@@ -52,7 +52,7 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 	}
 	// Only a trusted runtime owner can enable the HTTPS implementation.
 	if flux.IsFileServiceType(d.Type) && d.Enabled {
-		if d.Type!=flux.FileServiceType||!s.httpsFiles.Load(){return FluxRecord{},flux.ErrFileSettings}
+		if !(d.Type==flux.FileServiceType&&s.httpsFiles.Load()||d.Type==flux.SFTPType&&s.sftpFiles.Load()){return FluxRecord{},flux.ErrFileSettings}
 		if _,e:=flux.FileSettingsFor(d);e!=nil{return FluxRecord{},e}
 	}
 	if _, err := validateFileDraft(ctx, tx, d); err != nil { return FluxRecord{}, err }

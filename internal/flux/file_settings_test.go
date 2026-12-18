@@ -29,6 +29,10 @@ func TestFileSettingsContracts(t *testing.T) {
 		bad := d; bad.Type = kind
 		if _,err := FileSettingsFor(bad); err == nil { t.Fatal("unexpected protocol resume") }
 		bad.Settings = json.RawMessage(`{"share_id":"share","operations":["read","list"]}`)
+		if kind==SFTPType{
+			bad.SecretRefs=[]string{"vault://host"}
+			bad.Settings=json.RawMessage(`{"share_id":"share","operations":["read","list"],"bind":"127.0.0.1:2222","host_key_ref":"vault://host","host_key_version":1}`)
+		}
 		if _,err := FileSettingsFor(bad); err != nil { t.Fatal(err) }
 	}
 }

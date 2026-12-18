@@ -3,6 +3,8 @@ package flux
 import (
 	"encoding/json"
 	"errors"
+	"net/netip"
+	"github.com/fredsm/conflux-service-hub/internal/vault"
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 )
@@ -36,12 +38,15 @@ type FileSettings struct {
 	MaxDurationSeconds int `json:"max_duration_seconds"`
 	IdleSeconds int `json:"idle_seconds"`
 	ResumeRetentionSeconds int `json:"resume_retention_seconds"`
+	Bind string `json:"bind,omitempty"`
+	HostKeyRef string `json:"host_key_ref,omitempty"`
+	HostKeyVersion int64 `json:"host_key_version,omitempty"`
 }
 
 func FileSettingsFor(d Definition) (FileSettings, error) {
 	s := FileSettings{MaxFileBytes: 64 << 20, MaxConcurrentTransfers: 4, MaxDurationSeconds: 3600, IdleSeconds: 60}
 	if !IsFileServiceType(d.Type) || d.Validate() != nil || d.Runtime != Embedded ||
-		d.PolicyRef != "" || len(d.SecretRefs) != 0 || d.RequestPipeline != "" || d.ResponsePipeline != "" ||
+		d.PolicyRef != "" || d.RequestPipeline != "" || d.ResponsePipeline != "" ||
 		d.RequestPipelineRevision != 0 || d.ResponsePipelineRevision != 0 ||
 		len(d.Settings) == 0 || len(d.Settings) > 16<<10 {
 		return s, ErrFileSettings
@@ -51,6 +56,7 @@ func FileSettingsFor(d Definition) (FileSettings, error) {
 		"max_file_bytes": &s.MaxFileBytes, "max_concurrent_transfers": &s.MaxConcurrentTransfers,
 		"max_duration_seconds": &s.MaxDurationSeconds, "idle_seconds": &s.IdleSeconds,
 		"resume_retention_seconds": &s.ResumeRetentionSeconds,
+		"bind": &s.Bind,"host_key_ref": &s.HostKeyRef,"host_key_version": &s.HostKeyVersion,
 	}) != nil {
 		return s, ErrFileSettings
 	}
@@ -63,6 +69,11 @@ func FileSettingsFor(d Definition) (FileSettings, error) {
 		s.ResumeRetentionSeconds < 0 || s.ResumeRetentionSeconds > 7*86400 {
 		return s, ErrFileSettings
 	}
+	if d.Type==SFTPType {
+		addr,e:=netip.ParseAddrPort(s.Bind)
+		_,refOK:=vault.ReferenceID(s.HostKeyRef)
+		if e!=nil||addr.String()!=s.Bind||addr.Port()<1024||addr.Addr().IsUnspecified()||addr.Addr().IsMulticast()||addr.Addr().Is4In6()||addr.Addr().Zone()!=""||!refOK||s.HostKeyVersion<1||len(d.SecretRefs)!=1||d.SecretRefs[0]!=s.HostKeyRef{return s,ErrFileSettings}
+	}else if len(d.SecretRefs)!=0||s.Bind!=""||s.HostKeyRef!=""||s.HostKeyVersion!=0{return s,ErrFileSettings}
 	canUpload := false
 	for _, op := range s.Operations {
 		if op == connectivity.FileCreate || op == connectivity.FileOverwrite { canUpload = true }

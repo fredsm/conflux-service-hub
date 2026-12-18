@@ -20,6 +20,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/processing"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/storage"
+	"github.com/fredsm/conflux-service-hub/internal/sftpflux"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/transfer"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
@@ -59,7 +60,13 @@ func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, prot
 // OpenWithFileServices is a deployment-only opt-in. Existing read-only
 // constructors and services do not acquire a spool or write capability.
 func OpenWithFileServices(ctx context.Context,databasePath,keyDir string,protected []netip.AddrPort,approved,extraProtected []string,enabled bool,writable []string)(*App,error){
-	if !enabled&&len(writable)>0{return nil,storage.ErrDenied}
+	return OpenWithSFTP(ctx,databasePath,keyDir,protected,approved,extraProtected,enabled,writable,nil)
+}
+
+// SFTP binds are explicit deployment reservations, never provided solely by
+// a management draft. Shared file services must be enabled.
+func OpenWithSFTP(ctx context.Context,databasePath,keyDir string,protected []netip.AddrPort,approved,extraProtected []string,enabled bool,writable []string,sftpBinds []netip.AddrPort)(*App,error){
+	if !enabled&&(len(writable)>0||len(sftpBinds)>0)||len(sftpBinds)>16{return nil,storage.ErrDenied}
 	approved = append([]string(nil), approved...)
 	excluded := append([]string(nil), extraProtected...)
 	for _, p := range []string{filepath.Dir(databasePath), keyDir} {
@@ -86,6 +93,30 @@ func OpenWithFileServices(ctx context.Context,databasePath,keyDir string,protect
 	binds := append([]netip.AddrPort(nil), protected...)
 	if len(binds) == 0 {
 		binds = []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:8443"), netip.MustParseAddrPort("127.0.0.1:8444")}
+	}
+	approvedSFTP:=map[string]bool{}
+	for _,addr:=range sftpBinds{
+		if !addr.IsValid()||addr.Port()<1024||addr.Addr().IsUnspecified()||addr.Addr().IsMulticast()||addr.Addr().Zone()!=""||addr.Addr().Is4In6(){s.Close();return nil,storage.ErrDenied}
+		for _,other:=range binds{
+			if connectivity.BindConflict(connectivity.Listener{Address:addr.String()},connectivity.Listener{Address:other.String()}){s.Close();return nil,storage.ErrConflict}
+		}
+		binds=append(binds,addr);approvedSFTP[addr.String()]=true
+	}
+	// Never silently displace a preexisting HTTP(S) listener.
+	if len(sftpBinds)>0 {
+		after:=""
+		for {
+			rows,e:=s.ListConnectivity(ctx,after,100);if e!=nil{s.Close();return nil,e}
+			if len(rows)==0{break}
+			for _,row:=range rows{
+				if row.Definition.Listener!=nil {
+					for _,addr:=range sftpBinds{
+						if connectivity.BindConflict(*row.Definition.Listener,connectivity.Listener{Address:addr.String()}){s.Close();return nil,storage.ErrConflict}
+					}
+				}
+				after=row.Definition.ID
+			}
+		}
 	}
 	if err = l.RegisterHTTPPreparation(func(ctx context.Context, d flux.Definition) (int64, error) {
 		return v.PrepareHTTPDependencies(ctx, d, binds, time.Now())
@@ -219,7 +250,7 @@ func OpenWithFileServices(ctx context.Context,databasePath,keyDir string,protect
 		tr,e:=transfer.New(ctx,s,storageService,filepath.Join(filepath.Dir(databasePath),"file-transfers"))
 		if e!=nil{_ = a.Close();return nil,e}
 		a.Transfers=tr
-		e=l.RegisterFile(func(ctx context.Context,d flux.Definition)(runtime.FilePins,error){
+		resolveFiles:=func(ctx context.Context,d flux.Definition)(runtime.FilePins,error){
 			settings,e:=flux.FileSettingsFor(d);if e!=nil{return runtime.FilePins{},e}
 			if slices.Contains(settings.Operations,connectivity.FileCopy){return runtime.FilePins{},storage.ErrUnsupported}
 			pins,e:=s.ValidateFileConfiguration(ctx,d);if e!=nil{return runtime.FilePins{},e}
@@ -229,9 +260,18 @@ func OpenWithFileServices(ctx context.Context,databasePath,keyDir string,protect
 			e=storageService.ValidateFilePreparation(storage.Resource{ID:root.Definition.ID,Revision:root.Revision,Definition:*root.Definition.Storage},storage.ShareResource{ID:share.Definition.ID,Revision:share.Revision,Definition:*share.Definition.FileShare})
 			if e!=nil{return runtime.FilePins{},e}
 			return runtime.FilePins{ShareID:pins.ShareID,ShareRevision:pins.ShareRevision,StorageID:pins.StorageID,StorageRevision:pins.StorageRevision},nil
-		},func(d flux.Definition,p runtime.PreparedFile)(runtime.Instance,error){return httpflux.NewFileService(d.ID,p,tr)})
+		}
+		e=l.RegisterFile(resolveFiles,func(d flux.Definition,p runtime.PreparedFile)(runtime.Instance,error){return httpflux.NewFileService(d.ID,p,tr)})
 		if e!=nil{_ = a.Close();return nil,e}
 		s.EnableHTTPSFileServices()
+		if len(approvedSFTP)>0{
+			e=l.RegisterSFTP(func(ctx context.Context,d flux.Definition)(runtime.FilePins,error){
+				settings,e:=flux.FileSettingsFor(d);if e!=nil||!approvedSFTP[settings.Bind]{return runtime.FilePins{},storage.ErrDenied}
+				return resolveFiles(ctx,d)
+			},func(d flux.Definition,p runtime.PreparedFile)(runtime.Instance,error){return sftpflux.New(d.ID,p,s,v,tr)})
+			if e!=nil{_ = a.Close();return nil,e}
+			s.EnableSFTPFileServices()
+		}
 		sweepCtx,stop:=context.WithCancel(context.Background())
 		a.stopTransfers=stop;a.transferDone=make(chan struct{})
 		go func(){

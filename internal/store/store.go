@@ -22,6 +22,7 @@ const SchemaVersion = schema.Current
 type Store struct {
 	db *sql.DB
 	httpsFiles atomic.Bool
+	sftpFiles atomic.Bool
 }
 
 // Open initializes a local database. The parent directory must be trusted and

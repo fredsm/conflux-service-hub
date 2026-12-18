@@ -24,17 +24,27 @@ func alignSpool(f *os.File,offset int64)error{
 }
 
 func(m *Manager) Append(ctx context.Context,a Admission,id string,offset,length int64,src io.Reader)(Status,error){
+	return m.append(ctx,a,id,offset,length,src,false)
+}
+func(m *Manager) AppendSFTP(ctx context.Context,a Admission,id string,offset,length int64,src io.Reader)(Status,error){
+	if a.Actor.Protocol!="sftp"{return Status{},storage.ErrDenied}
+	return m.append(ctx,a,id,offset,length,src,true)
+}
+func(m *Manager) append(ctx context.Context,a Admission,id string,offset,length int64,src io.Reader,growing bool)(Status,error){
 	u,p,e:=m.owned(ctx,a,id);if e!=nil{return Status{},e}
 	if src==nil||length<1||length>MaxChunkBytes{return Status{},storage.ErrLimit}
 	if e=m.enter(id,a.Actor.FluxID,p.Settings.MaxConcurrentTransfers);e!=nil{return Status{},e};defer m.leave(id)
 	ctx,cancel:=timeout(ctx,p);defer cancel()
 	u,p,e=m.owned(ctx,a,id);if e!=nil{return Status{},e}
-	if u.ReceivedBytes!=offset||length>u.ExpectedBytes-offset||
+	if u.ReceivedBytes!=offset||(!growing&&length>u.ExpectedBytes-offset)||
 		(u.State!="created"&&u.State!="receiving"&&u.State!="interrupted")||
 		(u.State=="interrupted"&&!resumable(p,u)){return Status{},storage.ErrConflict}
 	_,cap,e:=m.capacity(ctx,p,u.StorageIdentity);if e!=nil{return Status{},e}
 	q,e:=m.db.FileQuota(ctx,u.Actor.ShareID);if e!=nil{return Status{},e}
 	if q.Dirty||q.ShareRevision!=u.Actor.ShareRevision||q.Identity!=u.StorageIdentity{return Status{},storage.ErrConflict}
+	if growing{
+		u,e=m.db.ExtendSFTPFileUpload(ctx,id,a.Actor,offset,length,cap,m.now());if e!=nil{return Status{},e}
+	}
 	if cap.SpoolAvailable<length||cap.StorageAvailable<u.ExpectedBytes{return Status{},storage.ErrLimit}
 	f,e:=m.spool.open(u.StagingID);if e!=nil{return Status{},e};defer f.Close()
 	if e=alignSpool(f,offset);e!=nil{return Status{},e}

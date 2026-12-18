@@ -13,6 +13,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/storage"
+	"github.com/fredsm/conflux-service-hub/internal/security"
 )
 
 const MaxPendingFileSessions = 1024
@@ -83,7 +84,13 @@ func checkFileTransferTx(ctx context.Context,tx *sql.Tx,a FileTransferActor,op s
 		query="SELECT count(*) FROM client_certificates WHERE fingerprint=? AND client_id=? AND revoked_at IS NULL AND expires_at>?"
 	case "ssh-key":
 		if a.Protocol!="sftp" { return p,ErrDenied }
-		query="SELECT count(*) FROM client_ssh_keys WHERE fingerprint=? AND client_id=? AND revoked_at IS NULL AND expires_at>?"
+		key,e:=scanSSH(tx.QueryRowContext(ctx,"SELECT "+sshColumns+" FROM client_ssh_keys WHERE fingerprint=? AND client_id=?",a.CredentialID,a.ClientID))
+		if e!=nil||key.RevokedAt!=nil||key.CreatedAt>now.Unix()||key.ExpiresAt<=now.Unix(){return p,ErrDenied}
+		req:=sftpRequest(a.FluxID,op.Operation)
+		if !security.HasScope(key.Scopes,req.Scope){return p,ErrDenied}
+		decision,e:=evaluateClientPolicies(ctx,tx,a.ClientID,req)
+		if e!=nil||!decision.Allowed{return p,ErrDenied}
+		return FileTransferPlan{Storage:storage.Resource{ID:a.StorageID,Revision:a.StorageRevision,Definition:*root.Definition.Storage},Share:storage.ShareResource{ID:a.ShareID,Revision:a.ShareRevision,Definition:*f},Settings:s},nil
 	default: return p,ErrDenied // WebDAV-specific credentials are a later adapter.
 	}
 	var n int

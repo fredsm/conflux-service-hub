@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"encoding/json"
+	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
@@ -45,6 +47,12 @@ func validateFileDraft(ctx context.Context, tx *sql.Tx, d flux.Definition) (File
 			}
 		}
 	}
+	if d.Type==flux.SFTPType&&d.Enabled{
+		r,e:=validateVaultReference(ctx,tx,d.ID,s.HostKeyRef,time.Now())
+		if e!=nil||r.Type!="ssh-host-key"||r.Version!=s.HostKeyVersion{return p,flux.ErrFileSettings}
+		rows,e:=tx.QueryContext(ctx,"SELECT definition FROM fluxes WHERE id<>?",d.ID);if e!=nil{return p,e};defer rows.Close()
+		for rows.Next(){var raw []byte;var other flux.Definition;if e=rows.Scan(&raw);e!=nil{return p,e};if json.Unmarshal(raw,&other)!=nil{return p,flux.ErrFileSettings};if other.Type==flux.SFTPType&&other.Enabled{settings,e:=flux.FileSettingsFor(other);if e!=nil||settings.Bind==s.Bind{return p,connectivity.ErrConflict}}};if e=rows.Err();e!=nil{return p,e}
+	}
 	return FileConfiguration{ShareID: share.Definition.ID, ShareRevision: share.Revision, StorageID: root.Definition.ID, StorageRevision: root.Revision}, nil
 }
 
@@ -63,3 +71,5 @@ func (s *Store) ValidateFileConfiguration(ctx context.Context, d flux.Definition
 // EnableHTTPSFileServices is called by core only after installing the shared
 // transfer manager and typed runtime factory. No management endpoint can set it.
 func(s *Store) EnableHTTPSFileServices(){s.httpsFiles.Store(true)}
+
+func(s *Store) EnableSFTPFileServices(){s.sftpFiles.Store(true)}

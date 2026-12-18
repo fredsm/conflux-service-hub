@@ -136,3 +136,18 @@ func(s *Store) ReserveFileUpload(ctx context.Context,u FileUpload,cap FileCapaci
 	if _,e=tx.ExecContext(ctx,"INSERT INTO file_transfer_reservations(upload_id,reserved_bytes,staging_bytes,reserved_files,created_at) VALUES(?,?,?,?,?)",u.ID,u.ExpectedBytes,u.ExpectedBytes,files,u.CreatedAt);e!=nil{return FileUpload{},e}
 	return u,tx.Commit()
 }
+
+// ExtendSFTPFileUpload reserves the exact next sequential write before any
+// bytes reach disk. SFTP v3 OPEN does not carry a reliable final length.
+func(s *Store) ExtendSFTPFileUpload(ctx context.Context,id string,a FileTransferActor,offset,added int64,cap FileCapacity,now time.Time)(FileUpload,error){
+	tx,e:=s.db.BeginTx(ctx,nil);if e!=nil{return FileUpload{},e};defer tx.Rollback()
+	u,p,e:=ownedUpload(ctx,tx,id,a,now);if e!=nil{return u,e}
+	if a.Protocol!="sftp"||u.ExpectedBytes!=offset||u.ReceivedBytes!=offset||added<=0||offset<0||added>p.Settings.MaxFileBytes-offset||(u.State!="created"&&u.State!="receiving"){return u,ErrConflict}
+	q,e:=currentQuota(ctx,tx,a,u.StorageIdentity);if e!=nil{return u,e}
+	if e=checkQuotaLimits(ctx,tx,a,q,p.Share.Definition.Quota,added,0);e!=nil{return u,e}
+	_,pending,e:=pendingGlobal(ctx,tx);if e!=nil{return u,e}
+	if !eligibleSpace(cap,pending,added){return u,storage.ErrLimit}
+	if e=fileUpdateOne(ctx,tx,"UPDATE file_transfer_reservations SET reserved_bytes=reserved_bytes+?,staging_bytes=staging_bytes+? WHERE upload_id=? AND reserved_bytes=? AND staging_bytes=?",added,added,id,offset,offset);e!=nil{return u,e}
+	if e=fileUpdateOne(ctx,tx,"UPDATE file_upload_sessions SET expected_bytes=?,updated_at=? WHERE id=? AND expected_bytes=? AND received_bytes=?",offset+added,now.Unix(),id,offset,offset);e!=nil{return u,e}
+	u.ExpectedBytes=offset+added;return u,tx.Commit()
+}
