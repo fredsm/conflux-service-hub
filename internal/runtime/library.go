@@ -47,7 +47,7 @@ func (l *Library) Register(c flux.Capability, f Factory) error {
 	if err := d.Validate(); err != nil {
 		return err
 	}
-	if c.Category == "" || f == nil || flux.IsHTTPType(c.ID) || flux.IsDirectType(c.ID) {
+	if c.Category == "" || f == nil || flux.IsHTTPType(c.ID) || flux.IsDirectType(c.ID) || flux.IsFileServiceType(c.ID) {
 		return fmt.Errorf("invalid capability registration")
 	}
 	l.mu.Lock()
@@ -82,6 +82,9 @@ func (l *Library) PrepareContext(ctx context.Context, d flux.Definition) (Instan
 	}
 	if d.Runtime != flux.Embedded {
 		return nil, fmt.Errorf("runtime not implemented: %s", d.Runtime)
+	}
+	if flux.IsFileServiceType(d.Type) {
+		return nil, fmt.Errorf("capability unavailable: %s", d.Type)
 	}
 	if flux.IsHTTPType(d.Type) {
 		l.mu.RLock()

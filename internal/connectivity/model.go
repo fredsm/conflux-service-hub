@@ -17,6 +17,7 @@ const (
 	UpstreamKind = "upstream"
 	StorageKind = "storage"
 	CachePolicyKind = "cache-policy"
+	FileShareKind = "file-share"
 	ListenerKind = "listener"
 	RouteKind = "route"
 	CertificateKind = "certificate-profile"
@@ -74,6 +75,7 @@ type Configuration struct {
 	Upstream *Upstream `json:"upstream,omitempty"`
 	Storage *Storage `json:"storage,omitempty"`
 	CachePolicy *CachePolicy `json:"cache_policy,omitempty"`
+	FileShare *FileShare `json:"file_share,omitempty"`
 	Listener *Listener `json:"listener,omitempty"`
 	Route *Route `json:"route,omitempty"`
 	Certificate *CertificateProfile `json:"certificate,omitempty"`
@@ -89,7 +91,7 @@ type Definition struct {
 
 func ValidKind(kind string) bool {
 	switch kind {
-	case UpstreamKind, StorageKind, CachePolicyKind, ListenerKind, RouteKind, CertificateKind, TrustKind:
+	case UpstreamKind, StorageKind, CachePolicyKind, FileShareKind, ListenerKind, RouteKind, CertificateKind, TrustKind:
 		return true
 	}
 	return false
@@ -100,7 +102,7 @@ func (d Definition) Validate() error {
 		return ErrInvalid
 	}
 	n := 0
-	for _, exists := range []bool{d.Upstream != nil, d.Storage != nil, d.CachePolicy != nil, d.Listener != nil, d.Route != nil, d.Certificate != nil, d.Trust != nil} {
+	for _, exists := range []bool{d.Upstream != nil, d.Storage != nil, d.CachePolicy != nil, d.FileShare != nil, d.Listener != nil, d.Route != nil, d.Certificate != nil, d.Trust != nil} {
 		if exists { n++ }
 	}
 	if n != 1 { return ErrInvalid }
@@ -111,6 +113,8 @@ func (d Definition) Validate() error {
 		if d.Storage == nil || !d.Storage.Valid() { return ErrInvalid }
 	case CachePolicyKind:
 		if d.CachePolicy == nil || !d.CachePolicy.Valid() { return ErrInvalid }
+	case FileShareKind:
+		if d.FileShare == nil || !d.FileShare.Valid() { return ErrInvalid }
 	case ListenerKind:
 		if d.Listener == nil || !validListener(*d.Listener) { return ErrInvalid }
 	case RouteKind:
@@ -249,6 +253,7 @@ func ValidateGraph(defs []Definition) error {
 			routes[key] = true
 		}
 	}
+	if err := validateFileShares(defs, byID); err != nil { return err }
 	for _, d := range defs {
 		if d.Route != nil {
 			if target, ok := byID[d.Route.ListenerID]; !ok || target.Kind != ListenerKind { return ErrReference }

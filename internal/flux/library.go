@@ -12,6 +12,7 @@ func Library() []Capability {
 		{"direct-handler", "Direct Handler", "API Services", false},
 		{"cdn", "Content Delivery", "Content", false},
 		{"cache", "Cache", "Content", false},
+		{FileServiceType, "HTTPS File Service", "File Transfer", false},
 		{"sftp", "SFTP", "File Transfer", false},
 		{"ftp", "FTP / FTPS", "File Transfer", false},
 		{"webdav", "WebDAV", "File Transfer", false},

@@ -71,3 +71,6 @@ Stage 7M–7O: [disk segment caching, strong-validator revalidation and protecte
 Stage 7P–7R: [shared read-scoped storage, admitted-path fencing and source diagnostics](stage-7-storage-service.md) on schema 14. Stage 8 write and listing operations require separate authorization and remain disabled.
 
 Stage 7S–7U: [typed CDN and cache policy console, storage checks, deployment runbook and final acceptance gates](stage-7-console.md) on schema 14. Stage 7 implementation is complete; both CI workflows and actual LXC storage/mount acceptance remain verification gates. Stage 8 file-service writes are not enabled.
+
+
+Stage 8A–8C: [file-share, operation-grant and transfer contracts, schema 15, typed draft validation](stage-8-foundation.md). HTTPS File Service, SFTP and WebDAV remain unavailable for activation. 8D–8F secure directory/mutation/atomic writer; 8G–8I transfers/quotas/recovery; 8J–8L HTTPS; 8M–8O SFTP; 8P–8R WebDAV; 8S–8U CDN coherence/security/observability; 8V–8X console and acceptance.

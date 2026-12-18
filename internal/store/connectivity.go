@@ -131,6 +131,13 @@ func (s *Store) putConnectivity(ctx context.Context, actor SessionActor, d conne
 		if old.Definition.Kind != d.Kind { return rec, connectivity.ErrConflict }
 	}
 	if err = connectivityGraph(ctx, tx, &d, ""); err != nil { return rec, err }
+	if d.FileShare != nil {
+		for _, grant := range d.FileShare.Grants {
+			if _, err := clientByID(ctx, tx, grant.ClientID); err != nil {
+				if errors.Is(err, ErrNotFound) { return rec, connectivity.ErrReference }; return rec, err
+			}
+		}
+	}
 	if d.NeedsTLSValidation() {
 		if v == nil { return rec, connectivity.ErrTLSMaterial }
 		if err = v.validateTLSChange(ctx,tx,d,now); err != nil { return rec,err }

@@ -232,6 +232,10 @@ func authHeader(name string) bool {
 // contract for unavailable capabilities; typed HTTP and direct services may
 // carry validated non-empty settings. Legacy opaque definitions remain readable.
 func ValidateManagedSettings(d Definition) error {
+	if IsFileServiceType(d.Type) && !EmptyFileSettings(d.Settings) {
+		_, err := FileSettingsFor(d)
+		return err
+	}
 	if len(d.Settings) == 0 {
 		return nil
 	}

@@ -73,6 +73,7 @@ func(s *Store) UpdateClient(ctx context.Context,a SessionActor,id string,u Clien
 	if !c.Enabled{
 		if _,err=tx.ExecContext(ctx,"UPDATE client_credentials SET revoked_at=? WHERE client_id=? AND revoked_at IS NULL",now.Unix(),id);err!=nil{return c,err}
 		if _,err=tx.ExecContext(ctx,"UPDATE client_certificates SET revoked_at=? WHERE client_id=? AND revoked_at IS NULL",now.Unix(),id);err!=nil{return c,err}
+		if _,err=tx.ExecContext(ctx,"UPDATE client_ssh_keys SET revoked_at=? WHERE client_id=? AND revoked_at IS NULL",now.Unix(),id);err!=nil{return c,err}
 	}
 	if err=audit(ctx,tx,now,"human",a.UserID,"client.update",id,"success");err!=nil{return c,err}
 	c.UpdatedAt=now.Unix()

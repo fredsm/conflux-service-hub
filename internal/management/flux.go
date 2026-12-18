@@ -67,7 +67,7 @@ func (h *HumanAuth) fluxError(w http.ResponseWriter, r *http.Request, e error, a
 	switch {
 	case errors.Is(e, store.ErrConflict):
 		writeError(w, r, 409, "revision_conflict")
-	case errors.Is(e, flux.ErrHTTPSettings) || errors.Is(e, flux.ErrCDNSettings) || errors.Is(e, connectivity.ErrReference) || errors.Is(e, store.ErrVaultInvalid) || errors.Is(e, processing.ErrDefinition):
+	case errors.Is(e, flux.ErrHTTPSettings) || errors.Is(e, flux.ErrCDNSettings) || errors.Is(e, flux.ErrFileSettings) || errors.Is(e, connectivity.ErrReference) || errors.Is(e, store.ErrVaultInvalid) || errors.Is(e, processing.ErrDefinition):
 		writeError(w, r, 400, "invalid_flux_definition")
 	case errors.Is(e, orchestrator.ErrInvalidFlux):
 		writeError(w, r, 400, "flux_not_activatable")
@@ -92,6 +92,8 @@ func safeDefinition(d flux.Definition) flux.Definition {
 	} else if s, e := flux.DirectSettingsFor(d); e == nil {
 		d.Settings, _ = json.Marshal(s)
 	} else if s, e := flux.CDNSettingsFor(d); e == nil {
+		d.Settings, _ = json.Marshal(s)
+	} else if s, e := flux.FileSettingsFor(d); e == nil {
 		d.Settings, _ = json.Marshal(s)
 	} else {
 		d.Settings = nil
@@ -256,6 +258,13 @@ func (h *HumanAuth) draftValidate(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.Token != token {
 		writeError(w, r, 409, "revision_conflict")
+		return
+	}
+	if flux.IsFileServiceType(d.Definition.Type) {
+		p, err := h.db.ValidateFileConfiguration(r.Context(), d.Definition)
+		code := "invalid_flux_definition"
+		if err == nil { code = "capability_unavailable" }
+		writeJSON(w, map[string]any{"valid": false, "configuration_valid": err == nil, "activatable": false, "code": code, "storage_tested": false, "network_tested": false, "share_revision": p.ShareRevision, "storage_revision": p.StorageRevision})
 		return
 	}
 	if d.Definition.Type == flux.CDNType {

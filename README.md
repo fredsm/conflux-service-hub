@@ -91,3 +91,5 @@ Stage 7D-7F enables [authenticated local and mounted CDN delivery, HTTP ranges a
 Stage 7M–7O enables [aligned disk segment caching, strong-validator revalidation and protected cache lifecycle controls](docs/stage-7-segments.md) on schema 14.
 
 Stage 7P–7R adds [shared read-scoped storage, admitted-path fencing and bounded source diagnostics](docs/stage-7-storage-service.md). Stage 7S–7U adds the [typed CDN and cache policy console, storage diagnostics, deployment runbook and acceptance coverage](docs/stage-7-console.md). Stage 7 implementation is complete on schema 14; final CI and real LXC acceptance are separate verification gates.
+
+Stage 8A–8C adds [shared file-service contracts, typed file shares and schema 15](docs/stage-8-foundation.md). HTTPS File Service, SFTP and WebDAV are configuration-only; no file-service runtime, listing or write access is enabled. Existing CDN delivery remains read-only.

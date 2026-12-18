@@ -47,6 +47,7 @@ func (s *Store) SaveDraft(ctx context.Context,d flux.Definition,base uint64)erro
 	if err!=nil{return err}
 	tx,err:=s.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
  if err=validateCDNDraft(ctx,tx,d,time.Now());err!=nil{return err}
+ if _,err=validateFileDraft(ctx,tx,d);err!=nil{return err}
  if err=validatePipelineBindings(ctx,tx,d);err!=nil{return err}
  if err=validateCryptoBindings(ctx,tx,d,time.Now());err!=nil{return err}
  for _,ref:=range d.SecretRefs{if _,err=validateVaultReference(ctx,tx,d.ID,ref,time.Now());err!=nil{return err}}

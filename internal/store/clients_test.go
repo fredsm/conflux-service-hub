@@ -71,7 +71,15 @@ func TestSchema5ClientMigrationPreservesHumanSession(t *testing.T){
 	token:=[]byte("human-session")
 	if _,e=s.CompleteLogin(ctx,c,"human-session",token,now);e!=nil{t.Fatal(e)}
 	for _,stmt:=range []string{
-		 "DROP TABLE payload_crypto_grants",
+		 "DROP TABLE webdav_locks",
+		"DROP TABLE webdav_properties",
+		"DROP TABLE client_ssh_keys",
+		"DROP TABLE file_mutation_journal",
+		"DROP TABLE file_transfer_reservations",
+		"DROP TABLE file_client_quota_usage",
+		"DROP TABLE file_quota_usage",
+		"DROP TABLE file_upload_sessions", 
+		"DROP TABLE payload_crypto_grants",
   "DROP TABLE payload_crypto_usage",
   "DROP TABLE pipeline_drafts",
   "DROP TABLE pipeline_revisions",
