@@ -50,6 +50,9 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 			return FluxRecord{}, err
 		}
 	}
+	if err := validateCDNDraft(ctx, tx, d, now); err != nil {
+		return FluxRecord{}, err
+	}
 	// Disabled typed HTTP definitions cannot resolve credentials. Allow
 	// disabling even after revocation; enabling always validates live grants.
 	if _, typed := flux.HTTPSettingsFor(d); d.Enabled || typed != nil && !flux.IsDirectType(d.Type) {
@@ -59,8 +62,14 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 			}
 		}
 	}
-	if err := validatePipelineBindings(ctx, tx, d); err != nil { return FluxRecord{}, err }
-	if d.Enabled {if err:=validateCryptoBindings(ctx,tx,d,now);err!=nil{return FluxRecord{},err}}
+	if err := validatePipelineBindings(ctx, tx, d); err != nil {
+		return FluxRecord{}, err
+	}
+	if d.Enabled {
+		if err := validateCryptoBindings(ctx, tx, d, now); err != nil {
+			return FluxRecord{}, err
+		}
+	}
 	var actual uint64
 	err = tx.QueryRowContext(ctx, "SELECT revision FROM fluxes WHERE id=?", d.ID).Scan(&actual)
 	if errors.Is(err, sql.ErrNoRows) {

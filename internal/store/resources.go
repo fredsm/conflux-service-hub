@@ -19,7 +19,7 @@ var resourceID=regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$")
 func (r Resource) Validate()error{
 	if !resourceID.MatchString(r.ID)||r.Name==""{return fmt.Errorf("invalid resource identity")}
 	switch r.Kind{
-	case "storage","upstream","profile","policy","pipeline","trust","secret-ref","listener","route","certificate-profile":
+	case "storage","cache-policy","upstream","profile","policy","pipeline","trust","secret-ref","listener","route","certificate-profile":
 	default:return fmt.Errorf("unknown resource kind")
 	}
 	if len(r.Settings)>0&&!json.Valid(r.Settings){return fmt.Errorf("invalid resource settings")}

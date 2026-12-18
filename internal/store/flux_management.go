@@ -51,6 +51,7 @@ func(s *Store) SaveManagedDraft(ctx context.Context,a SessionActor,d flux.Defini
  if e=validateCryptoBindings(ctx,tx,d,now);e!=nil{return ManagedDraft{},e}
  for _,ref:=range d.SecretRefs{if _,e=validateVaultReference(ctx,tx,d.ID,ref,now);e!=nil{return ManagedDraft{},e}}
  if _,e:=flux.HTTPSettingsFor(d);e==nil{if _,e=validateHTTPDependencies(ctx,tx,d,now);e!=nil{return ManagedDraft{},e}}
+ if e=validateCDNDraft(ctx,tx,d,now);e!=nil{return ManagedDraft{},e}
  if _,e=tx.ExecContext(ctx,"INSERT INTO flux_drafts(id,base_revision,definition) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET base_revision=excluded.base_revision,definition=excluded.definition",d.ID,base,b);e!=nil{return ManagedDraft{},e}
  if e=audit(ctx,tx,now,"human",a.UserID,"flux.draft.save",d.ID,"success");e!=nil{return ManagedDraft{},e}
  return ManagedDraft{Definition:d,BaseRevision:base,Token:draftToken(base,b)},tx.Commit()

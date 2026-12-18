@@ -57,3 +57,5 @@ Stage 6G–6I: [HTTP request/response pipeline execution and local direct/transf
 Stage 6J-6L: [bounded payload cryptography and executable unkeyed hashing](stage-6-cryptography.md) on schema 12. AES-GCM, HMAC and Ed25519 primitives are internal-only pending scoped Vault authorization and integration in 6M-6O.
 
 Stage 6M-6O: [Vault-backed keyed processing, operation grants, durable encryption-use accounting and protected registry management](stage-6-vault-processing.md) on schema 13. Stage 6P–6R adds the Pipeline Builder, typed Vault grants, pinned Flux configuration and native acceptance on unchanged schema 13. Stage 6 implementation is complete pending both CI workflows.
+
+Stage 7A–7C: [typed CDN configuration, schema-14 compatibility, cache policy registry and secure storage reader](stage-7-foundation.md). 7D–7F local/mounted CDN; 7G–7I remote and hybrid delivery; 7J–7L cache engine; 7M–7O range cache and lifecycle; 7P–7R shared storage, security and observability; 7S–7U console and acceptance. No CDN or cache execution is enabled at 7C.

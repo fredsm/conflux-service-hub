@@ -83,3 +83,5 @@ Stage 6J-6L adds [bounded cryptographic primitives and pipeline hashing](docs/st
 Stage 6M-6O adds [Vault-backed keyed pipelines and protected pipeline management](docs/stage-6-vault-processing.md) on schema 13. Typed operation grants and the durable AES-GCM usage ledger protect runtime key use.
 
 Stage 6P–6R adds the [Pipeline Builder, typed Vault operation grants, pinned Flux selectors and final Stage 6 acceptance coverage](docs/stage-6-vault-processing.md) on schema 13. Full Stage 6 verification uses the existing Foundation and Native Deployment CI workflows.
+
+Stage 7A–7C adds [CDN and cache policy contracts, schema 14 and the secure read-only storage library](docs/stage-7-foundation.md). CDN runtime delivery and cache execution remain unavailable until subsequent checkpoints.

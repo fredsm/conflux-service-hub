@@ -174,6 +174,12 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current < 13 {
 		if err := migratePayloadCrypto(ctx, tx); err != nil { return fmt.Errorf("migration 13: %w", err) }
 	}
+	if current < 14 {
+		// Schema 14 introduces CDN settings and typed cache policies; older binaries cannot safely interpret them.
+		for _, stmt := range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (14,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", "PRAGMA user_version=14"} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil { return fmt.Errorf("migration 14: %w", err) }
+		}
+	}
 	return tx.Commit()
 }
 

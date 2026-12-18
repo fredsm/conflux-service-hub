@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: [73c60ce8b31129b89cd9cdba470b5ec2da4db84a, 63fc6caa302fc12b8cd3b4fc9644f199efa18243, c3459da1ee220aca40d776bbdffda1b331dd401d]
+        baseline: [73c60ce8b31129b89cd9cdba470b5ec2da4db84a, 63fc6caa302fc12b8cd3b4fc9644f199efa18243, c3459da1ee220aca40d776bbdffda1b331dd401d, 4b4004b215e8ffc29e4cab7f63a31a448cadb336]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4

@@ -247,5 +247,9 @@ func ValidateManagedSettings(d Definition) error {
 		_, err := DirectSettingsFor(d)
 		return err
 	}
+	if d.Type == CDNType {
+		_, err := CDNSettingsFor(d)
+		return err
+	}
 	return ErrHTTPSettings
 }

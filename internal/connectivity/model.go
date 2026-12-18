@@ -16,6 +16,7 @@ import (
 const (
 	UpstreamKind = "upstream"
 	StorageKind = "storage"
+	CachePolicyKind = "cache-policy"
 	ListenerKind = "listener"
 	RouteKind = "route"
 	CertificateKind = "certificate-profile"
@@ -48,6 +49,7 @@ type Upstream struct {
 type Storage struct {
 	Root string `json:"root"`
 	Writable bool `json:"writable,omitempty"`
+	Backend string `json:"backend,omitempty"` // omitted means local (legacy metadata)
 }
 
 type Listener struct {
@@ -71,6 +73,7 @@ type Route struct {
 type Configuration struct {
 	Upstream *Upstream `json:"upstream,omitempty"`
 	Storage *Storage `json:"storage,omitempty"`
+	CachePolicy *CachePolicy `json:"cache_policy,omitempty"`
 	Listener *Listener `json:"listener,omitempty"`
 	Route *Route `json:"route,omitempty"`
 	Certificate *CertificateProfile `json:"certificate,omitempty"`
@@ -86,7 +89,7 @@ type Definition struct {
 
 func ValidKind(kind string) bool {
 	switch kind {
-	case UpstreamKind, StorageKind, ListenerKind, RouteKind, CertificateKind, TrustKind:
+	case UpstreamKind, StorageKind, CachePolicyKind, ListenerKind, RouteKind, CertificateKind, TrustKind:
 		return true
 	}
 	return false
@@ -97,7 +100,7 @@ func (d Definition) Validate() error {
 		return ErrInvalid
 	}
 	n := 0
-	for _, exists := range []bool{d.Upstream != nil, d.Storage != nil, d.Listener != nil, d.Route != nil, d.Certificate != nil, d.Trust != nil} {
+	for _, exists := range []bool{d.Upstream != nil, d.Storage != nil, d.CachePolicy != nil, d.Listener != nil, d.Route != nil, d.Certificate != nil, d.Trust != nil} {
 		if exists { n++ }
 	}
 	if n != 1 { return ErrInvalid }
@@ -105,7 +108,9 @@ func (d Definition) Validate() error {
 	case UpstreamKind:
 		if d.Upstream == nil || !validOrigin(*d.Upstream) { return ErrInvalid }
 	case StorageKind:
-		if d.Storage == nil || !validRoot(d.Storage.Root) { return ErrInvalid }
+		if d.Storage == nil || !d.Storage.Valid() { return ErrInvalid }
+	case CachePolicyKind:
+		if d.CachePolicy == nil || !d.CachePolicy.Valid() { return ErrInvalid }
 	case ListenerKind:
 		if d.Listener == nil || !validListener(*d.Listener) { return ErrInvalid }
 	case RouteKind:

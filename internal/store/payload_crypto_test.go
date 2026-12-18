@@ -31,7 +31,7 @@ func TestSchema12PayloadCryptoMigration(t *testing.T) {
 	if _, err = s.PublishPipeline(ctx, d.ID, dr.Token); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec("DROP TABLE payload_crypto_grants; DROP TABLE payload_crypto_usage; DELETE FROM schema_migrations WHERE version=13; PRAGMA user_version=12"); err != nil {
+	if _, err = s.db.Exec("DROP TABLE payload_crypto_grants; DROP TABLE payload_crypto_usage; DELETE FROM schema_migrations WHERE version>=13; PRAGMA user_version=12"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {
