@@ -247,7 +247,7 @@ func (h *HumanAuth) draftValidate(w http.ResponseWriter, r *http.Request) {
 			for _, src := range p.Sources {
 				revisions[src.ID] = src.Revision
 			}
-			writeJSON(w, map[string]any{"valid": available, "configuration_valid": true, "activatable": available, "code": code, "storage_tested": false, "network_tested": false, "storage_revision": p.StorageRevision, "source_revisions": revisions})
+			writeJSON(w, map[string]any{"valid": available, "configuration_valid": true, "activatable": available, "code": code, "storage_tested": false, "network_tested": false, "storage_revision": p.StorageRevision, "source_revisions": revisions, "cache_revision": p.CacheRevision})
 			return
 		}
 		writeJSON(w, map[string]any{"valid": false, "configuration_valid": false, "activatable": false, "code": "invalid_flux_definition", "storage_tested": false, "network_tested": false})

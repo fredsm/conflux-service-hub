@@ -37,6 +37,17 @@ func TestHybridCDNDelivery(t *testing.T) {
 		}
 		w.Header().Set("Set-Cookie", "private=secret")
 		switch r.URL.Path {
+		case "/remote/cached.txt", "/remote/private.txt", "/remote/vary.txt":
+			w.Header().Del("Set-Cookie")
+			switch r.URL.Path {
+			case "/remote/private.txt":
+				w.Header().Set("Cache-Control", "no-store")
+			case "/remote/vary.txt":
+				w.Header().Set("Vary", "Accept")
+			default:
+				w.Header().Set("Cache-Control", "public, max-age=60")
+			}
+			http.ServeContent(w, r, "cached.txt", time.Unix(1700000000, 0), strings.NewReader("cached-remote"))
 		case "/remote/data.txt", "/remote/local.txt":
 			w.Header().Set("ETag", `"origin-1"`)
 			http.ServeContent(w, r, "data.txt", time.Unix(1700000000, 0), strings.NewReader("0123456789abcdef"))
@@ -140,6 +151,77 @@ func TestHybridCDNDelivery(t *testing.T) {
 	w = request("GET", "local.txt", nil)
 	if w.Code != 503 || hits.Load() != prior {
 		t.Fatalf("source fencing %d", w.Code)
+	}
+	// Same hybrid Flux with a pinned whole-object cache. A prior source is
+	// always checked before a remote cache hit.
+	policy := connectivity.Definition{ID: "maps-cache", Name: "Cache", Kind: connectivity.CachePolicyKind, Configuration: connectivity.Configuration{CachePolicy: &connectivity.CachePolicy{Mode: connectivity.CacheMemory, MaxBytes: 4096, MaxObjectBytes: 1024, DefaultTTLSeconds: 60, MaxTTLSeconds: 120}}}
+	if _, err = a.Store.PutConnectivity(ctx, actor, policy, 0, now); err != nil {
+		t.Fatal(err)
+	}
+	def.ResourceRefs = append(def.ResourceRefs, policy.ID)
+	def.Settings = json.RawMessage(`{"sources":[{"kind":"local","resource_id":"maps-root"},{"kind":"remote","resource_id":"maps-origin","prefix":"remote"}],"fallback_on_not_found":true,"cache_policy_id":"maps-cache","max_response_bytes":1024}`)
+	rec, err = a.Orchestrator.Apply(ctx, def, rec.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prior = hits.Load()
+	for i := 0; i < 2; i++ {
+		w = request("GET", "cached.txt", nil)
+		if w.Code != 200 || w.Body.String() != "cached-remote" || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("remote cache %d %s", w.Code, w.Body)
+		}
+	}
+	if hits.Load() != prior+1 {
+		t.Fatal("remote cache did not reuse complete object")
+	}
+	w = request("GET", "cached.txt", map[string]string{"Range": "bytes=0-2"})
+	if w.Code != 206 || w.Body.String() != "cac" || hits.Load() != prior+2 {
+		t.Fatal("range must bypass whole-object cache")
+	}
+	w = request("GET", "cached.txt", map[string]string{"If-Modified-Since": time.Unix(1700000000, 0).UTC().Format(http.TimeFormat)})
+	if w.Code != 200 || hits.Load() != prior+3 {
+		t.Fatal("hybrid conditional request must bypass cache")
+	}
+	for _, name := range []string{"private.txt", "vary.txt", "data.txt"} {
+		n := hits.Load()
+		for i := 0; i < 2; i++ {
+			w = request("GET", name, nil)
+			if w.Code != 200 {
+				t.Fatalf("bypass %s %d", name, w.Code)
+			}
+		}
+		if hits.Load() != n+2 {
+			t.Fatalf("ineligible origin cached: %s", name)
+		}
+	}
+	if err = os.WriteFile(filepath.Join(dir, "cached.txt"), []byte("local-new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prior = hits.Load()
+	for i := 0; i < 2; i++ {
+		w = request("GET", "cached.txt", nil)
+		if w.Code != 200 || w.Body.String() != "local-new" {
+			t.Fatal("remote cache overrode local file")
+		}
+	}
+	if err = os.WriteFile(filepath.Join(dir, "cached.txt"), []byte("local-updated"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	w = request("GET", "cached.txt", nil)
+	if w.Code != 200 || w.Body.String() != "local-updated" || hits.Load() != prior {
+		t.Fatal("local version did not fence cache")
+	}
+	metrics := a.Orchestrator.HTTPMetrics(def.ID)
+	if !metrics.Available || metrics.Counters.CacheHits != 2 || metrics.Counters.CacheStores < 3 {
+		t.Fatalf("cache metrics %+v", metrics.Counters)
+	}
+	policy.Name = "Edited cache"
+	if _, err = a.Store.PutConnectivity(ctx, actor, policy, 1, now); err != nil {
+		t.Fatal(err)
+	}
+	w = request("GET", "cached.txt", nil)
+	if w.Code != 503 {
+		t.Fatal("cache policy edit did not fence existing instance")
 	}
 }
 

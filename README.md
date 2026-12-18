@@ -86,4 +86,4 @@ Stage 6P-6R adds the [Pipeline Builder, typed Vault operation grants, pinned Flu
 
 Stage 7A-7C adds [CDN and cache policy contracts, schema 14 and the secure read-only storage library](docs/stage-7-foundation.md). CDN runtime delivery and cache execution remain unavailable until subsequent checkpoints.
 
-Stage 7D-7F enables [authenticated local and mounted CDN delivery, HTTP ranges and revision-scoped storage](docs/stage-7-local-cdn.md) on schema 14. Stage 7G-7I adds [registered remote origins and ordered hybrid delivery](docs/stage-7-remote-cdn.md). Active caching remains a subsequent checkpoint.
+Stage 7D-7F enables [authenticated local and mounted CDN delivery, HTTP ranges and revision-scoped storage](docs/stage-7-local-cdn.md) on schema 14. Stage 7G-7I adds [registered remote origins and ordered hybrid delivery](docs/stage-7-remote-cdn.md). Stage 7J-7L adds [bounded whole-object memory and disk caching](docs/stage-7-cache.md).

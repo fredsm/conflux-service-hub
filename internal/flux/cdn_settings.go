@@ -206,7 +206,8 @@ func (s CDNSettings) LocalDelivery() bool {
 		(s.Sources[0].Kind == connectivity.StorageLocal || s.Sources[0].Kind == connectivity.StorageMounted)
 }
 
-// DeliveryEnabled is the uncached local, remote and hybrid runtime subset.
+// DeliveryEnabled describes the local, remote and hybrid runtime subset.
+// Cache policy implementation eligibility is checked by dependency preparation.
 func (s CDNSettings) DeliveryEnabled() bool {
-	return len(s.Sources) >= 1 && len(s.Sources) <= 8 && s.CachePolicyID == "" && (len(s.Sources) > 1) == s.FallbackOnNotFound
+	return len(s.Sources) >= 1 && len(s.Sources) <= 8 && (len(s.Sources) > 1) == s.FallbackOnNotFound
 }

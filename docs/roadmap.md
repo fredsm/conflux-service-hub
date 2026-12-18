@@ -63,3 +63,5 @@ Stage 7A-7C: [typed CDN configuration, schema-14 compatibility, cache policy reg
 Stage 7D-7F: [functional local/mounted CDN, range streaming and secure runtime integration](stage-7-local-cdn.md) on schema 14. 7G-7I adds remote and hybrid delivery; caches remain unavailable.
 
 Stage 7G-7I: [remote origin delivery, bounded range streaming and ordered hybrid sources](stage-7-remote-cdn.md) on schema 14. Cache execution remains disabled until 7J-7L.
+
+Stage 7J-7L: [whole-object cache engine, freshness, and CDN population](stage-7-cache.md) on schema 14. Range caching, revalidation and advanced lifecycle management remain subsequent checkpoints.

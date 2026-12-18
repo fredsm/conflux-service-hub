@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/cdncache"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 )
 
@@ -181,8 +182,24 @@ func cdnPartial(value string, q cdnRange) (int64, bool) {
 
 // serveRemote reports a miss only for an actual origin 404 before any
 // downstream headers have been sent. Other failures cannot fall back.
-func (c *CDN) serveRemote(w http.ResponseWriter, r *http.Request, lease runtime.HTTPLease, src runtime.PreparedCDNSource, name string, cancel context.CancelCauseFunc, idle time.Duration, obs *observation, reject func(int, string)) bool {
+func (c *CDN) serveRemote(w http.ResponseWriter, r *http.Request, lease runtime.HTTPLease, src runtime.PreparedCDNSource, name string, cacheAllowed bool, cancel context.CancelCauseFunc, idle time.Duration, obs *observation, reject func(int, string)) bool {
 	ctx := r.Context()
+	cache := c.cache.Load()
+	var key cdncache.Key
+	if cache != nil {
+		if src.Cacheable && cacheAllowed {
+			key = c.cacheKey(lease, src, name, "")
+			if hit := cache.Lookup(key, time.Now()); hit != nil {
+				defer hit.Close()
+				c.serveRemoteHit(w, r, lease, hit, cancel, idle, obs, reject)
+				return false
+			}
+			c.cacheMisses.Add(1)
+		} else {
+			c.cacheBypasses.Add(1)
+			cache = nil
+		}
+	}
 	outbound := &http.Request{Method: r.Method, URL: &url.URL{Path: "/" + name}, Header: copyHeaders(r.Header, nil, []string{"Range", "If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"}, false)}
 	prefix := cdnTagPrefix(lease, src)
 	force412 := false
@@ -225,6 +242,7 @@ func (c *CDN) serveRemote(w http.ResponseWriter, r *http.Request, lease runtime.
 			return false
 		}
 	}
+	started := time.Now()
 	resp, err := src.Fetch(ctx, lease, outbound)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -346,7 +364,15 @@ func (c *CDN) serveRemote(w http.ResponseWriter, r *http.Request, lease runtime.
 	obs.status = resp.StatusCode
 	w.WriteHeader(resp.StatusCode)
 	if body {
-		err = copyResponse(ctx, cancel, rc, w, resp.Body, c.prepared.Settings.MaxResponseBytes, expected, idle, false, &obs.m.responseBytes)
+		var fill *cdncache.Fill
+		if cache != nil && resp.StatusCode == 200 && expected >= 0 {
+			now := time.Now()
+			if expires, ok := remoteFreshness(*c.prepared.CachePolicy, resp.Header, started, now); ok {
+				fill = cache.Begin(key, expected, cacheHeader(h), expires, now)
+			}
+		}
+		defer fill.Abort()
+		err = copyResponse(ctx, cancel, rc, w, fill.Reader(resp.Body), c.prepared.Settings.MaxResponseBytes, expected, idle, false, &obs.m.responseBytes)
 		if err != nil {
 			obs.abort(err, ctx)
 			panic(http.ErrAbortHandler)
@@ -354,6 +380,11 @@ func (c *CDN) serveRemote(w http.ResponseWriter, r *http.Request, lease runtime.
 		if len(resp.Trailer) > 0 {
 			obs.abort(context.Canceled, ctx)
 			panic(http.ErrAbortHandler)
+		}
+		// A complete body, clean framing and still-current desired revision
+		// are required before making the entry visible to any later request.
+		if fill != nil && ctx.Err() == nil && c.prepared.Check(ctx, lease) == nil && fill.Commit(time.Now()) {
+			c.cacheStores.Add(1)
 		}
 	}
 	obs.complete()

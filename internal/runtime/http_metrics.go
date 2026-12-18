@@ -24,6 +24,10 @@ type HTTPMetrics struct {
 	Response4xx          uint64    `json:"response_4xx"`
 	Response5xx          uint64    `json:"response_5xx"`
 	DurationMilliseconds uint64    `json:"duration_milliseconds"`
+	CacheHits            uint64    `json:"cache_hits"`
+	CacheMisses          uint64    `json:"cache_misses"`
+	CacheStores          uint64    `json:"cache_stores"`
+	CacheBypasses        uint64    `json:"cache_bypasses"`
 }
 
 // HTTPMetricsView is tied to the observed instance, never a stale desired

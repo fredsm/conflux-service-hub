@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/cdncache"
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/dataplane"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
@@ -134,6 +135,7 @@ func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, prot
 			return nil, err
 		}
 	}
+	cacheBudget := &cdncache.Budget{}
 	if err = l.RegisterCDN(func(ctx context.Context, d flux.Definition) (runtime.PreparedCDN, error) {
 		pins, err := v.PrepareCDNSources(ctx, d, binds, time.Now())
 		if err != nil {
@@ -151,7 +153,15 @@ func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, prot
 		}
 		p := runtime.PreparedCDN{Check: check}
 		for i, pin := range pins {
-			src := runtime.PreparedCDNSource{ID: pin.ID, Revision: pin.Revision}
+			if pin.Kind == connectivity.CachePolicyKind {
+				policy := pin.CachePolicy
+				p.CachePolicy = &policy
+				p.CacheRevision = pin.Revision
+				p.CacheRoot = filepath.Dir(databasePath)
+				p.CacheBudget = cacheBudget
+				continue
+			}
+			src := runtime.PreparedCDNSource{ID: pin.ID, Revision: pin.Revision, Cacheable: pin.Cacheable}
 			if pin.Kind == flux.CDNRemote {
 				index := i
 				src.Fetch = func(ctx context.Context, lease runtime.HTTPLease, r *http.Request) (*http.Response, error) {
@@ -168,7 +178,7 @@ func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, prot
 					}
 					return root.Open(ctx, name)
 				}
-				if len(pins) == 1 {
+				if len(pins) == 1 || len(pins) == 2 && pins[1].Kind == connectivity.CachePolicyKind {
 					p.StorageRevision = pin.Revision
 				}
 			}

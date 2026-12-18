@@ -17,9 +17,11 @@ import (
 
 // CDNSourceSnapshot contains metadata only, never a credential or client.
 type CDNSourceSnapshot struct {
-	ID, Kind string
-	Revision int64
-	Storage  connectivity.Storage
+	ID, Kind    string
+	Revision    int64
+	Storage     connectivity.Storage
+	CachePolicy connectivity.CachePolicy
+	Cacheable   bool
 }
 
 func cdnSnapshots(ctx context.Context, tx *sql.Tx, d flux.Definition, now time.Time) (flux.CDNSettings, []CDNSourceSnapshot, error) {
@@ -42,8 +44,24 @@ func cdnSnapshots(ctx context.Context, tx *sql.Tx, d flux.Definition, now time.T
 		pin := CDNSourceSnapshot{ID: src.ResourceID, Kind: src.Kind, Revision: rec.Revision}
 		if rec.Definition.Storage != nil {
 			pin.Storage = *rec.Definition.Storage
+			pin.Cacheable = true
+		} else if u := rec.Definition.Upstream; u != nil {
+			// Authenticated origins or custom credential/trust profiles always use
+			// live transport. Cached bytes must not bypass their security lifecycle.
+			pin.Cacheable = src.AuthRef == "" && u.ClientCertificateProfileID == "" && u.TrustProfileID == ""
 		}
 		out = append(out, pin)
+	}
+	if settings.CachePolicyID != "" {
+		rec, e := getConnectivity(ctx, tx, settings.CachePolicyID)
+		if e != nil {
+			return settings, nil, e
+		}
+		p := rec.Definition.CachePolicy
+		if p == nil || !p.Valid() || p.CacheRanges {
+			return settings, nil, flux.ErrCDNSettings
+		}
+		out = append(out, CDNSourceSnapshot{ID: settings.CachePolicyID, Kind: connectivity.CachePolicyKind, Revision: rec.Revision, CachePolicy: *p})
 	}
 	return settings, out, nil
 }

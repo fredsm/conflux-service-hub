@@ -14,17 +14,20 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/cdncache"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/storage"
 )
 
 type CDN struct {
-	id       string
-	prepared runtime.PreparedCDN
-	running  atomic.Bool
-	slots    chan struct{}
-	metrics  httpCounters
+	id                                                 string
+	prepared                                           runtime.PreparedCDN
+	running                                            atomic.Bool
+	slots                                              chan struct{}
+	metrics                                            httpCounters
+	cache                                              atomic.Pointer[cdncache.Cache]
+	cacheHits, cacheMisses, cacheStores, cacheBypasses atomic.Uint64
 }
 
 func NewCDN(id string, p runtime.PreparedCDN) (*CDN, error) {
@@ -40,6 +43,22 @@ func (c *CDN) Start(ctx context.Context) error {
 	if c.prepared.Check == nil || len(c.prepared.Sources) != len(c.prepared.Settings.Sources) {
 		return storage.ErrUnavailable
 	}
+	if c.prepared.Settings.CachePolicyID != "" {
+		if c.prepared.CachePolicy == nil {
+			return cdncache.ErrUnavailable
+		}
+		cache, err := cdncache.New(*c.prepared.CachePolicy, c.prepared.CacheBudget, c.prepared.CacheRoot)
+		if err != nil {
+			return err
+		}
+		if err = cache.Probe(); err != nil {
+			cache.Close()
+			return err
+		}
+		if prior := c.cache.Swap(cache); prior != nil {
+			prior.Close()
+		}
+	}
 	c.running.Store(true)
 	return nil
 }
@@ -48,10 +67,20 @@ func (c *CDN) Stop(ctx context.Context) error {
 		return err
 	}
 	c.running.Store(false)
+	if cache := c.cache.Swap(nil); cache != nil {
+		cache.Close()
+	}
 	return nil
 }
-func (c *CDN) ManagesHTTPBodyLimits() bool      { return true }
-func (c *CDN) HTTPMetrics() runtime.HTTPMetrics { return c.metrics.snapshot() }
+func (c *CDN) ManagesHTTPBodyLimits() bool { return true }
+func (c *CDN) HTTPMetrics() runtime.HTTPMetrics {
+	m := c.metrics.snapshot()
+	m.CacheHits = c.cacheHits.Load()
+	m.CacheMisses = c.cacheMisses.Load()
+	m.CacheStores = c.cacheStores.Load()
+	m.CacheBypasses = c.cacheBypasses.Load()
+	return m
+}
 
 func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	lease, ok := runtime.ActiveHTTPLease(r.Context())
@@ -116,6 +145,7 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reject(503, "source_unavailable")
 		return
 	}
+	cacheAllowed := cacheRequest(r)
 	r = r.Clone(ctx)
 	if !settings.RangeRequests {
 		r.Header.Del("Range")
@@ -130,7 +160,7 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	for i, src := range c.prepared.Sources {
 		if src.Fetch != nil {
-			if c.serveRemote(w, r, lease, src, names[i], cancel, idle, obs, reject) {
+			if c.serveRemote(w, r, lease, src, names[i], cacheAllowed, cancel, idle, obs, reject) {
 				continue
 			}
 			return
@@ -150,12 +180,12 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		c.serveLocal(w, r, lease, src, names[i], obj, cancel, idle, obs, reject)
+		c.serveLocalCached(w, r, lease, src, names[i], obj, cacheAllowed, cancel, idle, obs, reject)
 		return
 	}
 	reject(404, "object_not_found")
 }
-func (c *CDN) serveLocal(w http.ResponseWriter, r *http.Request, lease runtime.HTTPLease, src runtime.PreparedCDNSource, name string, obj storage.Object, cancel context.CancelCauseFunc, idle time.Duration, obs *observation, reject func(int, string)) {
+func (c *CDN) serveLocal(w http.ResponseWriter, r *http.Request, lease runtime.HTTPLease, src runtime.PreparedCDNSource, name string, obj storage.Object, readerAt io.ReaderAt, fill *cdncache.Fill, cancel context.CancelCauseFunc, idle time.Duration, obs *observation, reject func(int, string)) {
 	ctx := r.Context()
 	rc := http.NewResponseController(w)
 	settings := c.prepared.Settings
@@ -190,10 +220,10 @@ func (c *CDN) serveLocal(w http.ResponseWriter, r *http.Request, lease runtime.H
 		hash := sha256.Sum256([]byte(fmt.Sprintf("%d:%s:%d:%s", lease.Revision, src.ID, src.Revision, meta.Version)))
 		h.Set("ETag", fmt.Sprintf("W/\"%x\"", hash))
 	}
-	cw := &cdnWriter{ResponseWriter: w, rc: rc, ctx: ctx, idle: idle, limit: settings.MaxResponseBytes, head: r.Method == "HEAD", ranges: settings.RangeRequests, obs: obs}
+	cw := &cdnWriter{ResponseWriter: w, rc: rc, ctx: ctx, idle: idle, limit: settings.MaxResponseBytes, head: r.Method == "HEAD", ranges: settings.RangeRequests, obs: obs, fill: fill}
 	// A section fixes the response length to the opened descriptor's observed
 	// size; no extra bytes can leak if the file grows during a transfer.
-	reader := io.NewSectionReader(cdnReaderAt{ctx: ctx, idle: idle, r: obj, cancel: cancel}, 0, meta.Size)
+	reader := io.NewSectionReader(cdnReaderAt{ctx: ctx, idle: idle, r: readerAt, cancel: cancel}, 0, meta.Size)
 	http.ServeContent(cw, r, path.Base(name), meta.Modified, reader)
 	if cw.rejected {
 		return
@@ -251,6 +281,7 @@ type cdnWriter struct {
 	expected, sent                  int64
 	err                             error
 	obs                             *observation
+	fill                            *cdncache.Fill
 }
 
 func (w *cdnWriter) WriteHeader(status int) {
@@ -316,6 +347,9 @@ func (w *cdnWriter) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	n, err := w.ResponseWriter.Write(p)
+	if n > 0 && w.obs.status == 200 && w.fill != nil {
+		w.fill.Observe(p[:n])
+	}
 	w.sent += int64(n)
 	w.obs.m.responseBytes.Add(uint64(n))
 	if err == nil && n != len(p) {

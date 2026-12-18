@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/fredsm/conflux-service-hub/internal/cdncache"
+	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/storage"
 )
@@ -17,12 +19,17 @@ type PreparedCDN struct {
 	StorageRevision int64
 	Sources         []PreparedCDNSource
 	Check           func(context.Context, HTTPLease) error
+	CachePolicy     *connectivity.CachePolicy
+	CacheRevision   int64
+	CacheRoot       string
+	CacheBudget     *cdncache.Budget
 }
 type PreparedCDNSource struct {
-	ID       string
-	Revision int64
-	Open     CDNOpen
-	Fetch    func(context.Context, HTTPLease, *http.Request) (*http.Response, error)
+	ID        string
+	Revision  int64
+	Open      CDNOpen
+	Fetch     func(context.Context, HTTPLease, *http.Request) (*http.Response, error)
+	Cacheable bool
 }
 type CDNResolver func(context.Context, flux.Definition) (PreparedCDN, error)
 type CDNFactory func(flux.Definition, PreparedCDN) (Instance, error)
@@ -63,6 +70,13 @@ func (l *Library) PrepareCDN(ctx context.Context, d flux.Definition) (PreparedCD
 	}
 	if p.Check == nil || len(p.Sources) != len(s.Sources) {
 		return PreparedCDN{}, errors.New("CDN dependency unavailable")
+	}
+	if s.CachePolicyID != "" {
+		if p.CachePolicy == nil || !p.CachePolicy.Valid() || p.CachePolicy.CacheRanges || p.CacheRevision < 1 || p.CacheBudget == nil {
+			return PreparedCDN{}, errors.New("CDN cache dependency unavailable")
+		}
+	} else if p.CachePolicy != nil {
+		return PreparedCDN{}, errors.New("unexpected CDN cache dependency")
 	}
 	for i, src := range p.Sources {
 		if src.ID != s.Sources[i].ResourceID || src.Revision < 1 ||
