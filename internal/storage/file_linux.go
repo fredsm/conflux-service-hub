@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path"
@@ -97,10 +98,17 @@ func (s *fileScope) openShare() (int, error) {
 	root, err := checkedRoot(s.resource.Definition)
 	if err != nil { return -1, err }
 	defer unix.Close(root)
-	return dirAt(root, s.prefix)
+	fd,err:=dirAt(root,s.prefix)
+	if err!=nil{return -1,err}
+	if s.expectedIdentity!=""{
+		id,e:=identity(fd)
+		if e!=nil||id.String()!=s.expectedIdentity {unix.Close(fd);return -1,ErrConflict}
+	}
+	return fd,nil
 }
 
 type fileIdentity struct { dev, ino, mount uint64 }
+func (id fileIdentity) String()string{return fmt.Sprintf("%d:%d:%d",id.dev,id.ino,id.mount)}
 
 func identity(fd int) (fileIdentity, error) {
 	var st unix.Stat_t

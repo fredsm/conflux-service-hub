@@ -35,6 +35,7 @@ type fileScope struct {
 	prefix string
 	writable bool
 	maxBytes int64
+	expectedIdentity string
 	authorize FileAuthorizer
 	reserve FileReservation
 	cursor cipher.AEAD
@@ -44,6 +45,17 @@ type fileScope struct {
 // from operator root approval and the registry writable flag; neither grants
 // writes alone. Stage 8D–8F intentionally does not wire any client adapter.
 func (s *Service) PrepareFiles(resource Resource, share ShareResource, authorize FileAuthorizer, reserve FileReservation) (FileScope, error) {
+	return s.prepareFiles(resource,share,authorize,reserve,"")
+}
+
+// PrepareFilesPinned additionally requires the measured physical share identity
+// for a durable transfer. Every acquisition checks that same identity.
+func (s *Service) PrepareFilesPinned(resource Resource,share ShareResource,authorize FileAuthorizer,reserve FileReservation,expectedIdentity string)(FileScope,error) {
+	if expectedIdentity=="" {return nil,ErrDenied}
+	return s.prepareFiles(resource,share,authorize,reserve,expectedIdentity)
+}
+
+func (s *Service) prepareFiles(resource Resource, share ShareResource, authorize FileAuthorizer, reserve FileReservation, expectedIdentity string) (FileScope, error) {
 	d := share.Definition
 	if s == nil || authorize == nil || !connectivity.ValidID(resource.ID) || resource.Revision < 1 ||
 		!connectivity.ValidID(share.ID) || share.Revision < 1 || !d.Valid() || d.StorageID != resource.ID {
@@ -61,7 +73,7 @@ func (s *Service) PrepareFiles(resource Resource, share ShareResource, authorize
 	cursor, err := cipher.NewGCM(block)
 	if err != nil { return nil, ErrUnavailable }
 	f := &fileScope{service:s,resource:resource,shareID:share.ID,shareRevision:share.Revision,prefix:d.Prefix,
-		writable:d.Writable,maxBytes:min(d.Quota.MaxPendingBytes,d.Quota.MaxBytes,int64(MaxAtomicFileBytes)),authorize:authorize,reserve:reserve,cursor:cursor}
+		writable:d.Writable,maxBytes:min(d.Quota.MaxPendingBytes,d.Quota.MaxBytes,int64(MaxAtomicFileBytes)),authorize:authorize,reserve:reserve,cursor:cursor,expectedIdentity:expectedIdentity}
 	if d.Quota.MaxClientBytes > 0 { f.maxBytes = min(f.maxBytes, d.Quota.MaxClientBytes) }
 	return preparedFileScope(f)
 }
