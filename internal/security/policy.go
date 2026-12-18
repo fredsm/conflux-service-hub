@@ -36,7 +36,7 @@ func HasScope(scopes []Scope,wanted Scope)bool{
 }
 
 func ValidMethod(method string)bool{
-	switch method{case "GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS":return true}
+	switch method{case "GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS","PROPFIND","MKCOL","MOVE":return true}
 	return false
 }
 type AccessRequest struct {
@@ -52,7 +52,7 @@ type Rule struct {
 	Methods []string `json:"methods,omitempty"`
 }
 func(r Rule)valid()bool{
-	if (r.Effect!="allow"&&r.Effect!="deny")||!r.Scope.Valid()||len(r.Methods)>7{return false}
+	if (r.Effect!="allow"&&r.Effect!="deny")||!r.Scope.Valid()||len(r.Methods)>10{return false}
 	seen:=map[string]bool{}
 	for _,m:=range r.Methods{if !ValidMethod(m)||seen[m]{return false};seen[m]=true}
 	return true

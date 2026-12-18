@@ -69,7 +69,8 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 		defer dec(&counter.activeRequests)
 		fail := func(status int, code string) { counter.rejected(code); serviceError(w, status, code) }
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		if !canonicalPath(r) {
+		strictPath:=canonicalPath(r)
+ if !strictPath && !canonicalWebDAVPath(r) {
 			fail(400, "invalid_path")
 			return
 		}
@@ -105,16 +106,17 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 			return
 		}
 		var hash []byte
+ basicUser:=""
 		if len(values) > 0 {
 			if len(values) != 1 || p.Listener.ClientTrustProfileID != "" {
 				fail(401, "authentication_required")
 				return
 			}
 			scheme, raw, ok := strings.Cut(values[0], " ")
-			if !ok || !strings.EqualFold(scheme, "Bearer") {
-				fail(401, "authentication_required")
-				return
-			}
+			if !ok {fail(401,"authentication_required");return}
+ if strings.EqualFold(scheme,"Basic") {
+  var valid bool;basicUser,raw,valid=r.BasicAuth();if !valid||!security.ValidPolicyID(basicUser){fail(401,"authentication_required");return}
+ }else if !strings.EqualFold(scheme,"Bearer"){fail(401,"authentication_required");return}
 			hash, ok = security.ClientTokenHash(raw)
 			if !ok {
 				fail(401, "authentication_required")
@@ -122,14 +124,19 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 			}
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		admission, err := m.vault.AdmitService(ctx, p.ID, p.Generation, host, r.URL.Path, r.Method, r.TLS, hash, time.Now())
+		admit:=func(call context.Context,path string)(store.ServiceAdmission,error){
+ if basicUser!=""{return m.vault.AdmitServiceBasic(call,p.ID,p.Generation,host,path,r.Method,r.TLS,hash,basicUser,time.Now())}
+ return m.vault.AdmitService(call,p.ID,p.Generation,host,path,r.Method,r.TLS,hash,time.Now())
+ }
+ admission, err := admit(ctx,r.URL.Path)
 		cancel()
 		defer clear(hash)
 		if err != nil {
 			fail(503, "unavailable")
 			return
 		}
-		switch admission.Code {
+		if !strictPath&&admission.Route.Action!="webdav"{fail(400,"invalid_path");return}
+ switch admission.Code {
 		case "allowed":
 			counter.admitted.Add(1)
 		case "route_not_found":
@@ -142,6 +149,7 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 			fail(405, admission.Code)
 			return
 		case "authentication_required":
+ if admission.Route.Action=="webdav"&&p.Listener.ClientTrustProfileID==""{w.Header().Set("WWW-Authenticate",`Basic realm="CONFLUX WebDAV", charset="UTF-8"`)}
 			fail(401, admission.Code)
 			return
 		case "permission_denied":
@@ -165,11 +173,15 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 				CredentialKind:admission.CredentialKind,CredentialID:admission.CredentialID,
 				Recheck:func(call context.Context)error{
 					check,cancel:=context.WithTimeout(call,5*time.Second);defer cancel()
-					current,e:=m.vault.AdmitService(check,p.ID,p.Generation,host,original.URL.Path,original.Method,original.TLS,hash,time.Now())
+					current,e:=admit(check,original.URL.Path)
 					if e!=nil{return storage.ErrUnavailable}
 					if current!=admission{return storage.ErrDenied}
 					return nil
 				},
+ RecheckPath:func(call context.Context,path string)error{
+  check,cancel:=context.WithTimeout(call,5*time.Second);defer cancel()
+  current,e:=admit(check,path);if e!=nil{return storage.ErrUnavailable};if current!=admission{return storage.ErrDenied};return nil
+ },
 			})
 		}else{clear(hash)}
 		r = r.Clone(admittedCtx)
@@ -205,4 +217,10 @@ func (b *trailerCheckedBody) Read(p []byte) (int, error) {
 		return n, errors.New("request trailers are not supported")
 	}
 	return n, e
+}
+
+func canonicalWebDAVPath(r *http.Request)bool{
+ if r.URL==nil||r.URL.IsAbs()||r.URL.Host!=""||!strings.HasPrefix(r.RequestURI,"/")||!connectivity.CanonicalDAVURL(r.URL){return false}
+ raw,_,_:=strings.Cut(r.RequestURI,"?")
+ return raw==r.URL.EscapedPath()
 }

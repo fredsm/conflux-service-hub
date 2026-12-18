@@ -24,8 +24,8 @@ func(l *Library) RegisterFile(resolver FileResolver,factory FileFactory)error{
 	return nil
 }
 func(l *Library) PrepareFile(ctx context.Context,d flux.Definition)(PreparedFile,error){
-	settings,e:=flux.FileSettingsFor(d);if e!=nil||(d.Type!=flux.FileServiceType&&d.Type!=flux.SFTPType){return PreparedFile{},flux.ErrFileSettings}
-	l.mu.RLock();resolver:=l.fileResolver;if d.Type==flux.SFTPType{resolver=l.sftpResolver};l.mu.RUnlock()
+	settings,e:=flux.FileSettingsFor(d);if e!=nil||!flux.IsFileServiceType(d.Type){return PreparedFile{},flux.ErrFileSettings}
+	l.mu.RLock();resolver:=l.fileResolver;if d.Type==flux.SFTPType{resolver=l.sftpResolver};if d.Type==flux.WebDAVType{resolver=l.davResolver};l.mu.RUnlock()
 	if resolver==nil{return PreparedFile{},errors.New("file service unavailable")}
 	p:=PreparedFile{Settings:settings}
 	// Disabled desired instances do not require a live filesystem capability.
@@ -43,4 +43,13 @@ func(l *Library) RegisterSFTP(resolver FileResolver,factory FileFactory)error{
 	l.sftpResolver=resolver;l.sftpFactory=factory
 	c:=l.catalog[flux.SFTPType];c.Available=true;l.catalog[flux.SFTPType]=c
 	return nil
+}
+
+func(l *Library) RegisterWebDAV(resolver FileResolver,factory FileFactory)error{
+ if resolver==nil||factory==nil{return errors.New("WebDAV resolver and factory required")}
+ l.mu.Lock();defer l.mu.Unlock()
+ if l.davFactory!=nil{return errors.New("WebDAV already registered")}
+ l.davResolver=resolver;l.davFactory=factory
+ capability:=l.catalog[flux.WebDAVType];capability.Available=true;l.catalog[flux.WebDAVType]=capability
+ return nil
 }

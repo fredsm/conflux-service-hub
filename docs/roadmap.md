@@ -83,3 +83,5 @@ Stage 8G–8I: [shared transfer manager, durable quota and recovery](stage-8-tra
 Stage 8J–8L: [opt-in HTTPS File Service, scoped downloads, atomic uploads and resumable sessions](stage-8-https.md). SFTP, WebDAV, cache coherence and typed management editing remain later checkpoints.
 
 Stage 8M–8O: [SFTP public-key authentication, Vault host identity and bounded file transfers](stage-8-sftp.md) on schema 15. Builds use the patched SSH/SFTP dependencies with Go 1.26. WebDAV and CDN coherence remain later checkpoints.
+
+Stage 8P–8R: [bounded WebDAV discovery, shared atomic transfers and directory operations](stage-8-webdav.md) on schema 15. Full DAV locking, recursive mutations, COPY and dead properties are not advertised; cross-protocol coordination is required before enabling them. 8S–8U addresses CDN coherence, security and observability.

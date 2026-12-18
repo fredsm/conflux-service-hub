@@ -264,6 +264,9 @@ func OpenWithSFTP(ctx context.Context,databasePath,keyDir string,protected []net
 		e=l.RegisterFile(resolveFiles,func(d flux.Definition,p runtime.PreparedFile)(runtime.Instance,error){return httpflux.NewFileService(d.ID,p,tr)})
 		if e!=nil{_ = a.Close();return nil,e}
 		s.EnableHTTPSFileServices()
+ e=l.RegisterWebDAV(resolveFiles,func(d flux.Definition,p runtime.PreparedFile)(runtime.Instance,error){return httpflux.NewWebDAV(d.ID,p,tr)})
+ if e!=nil{_ = a.Close();return nil,e}
+ s.EnableWebDAVFileServices()
 		if len(approvedSFTP)>0{
 			e=l.RegisterSFTP(func(ctx context.Context,d flux.Definition)(runtime.FilePins,error){
 				settings,e:=flux.FileSettingsFor(d);if e!=nil||!approvedSFTP[settings.Bind]{return runtime.FilePins{},storage.ErrDenied}

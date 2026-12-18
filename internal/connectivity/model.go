@@ -211,7 +211,7 @@ func ValidRequestPath(p string) bool {
 func validRoute(r Route) bool {
 	if !ValidID(r.ListenerID) || !ValidID(r.FluxID) || (r.Host != "*" && !validHost(r.Host)) || !ValidPath(r.PathPrefix) { return false }
 	switch r.Action {
-	case "read", "write", "invoke":
+	case "read", "write", "invoke", "webdav":
 		return true
 	}
 	return false

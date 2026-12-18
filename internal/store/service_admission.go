@@ -123,7 +123,17 @@ type ServiceAdmission struct {
 // and desired Flux revision in one SQLite transaction. All inputs (including
 // the actual connection state) come from the trusted service listener.
 func(v *Vault) AdmitService(ctx context.Context,id,generation,host,path,method string,state *tls.ConnectionState,hash []byte,now time.Time)(ServiceAdmission,error){
-	out:=ServiceAdmission{Code:"unavailable"}
+	return v.admitService(ctx,id,generation,host,path,method,state,hash,"",now)
+}
+
+// AdmitServiceBasic allows the existing opaque client token in Basic framing
+// only on a WebDAV route and only with its exact client ID as username.
+func(v *Vault) AdmitServiceBasic(ctx context.Context,id,generation,host,path,method string,state *tls.ConnectionState,hash []byte,user string,now time.Time)(ServiceAdmission,error){
+ if !security.ValidPolicyID(user){return ServiceAdmission{Code:"authentication_required"},nil}
+ return v.admitService(ctx,id,generation,host,path,method,state,hash,user,now)
+}
+func(v *Vault) admitService(ctx context.Context,id,generation,host,path,method string,state *tls.ConnectionState,hash []byte,basicUser string,now time.Time)(ServiceAdmission,error){
+ out:=ServiceAdmission{Code:"unavailable"}
 	tx,err:=v.s.db.BeginTx(ctx,nil);if err!=nil{return out,err};defer tx.Rollback()
 	t,err:=newTLSValidator(ctx,v,tx,nil,now);if err!=nil{return out,err}
 	l,err:=t.checkActiveListener(ctx,id,generation)
@@ -140,8 +150,14 @@ func(v *Vault) AdmitService(ctx context.Context,id,generation,host,path,method s
 	router,err:=connectivity.CompileRouter(t.definitions());if err!=nil{return out,err}
 	if connectivity.ReservedServicePath(path){out.Code="route_not_found";return out,nil}
 	route,ok:=router.Match(id,host,path);if !ok{out.Code="route_not_found";return out,nil}
-	if !route.MethodAllowed(method){out.Code="method_not_allowed";return out,nil}
-	req:=security.AccessRequest{Scope:security.Scope{Resource:"flux:"+route.FluxID,Action:route.Action},Method:method}
+	if route.Action=="webdav"{out.Route=route}
+ if !route.MethodAllowed(method){out.Code="method_not_allowed";return out,nil}
+	action:=route.Action
+ if route.Action=="webdav"{
+  out.Route=route
+  action=connectivity.DAVAction(method)
+ }else if basicUser!=""{out.Code="authentication_required";return out,nil}
+ req:=security.AccessRequest{Scope:security.Scope{Resource:"flux:"+route.FluxID,Action:action},Method:method}
 	var p security.Principal;var decision security.Decision
 	if l.ClientTrustProfileID!=""{
 		if len(hash)!=0{out.Code="authentication_required";return out,nil}
@@ -151,16 +167,16 @@ func(v *Vault) AdmitService(ctx context.Context,id,generation,host,path,method s
 		p,decision,err=authorizeClientTokenTx(ctx,tx,hash,req,now)
 	}
 	if err!=nil{return out,err}
-	if !p.Valid()||p.Kind!=security.Client{out.Code="authentication_required"}else if !decision.Allowed{out.Code="permission_denied"}else{
+	if !p.Valid()||p.Kind!=security.Client||basicUser!=""&&p.ID!=basicUser{out.Code="authentication_required"}else if !decision.Allowed{out.Code="permission_denied"}else{
 		var revision uint64;var raw []byte
 		err=tx.QueryRowContext(ctx,"SELECT revision,definition FROM fluxes WHERE id=?",route.FluxID).Scan(&revision,&raw)
 		if err!=nil&&!errors.Is(err,ErrNotFound)&&!errors.Is(err,sql.ErrNoRows){return out,err}
 		if err==nil{
 			var d flux.Definition
 			if json.Unmarshal(raw,&d)!=nil||d.Validate()!=nil||d.ID!=route.FluxID||revision==0{return out,connectivity.ErrInvalid}
-			if d.Enabled{
+			if d.Enabled && (d.Type==flux.WebDAVType)==(route.Action=="webdav"){
 				out=ServiceAdmission{Route:route,Principal:p,FluxRevision:revision,Code:"allowed"}
-				if d.Type==flux.FileServiceType{
+				if d.Type==flux.FileServiceType||d.Type==flux.WebDAVType{
 					// Credential identity is resolved in the same admission transaction.
 					out.FileService=true
 					if l.ClientTrustProfileID!=""{

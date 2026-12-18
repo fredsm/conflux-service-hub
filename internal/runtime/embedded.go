@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+ "github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"sync"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
@@ -225,7 +226,8 @@ func (e *EmbeddedExecutor) DispatchHTTP(id string, revision uint64, w http.Respo
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	}
 	ctx := context.WithValue(r.Context(), leaseKey{}, HTTPLease{FluxID: id, Revision: revision})
-	if r.URL != nil && r.URL.RawPath == "" && r.URL.EscapedPath() == r.URL.Path {
+	route,_:=AdmittedRoute(ctx)
+ if r.URL != nil && (r.URL.RawPath == "" && r.URL.EscapedPath() == r.URL.Path || route.Action=="webdav" && connectivity.CanonicalDAVURL(r.URL)) {
 		ctx = context.WithValue(ctx, requestPathKey{}, r.URL.Path)
 	} else {
 		ctx = context.WithValue(ctx, requestPathKey{}, "")

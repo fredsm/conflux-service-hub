@@ -25,7 +25,7 @@ func pathMatches(prefix, p string) bool {
 // Exact host beats wildcard; within one host class the longest prefix wins.
 // Missing, invalid, and unmatched input never produces a default route.
 func (r *Router) Match(listener, host, p string) (Route, bool) {
-	if r == nil || !ValidID(listener) || !validHost(host) || !ValidRequestPath(p) { return Route{}, false }
+	if r == nil || !ValidID(listener) || !validHost(host) || (!ValidRequestPath(p) && !ValidDAVPath(p)) { return Route{}, false }
 	var best Route
 	found := false
 	for _, route := range r.routes {
@@ -35,6 +35,7 @@ func (r *Router) Match(listener, host, p string) (Route, bool) {
 			best, found = route, true
 		}
 	}
+	if found && best.Action!="webdav" && !ValidRequestPath(p) { return Route{},false }
 	return best, found
 }
 
@@ -50,6 +51,7 @@ func ReservedServicePath(p string)bool{
 
 // MethodAllowed is the route action boundary, in addition to client policy.
 func(r Route) MethodAllowed(method string)bool{
+	if r.Action=="webdav" { return DAVAction(method)!="" }
 	switch method{
 	case "GET","HEAD","OPTIONS":return r.Action=="read"||r.Action=="invoke"
 	case "POST","PUT","PATCH","DELETE":return r.Action=="write"||r.Action=="invoke"

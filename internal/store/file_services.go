@@ -73,3 +73,5 @@ func (s *Store) ValidateFileConfiguration(ctx context.Context, d flux.Definition
 func(s *Store) EnableHTTPSFileServices(){s.httpsFiles.Store(true)}
 
 func(s *Store) EnableSFTPFileServices(){s.sftpFiles.Store(true)}
+
+func(s *Store) EnableWebDAVFileServices(){s.davFiles.Store(true)}

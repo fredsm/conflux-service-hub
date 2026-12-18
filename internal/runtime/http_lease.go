@@ -49,6 +49,7 @@ func MatchesCDNObject(ctx context.Context, prefix, name string) bool {
 type FileHTTPAdmission struct {
 	CredentialKind, CredentialID string
 	Recheck func(context.Context) error
+ RecheckPath func(context.Context,string) error
 }
 type fileAdmissionKey struct{}
 func WithFileHTTPAdmission(ctx context.Context,a FileHTTPAdmission) context.Context {

@@ -266,11 +266,9 @@ func (h *HumanAuth) draftValidate(w http.ResponseWriter, r *http.Request) {
 		available:=false
 		if err==nil {
 			code="capability_unavailable"
-			if d.Definition.Type==flux.FileServiceType||d.Definition.Type==flux.SFTPType {
-				candidate:=d.Definition;candidate.Enabled=true
-				available=h.orchestrator.ValidateManaged(r.Context(),candidate)==nil
-				if available{code="configuration_valid"}
-			}
+			candidate:=d.Definition;candidate.Enabled=true
+ available=h.orchestrator.ValidateManaged(r.Context(),candidate)==nil
+ if available{code="configuration_valid"}
 		}
 		writeJSON(w, map[string]any{"valid": available, "configuration_valid": err == nil, "activatable": available, "code": code, "storage_tested": false, "network_tested": false, "share_revision": p.ShareRevision, "storage_revision": p.StorageRevision})
 		return
