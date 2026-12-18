@@ -11,13 +11,14 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
  try {
   const page = await browser.newPage({viewport:{width:1250,height:850}});
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
-  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[];
+  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,cdnDraft=null,cdnActive=null,purges=0,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[];
   const registry=new Map([
+   ["draft-root",{revision:1,definition:{id:"draft-root",name:"Unapproved root",kind:"storage",storage:{root:"/srv/draft",backend:"local"}}}],
    ["private-trust",{revision:1,definition:{id:"private-trust",name:"Private trust",kind:"trust",trust:{mode:"custom",authorities:[{ref:"vault://ca",version:1}]}}}],
    ["edge-cert",{revision:1,definition:{id:"edge-cert",name:"Edge certificate",kind:"certificate-profile",certificate:{material:{ref:"vault://pair",version:1},trust_profile_id:"private-trust",usage:"server",names:["maps.home"]}}}]
   ]);
   let updateChecks=0,updateJob={},pipelineDraft=null,pipelinePublished=null;
-  const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:false},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true}];
+  const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:true},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true}];
   const session={id:"mock-session",expires_at:Math.floor(Date.now()/1000)+3600};
   await page.route("https://conflux.test/**",async route=>{
    const u=new URL(route.request().url()),method=route.request().method();
@@ -41,15 +42,15 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/pipelines/smoke-hash/history")return respond({items:[pipelinePublished]});
    if(p==="/pipelines/smoke-hash/revisions/1")return respond(pipelinePublished);
    if(p==="/pipelines/smoke-hash/revisions/1/consumers")return respond({items:[],possibly_truncated:false});
-   if(p==="/fluxes")return respond(httpActive?[httpActive]:[]);
+   if(p==="/fluxes")return respond([httpActive,cdnActive].filter(Boolean));
    if(p==="/events")return respond([]);
-   if(p==="/flux-drafts")return respond({items:[draft,httpDraft].filter(Boolean),next_cursor:""});
+   if(p==="/flux-drafts")return respond({items:[draft,httpDraft,cdnDraft].filter(Boolean),next_cursor:""});
    if(p==="/flux-drafts/test-draft"&&method==="PUT"){
     assert.equal(route.request().headers()["x-csrf-token"],"mock");
     const body=route.request().postDataJSON();assert.equal(body.definition.id,"test-draft");assert.equal(body.base_revision,0);
     draft={definition:body.definition,base_revision:0,token:"x".repeat(64)};return respond(draft);
    }
-   if(p==="/flux-drafts/test-draft/validate")return respond({valid:false,code:"flux_not_activatable"});
+   if(p==="/flux-drafts/test-draft/validate")return respond({valid:false,configuration_valid:false,activatable:false,code:"flux_not_activatable",storage_tested:false,network_tested:false});
    if(p==="/flux-drafts/http-relay"&&method==="PUT"){
     assert.equal(route.request().headers()["x-csrf-token"],"mock");
     const b=route.request().postDataJSON(),d=b.definition,s=d.settings;assert.equal(d.type,"api-relay");assert.equal(d.runtime,"embedded");assert.deepEqual(d.resourceRefs,["routing"]);assert.deepEqual(d.secretRefs,["vault://routing-token"]);assert.deepEqual(s.methods,["POST"]);assert.equal(s.upstream_id,"routing");assert.equal(s.path_mode,"fixed");assert.equal(s.upstream_path,"/route");assert.equal(s.query_mode,"none");assert.equal(s.auth_mode,"bearer");assert.equal(s.auth_ref,"vault://routing-token");assert.equal(s.streaming,true);assert.equal(s.max_request_bytes,2097152);assert.equal(s.request_idle_seconds,20);assert.equal(b.base_revision,0);
@@ -58,13 +59,26 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/flux-drafts/http-relay/validate"){assert.equal(route.request().postDataJSON().token,httpDraft.token);return respond({valid:true,configuration_valid:true,activatable:true,network_tested:false})}
    if(p==="/flux-drafts/http-relay/activate"){assert.equal(route.request().postDataJSON().token,httpDraft.token);httpActive={id:"http-relay",name:"Routing relay",type:"api-relay",enabled:true,desiredRevision:1,observed:{state:"running",revision:1}};return respond({activation:"applied",record:{revision:1,definition:httpDraft.definition}})}
    if(p==="/fluxes/http-relay/http-metrics")return respond({id:"http-relay",type:"api-relay",desired_revision:1,metrics:{observed_revision:1,state:"running",available:true,sampled_at:new Date().toISOString(),counters:{started_at:new Date().toISOString(),requests:3,active:1,peak:1,completed:2,rejected:0,aborted:0,busy:0,timeouts:0,request_limit:0,response_limit:0,upstream_failures:0,request_bytes:2048,response_bytes:4096,response_2xx:2,response_3xx:0,response_4xx:0,response_5xx:0,duration_milliseconds:20}}});
+   if(p==="/flux-drafts/ui-cdn"&&method==="PUT"){
+    assert.equal(route.request().headers()["x-csrf-token"],"mock");
+    const b=route.request().postDataJSON(),d=b.definition,s=d.settings;
+    assert.equal(d.runtime,"embedded");assert.deepEqual(d.resourceRefs,["routing","ui-maps","ui-cache"]);assert.deepEqual(d.secretRefs,["vault://origin-key"]);
+    assert.deepEqual(s.sources,[{kind:"remote",resource_id:"routing",prefix:"tiles",auth_mode:"api-key",auth_ref:"vault://origin-key",auth_header:"X-API-Key"},{kind:"local",resource_id:"ui-maps",prefix:"regional"}]);
+    assert.equal(s.fallback_on_not_found,true);assert.equal(s.range_requests,true);assert.equal(s.cache_policy_id,"ui-cache");assert.equal(s.max_response_bytes,1099511627776);assert.equal(d.requestPipeline,"");
+    cdnDraft={definition:d,base_revision:0,token:"c".repeat(64)};return respond(cdnDraft);
+   }
+   if(p==="/flux-drafts/ui-cdn/validate"){assert.equal(route.request().postDataJSON().token,cdnDraft.token);return respond({valid:true,configuration_valid:true,activatable:true,storage_tested:false,network_tested:false,source_revisions:{routing:1,"ui-maps":1},cache_revision:1})}
+   if(p==="/flux-drafts/ui-cdn/activate"){assert.equal(route.request().postDataJSON().token,cdnDraft.token);cdnActive={id:"ui-cdn",name:"Map CDN",type:"cdn",enabled:true,desiredRevision:1,observed:{state:"running",revision:1}};cdnDraft=null;return respond({activation:"applied"})}
+   if(p==="/fluxes/ui-cdn/http-metrics")return respond({id:"ui-cdn",type:"cdn",desired_revision:1,metrics:{observed_revision:1,state:"running",available:true,sampled_at:new Date().toISOString(),counters:{requests:3,active:0,peak:1,completed:3,rejected:0,aborted:0,duration_milliseconds:30,response_bytes:123,cache_enabled:true,cache_hits:2,cache_purges:purges,cache_range_hits:1,cache_range_fills:1,cdn_sources:[{kind:"remote",resource_id:"routing",revision:1,attempts:3,misses:1,completed:2,failures:0},{kind:"local",resource_id:"ui-maps",revision:1,attempts:1,misses:0,completed:1,failures:0}]}}});
+   if(p==="/fluxes/ui-cdn/cache/purge"){assert.equal(role,"administrator");assert.equal(method,"POST");assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(route.request().postDataJSON(),{expected_revision:1});purges++;return respond({purged:true})}
+   if(p.endsWith("/storage-status"))return respond({revision:1,backend:"local",available:true,code:"ready",capabilities:{read:true,seek:true,write:false},active_readers:0,reader_limit:64,global_active_readers:1,global_reader_limit:256});
    if(p==="/connectivity")return respond({items:[...registry.values()],next_cursor:"",mode:"managed_service_listeners"});
    if(p==="/connectivity-diagnostics")return respond({started_at:new Date().toISOString(),sampled_at:new Date().toISOString(),reconcile_attempts:1,reconcile_errors:0,protected_addresses:["127.0.0.1:8443","127.0.0.1:8444"],upstream:{attempts:0,configuration_rejected:0,transport_failed:0,responses_opened:0},listeners:[...registry.values()].filter(x=>x.definition.listener).map(x=>({id:x.definition.id,address:x.definition.listener.address,protocol:x.definition.listener.protocol,desired_revision:x.revision,observed_revision:x.definition.listener.enabled?x.revision:0,desired_enabled:x.definition.listener.enabled,state:x.definition.listener.enabled?"running":"disabled",code:x.definition.listener.enabled?"ready":"disabled",counters:{requests:3,admitted:0,dispatched:0,invalid_requests:0,authentication_denied:1,policy_denied:0,no_route:2,unavailable:0,active_requests:0,peak_requests:1,connections:3,active_connections:0,peak_connections:1,tls_guard_rejected:0}}))});
    if(p==="/connectivity-route-preview"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.listener_id,"maps-edge");assert.equal(b.host,"maps.home");return respond({code:"matched",matched:true,listener_enabled:true,authentication:"bearer",host_declared:true,route_id:"maps-route",route:{path_prefix:"/maps"},required_scope:{resource:"flux:maps",action:"read"},method_allowed:true,target_desired:"missing"})}
    if(p.endsWith("/tls-status"))return respond({revision:1,valid:true,code:"valid",certificate:{sha256:"a".repeat(64),not_before:Math.floor(Date.now()/1000)-10,not_after:Math.floor(Date.now()/1000)+86400,chain_length:1}});
    if(p.endsWith("/transport-status"))return respond({revision:1,valid:true,network_tested:false,code:"configuration_valid",checked_at:new Date().toISOString()});
    if(p.startsWith("/connectivity/")&&method==="PUT"){
-    assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON(),id=p.split("/")[2],old=registry.get(id);assert.equal(b.definition.id,id);assert.equal(b.expected_revision,old?.revision||0);if(id==="routing")assert.deepEqual(b.definition.upstream.allowed_cidrs,["192.168.20.15/32"]);if(id==="maps-edge"&&!old)assert.equal(b.definition.listener.enabled,false);const rec={definition:b.definition,revision:(old?.revision||0)+1};registry.set(id,rec);return respond(rec)
+    assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON(),id=p.split("/")[2],old=registry.get(id);assert.equal(b.definition.id,id);assert.equal(b.expected_revision,old?.revision||0);if(id==="routing")assert.deepEqual(b.definition.upstream.allowed_cidrs,["192.168.20.15/32"]);if(id==="ui-cache")assert.deepEqual(b.definition.cache_policy,{mode:"disk",max_bytes:67108864,max_object_bytes:16777216,default_ttl_seconds:60,max_ttl_seconds:3600,cache_ranges:true,segment_bytes:1048576});if(id==="ui-maps")assert.deepEqual(b.definition.storage,{root:"/srv/conflux/maps",backend:"local",writable:false});if(id==="maps-edge"&&!old)assert.equal(b.definition.listener.enabled,false);const rec={definition:b.definition,revision:(old?.revision||0)+1};registry.set(id,rec);return respond(rec)
    }
    if(p==="/vault"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();if(b.type==="encryption-key"){assert.equal(b.value,Buffer.alloc(32,7).toString("base64"));cryptoRecord={id:b.id,name:b.name,type:b.type,version:1,revision:1,enabled:true};return respond(cryptoRecord,201)}assert.equal(b.type,"tls-keypair");assert.equal(b.value.private_key_pem,"fixture private key");assert.equal(b.value.certificate_pem,"fixture chain");importedPair=true;return respond({id:b.id,version:1},201)}
    if(p==="/clients")return respond({items:[{id:"watch",name:"Watch",enabled:true}],next_cursor:""});
@@ -100,10 +114,13 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"New draft"}).click();
   await page.getByLabel("Flux ID",{exact:true}).fill("test-draft");
   await page.getByLabel("Name",{exact:true}).fill("Test draft");
+  await page.getByLabel("Source 1 resource",{exact:true}).selectOption("draft-root");
   await page.getByRole("button",{name:"Save",exact:true}).click();
   await page.getByRole("cell",{name:"test-draft",exact:true}).waitFor();
   await page.getByRole("button",{name:"Validate",exact:true}).click();
-  await page.getByText("This configuration cannot activate yet.",{exact:false}).waitFor();
+  await page.getByRole("dialog",{name:"CDN validation · test-draft"}).waitFor();
+  await page.getByText("Invalid configuration",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
   await page.getByRole("button",{name:"Resources",exact:true}).click();
   await page.getByRole("button",{name:"New upstream",exact:true}).click();
   await page.getByLabel("Upstream ID",{exact:true}).fill("routing");
@@ -114,6 +131,26 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByText("routing.home:9443",{exact:false}).waitFor();
   await page.getByRole("button",{name:"Check configuration"}).click();
   await page.getByText("No · DNS and connection are not attempted",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  // Stage 7S: manage storage metadata and disk range cache policy.
+  await page.getByRole("button",{name:"New storage root",exact:true}).click();
+  await page.getByLabel("Storage root ID",{exact:true}).fill("ui-maps");
+  await page.getByLabel("Name",{exact:true}).fill("UI maps");
+  await page.getByLabel("Absolute storage root",{exact:true}).fill("/srv/conflux/maps");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  const mapsRow=page.getByRole("row").filter({hasText:"UI maps"});
+  await mapsRow.getByRole("button",{name:"Check storage",exact:true}).click();
+  await page.getByRole("dialog",{name:"Storage status · ui-maps"}).waitFor();
+  await page.getByText("Not enabled in Stage 7",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("button",{name:"New cache policy",exact:true}).click();
+  await page.getByLabel("Cache policy ID",{exact:true}).fill("ui-cache");
+  await page.getByLabel("Name",{exact:true}).fill("UI cache");
+  await page.getByLabel("Cache mode",{exact:true}).selectOption("disk");
+  await page.getByLabel("Cache aligned byte ranges",{exact:true}).check();
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByRole("row").filter({hasText:"UI cache"}).getByRole("button",{name:"Edit",exact:true}).click();
+  assert.equal(await page.getByLabel("Range segment size (bytes)",{exact:true}).inputValue(),"1048576");
   await page.getByRole("button",{name:"Close",exact:true}).click();
   // Stage 6: build, validate and publish an immutable processing definition.
   await page.getByRole("button",{name:"Pipelines",exact:true}).click();
@@ -162,6 +199,49 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"HTTP activity",exact:true}).click();
   await page.getByText("4 KiB",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Close",exact:true}).click();
+  // Stage 7: typed source order, security references, validation and purge.
+  await page.getByRole("button",{name:"New draft",exact:true}).click();
+  await page.getByLabel("Flux ID",{exact:true}).fill("ui-cdn");
+  await page.getByLabel("Name",{exact:true}).fill("Map CDN");
+  await page.getByLabel("Capability",{exact:true}).selectOption("cdn");
+  await page.getByLabel("Number of sources (ordered, fallback only on not found)",{exact:true}).selectOption("2");
+  await page.getByLabel("Source 1 resource",{exact:true}).selectOption("ui-maps");
+  await page.getByLabel("Source 1 relative prefix",{exact:true}).fill("regional");
+  await page.getByLabel("Source 2 type",{exact:true}).selectOption("remote");
+  await page.getByLabel("Source 2 resource",{exact:true}).selectOption("routing");
+  await page.getByLabel("Source 2 relative prefix",{exact:true}).fill("tiles");
+  await page.getByLabel("Source 2 origin authentication",{exact:true}).selectOption("api-key");
+  await page.getByLabel("Source 2 Vault credential reference",{exact:true}).fill("vault://origin-key");
+  await page.getByLabel("Source 2 API key header",{exact:true}).fill("X-API-Key");
+  await page.getByRole("button",{name:"Move earlier",exact:true}).click();
+  assert.equal(await page.getByLabel("Source 1 type",{exact:true}).inputValue(),"remote");
+  assert.equal(await page.getByLabel("Source 1 Vault credential reference",{exact:true}).inputValue(),"vault://origin-key");
+  await page.getByLabel("Cache policy",{exact:true}).selectOption("ui-cache");
+  await page.getByLabel("Maximum response bytes",{exact:true}).fill("1099511627776");
+  await page.getByLabel("Enable on activation",{exact:true}).check();
+  assert.equal(await page.getByLabel("Request or direct pipeline ID",{exact:true}).count(),0);
+  await page.setViewportSize({width:390,height:844});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+  await page.setViewportSize({width:1250,height:850});
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  const cdnRow=page.getByRole("row").filter({has:page.getByRole("cell",{name:"ui-cdn",exact:true})});
+  await cdnRow.getByRole("button",{name:"Edit",exact:true}).click();
+  assert.equal(await page.getByLabel("Source 1 resource",{exact:true}).inputValue(),"routing");
+  assert.equal(await page.getByLabel("Source 2 relative prefix",{exact:true}).inputValue(),"regional");
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await cdnRow.getByRole("button",{name:"Validate",exact:true}).click();
+  await page.getByRole("dialog",{name:"CDN validation · ui-cdn"}).waitFor();
+  await page.getByText("No · origin is not contacted",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await cdnRow.getByRole("button",{name:"Activate",exact:true}).click();
+  await page.getByRole("button",{name:"Confirm",exact:true}).click();
+  const activeCDN=page.getByRole("row").filter({hasText:"Map CDN"});
+  await activeCDN.getByRole("button",{name:"HTTP activity",exact:true}).click();
+  await page.getByRole("heading",{name:"Source activity",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Purge cache",exact:true}).click();
+  await page.getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.getByRole("dialog",{name:"Purge CDN cache"}).waitFor({state:"hidden"});
+  assert.equal(purges,1);
   await page.getByRole("button",{name:"Listeners",exact:true}).click();
   await page.getByRole("button",{name:"New listener",exact:true}).click();
   await page.getByLabel("Listener ID",{exact:true}).fill("maps-edge");
@@ -267,7 +347,11 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   assert.equal(await page.getByRole("button",{name:"Listeners",exact:true}).count(),0);
   await page.getByRole("button",{name:"Fluxes",exact:true}).click();
   assert.equal(await page.getByRole("button",{name:"New draft",exact:true}).count(),0);
-  await page.getByRole("button",{name:"HTTP activity",exact:true}).click();
+  await page.getByRole("row").filter({hasText:"Map CDN"}).getByRole("button",{name:"HTTP activity",exact:true}).click();
+  await page.getByRole("heading",{name:"Source activity",exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Purge cache",exact:true}).count(),0);
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("row").filter({hasText:"Routing relay"}).getByRole("button",{name:"HTTP activity",exact:true}).click();
   await page.getByText("4 KiB",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Close",exact:true}).click();
   await page.getByRole("button",{name:"Pipelines",exact:true}).click();

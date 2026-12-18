@@ -89,3 +89,5 @@ Stage 7A-7C adds [CDN and cache policy contracts, schema 14 and the secure read-
 Stage 7D-7F enables [authenticated local and mounted CDN delivery, HTTP ranges and revision-scoped storage](docs/stage-7-local-cdn.md) on schema 14. Stage 7G-7I adds [registered remote origins and ordered hybrid delivery](docs/stage-7-remote-cdn.md). Stage 7J-7L adds [bounded whole-object memory and disk caching](docs/stage-7-cache.md).
 
 Stage 7M–7O enables [aligned disk segment caching, strong-validator revalidation and protected cache lifecycle controls](docs/stage-7-segments.md) on schema 14.
+
+Stage 7P–7R adds [shared read-scoped storage, admitted-path fencing and bounded source diagnostics](docs/stage-7-storage-service.md). Stage 7S–7U adds the [typed CDN and cache policy console, storage diagnostics, deployment runbook and acceptance coverage](docs/stage-7-console.md). Stage 7 implementation is complete on schema 14; final CI and real LXC acceptance are separate verification gates.

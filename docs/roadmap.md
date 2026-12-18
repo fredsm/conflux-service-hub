@@ -69,3 +69,5 @@ Stage 7J-7L: [whole-object cache engine, freshness, and CDN population](stage-7-
 Stage 7M–7O: [disk segment caching, strong-validator revalidation and protected cache lifecycle controls](stage-7-segments.md) on schema 14.
 
 Stage 7P–7R: [shared read-scoped storage, admitted-path fencing and source diagnostics](stage-7-storage-service.md) on schema 14. Stage 8 write and listing operations require separate authorization and remain disabled.
+
+Stage 7S–7U: [typed CDN and cache policy console, storage checks, deployment runbook and final acceptance gates](stage-7-console.md) on schema 14. Stage 7 implementation is complete; both CI workflows and actual LXC storage/mount acceptance remain verification gates. Stage 8 file-service writes are not enabled.

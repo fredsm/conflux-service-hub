@@ -98,6 +98,7 @@ sudo -u conflux python3 -c 'import sqlite3; c=sqlite3.connect("/var/lib/conflux/
 sudo install -d -o root -g root -m 0755 /srv/conflux/native-cdn
 printf '0123456789abcdef' | sudo tee /srv/conflux/native-cdn/content.txt >/dev/null
 sudo chmod 0644 /srv/conflux/native-cdn/content.txt
+sudo ln -s /etc/passwd /srv/conflux/native-cdn/blocked.txt
 echo CONFLUX_STORAGE_ROOTS=/srv/conflux/native-cdn | sudo tee -a /etc/conflux/conflux.env >/dev/null
 # Configure TLS using the same root-owned environment file as LXC installations.
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1' -keyout "$work/management.key" -out "$work/management.crt"
@@ -249,31 +250,39 @@ mgmt() {
   local endpoint=$1; shift
   curl --fail --silent --show-error --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' "$@" "$base/management/v1/$endpoint"
 }
-# Stage 7J–7L: real disk-backed whole-object CDN. The origin fixture
+# Stage 7U: hybrid disk-backed CDN, local precedence and not-found fallback. The origin fixture
 # changes after population; a normal hit remains fresh until its TTL.
 mgmt connectivity/native-whole-cache -X PUT -d '{"definition":{"id":"native-whole-cache","name":"Whole cache","kind":"cache-policy","cache_policy":{"mode":"disk","max_bytes":1048576,"max_object_bytes":65536,"default_ttl_seconds":60,"max_ttl_seconds":120}},"expected_revision":0}' >/dev/null
-cached_draft=$(mgmt flux-drafts/native-cached -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-cached","name":"Native cached CDN","type":"cdn","runtime":"embedded","enabled":true,"resourceRefs":["native-proxy-origin","native-whole-cache"],"settings":{"sources":[{"kind":"remote","resource_id":"native-proxy-origin"}],"cache_policy_id":"native-whole-cache"}},"base_revision":0,"expected_token":""}')
+cached_draft=$(mgmt flux-drafts/native-cached -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-cached","name":"Native cached CDN","type":"cdn","runtime":"embedded","enabled":true,"resourceRefs":["native-local-root","native-proxy-origin","native-whole-cache"],"settings":{"sources":[{"kind":"local","resource_id":"native-local-root"},{"kind":"remote","resource_id":"native-proxy-origin"}],"fallback_on_not_found":true,"cache_policy_id":"native-whole-cache"}},"base_revision":0,"expected_token":""}')
 cached_token=$(printf '%s' "$cached_draft" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
-mgmt flux-drafts/native-cached/validate -d "{\"token\":\"$cached_token\"}" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["activatable"] and d["cache_revision"]==1 and not d["network_tested"],d'
+mgmt flux-drafts/native-cached/validate -d "{\"token\":\"$cached_token\"}" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["activatable"] and d["cache_revision"]==1 and d["source_revisions"]=={"native-local-root":1,"native-proxy-origin":1} and not d["network_tested"] and not d["storage_tested"],d'
 mgmt flux-drafts/native-cached/activate -d "{\"token\":\"$cached_token\"}" | grep '"activation":"applied"'
 mgmt connectivity/native-cached-route -X PUT -d '{"definition":{"id":"native-cached-route","name":"Native cache route","kind":"route","route":{"listener_id":"native-edge","host":"edge.internal","path_prefix":"/cached","flux_id":"native-cached","action":"read"}},"expected_revision":0}' >/dev/null
 printf '%s' 'original-cache-content' > "$work/proxy-content/cache-test.txt"
 native_cached_get(){
  curl --fail --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "$@" "https://edge.internal:19443/cached/cache-test.txt"
 }
+# A local denial must not fall through to the same name at the remote origin.
+printf '%s' 'must-not-fall-back' > "$work/proxy-content/blocked.txt"
+test "$(curl --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" -o /dev/null -w '%{http_code}' "https://edge.internal:19443/cached/blocked.txt")" = 404
+test "$(curl --fail --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "https://edge.internal:19443/cached/content.txt")" = 0123456789abcdef
 test "$(native_cached_get -D "$work/cache-headers")" = original-cache-content
 grep -i '^Cache-Control: no-store' "$work/cache-headers"
 for attempt in $(seq 1 20); do
- if mgmt fluxes/native-cached/http-metrics | python3 -c 'import json,sys;assert json.load(sys.stdin)["metrics"]["counters"]["cache_stores"] >= 1'; then break; fi
+ if mgmt fluxes/native-cached/http-metrics | python3 -c 'import json,sys;d=json.load(sys.stdin)["metrics"]["counters"];assert d["cache_stores"] >= 1 and d["cdn_sources"][1]["completed"] >= 1'; then break; fi
  sleep 0.2
 done
-mgmt fluxes/native-cached/http-metrics | python3 -c 'import json,sys;assert json.load(sys.stdin)["metrics"]["counters"]["cache_stores"] >= 1'
+mgmt fluxes/native-cached/http-metrics | python3 -c 'import json,sys;d=json.load(sys.stdin)["metrics"]["counters"];assert d["cache_stores"] >= 1 and d["cdn_sources"][1]["completed"] >= 1'
 printf '%s' 'changed-origin-content' > "$work/proxy-content/cache-test.txt"
 test "$(native_cached_get)" = original-cache-content
 test "$(native_cached_get -H 'Cache-Control: no-cache')" = changed-origin-content
 test "$(service_code /cached/cache-test.txt)" = 401
-mgmt fluxes/native-cached/http-metrics | python3 -c 'import json,sys;d=json.load(sys.stdin)["metrics"]["counters"];assert d["cache_hits"] >= 1 and d["cache_bypasses"] >= 1,d'
+mgmt fluxes/native-cached/http-metrics | python3 -c 'import json,sys;d=json.load(sys.stdin)["metrics"]["counters"];assert d["cache_hits"] >= 1 and d["cache_bypasses"] >= 1 and d["cdn_sources"][0]["failures"] >= 1 and d["cdn_sources"][0]["misses"] >= 2 and d["cdn_sources"][1]["completed"] >= 1,d'
 
+# Resource metadata cannot be exposed on the service listener or to an unauthenticated user.
+test "$(curl --silent --cacert "$cert" -o /dev/null -w '%{http_code}' "$base/management/v1/connectivity/native-local-root/storage-status")" = 401
+test "$(service_code /management/v1/connectivity/native-local-root/storage-status)" = 404
+test "$(curl --silent --cacert "$cert" -b "$jar" -H 'Content-Type: application/json' -d '{"expected_revision":1}' -o /dev/null -w '%{http_code}' "$base/management/v1/fluxes/native-local/cache/purge")" = 403
 mgmt auth/reauthenticate -d '{"password":"native-test password"}' >/dev/null
 # Stage 7O: purge is revision-fenced, CSRF protected and audited.
 test "$(curl --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"expected_revision":2}' -o /dev/null -w '%{http_code}' "$base/management/v1/fluxes/native-local/cache/purge")" = 409

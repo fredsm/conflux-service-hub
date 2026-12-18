@@ -32,6 +32,7 @@ jobs:
           node --check internal/management/web/connectivity.js
           node --check internal/management/web/pipelines.js
           node web/pipeline-ui-test.cjs
+          node web/cdn-ui-test.cjs
           (cd web && npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.58.2 && npx playwright install --with-deps chromium && node smoke-ui.cjs)
       - name: Formatting report (baseline cleanup pending)
         run: gofmt -l cmd internal
