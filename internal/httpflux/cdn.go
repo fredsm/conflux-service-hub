@@ -105,6 +105,7 @@ func (c *CDN) HTTPMetrics() runtime.HTTPMetrics {
 		m.CacheEvictions = s.Evictions
 		m.CacheExpirations = s.Expirations
 		m.CachePurges = s.Purges
+ m.CacheLocalInvalidations=s.LocalInvalidations
 	}
 	return m
 }
@@ -178,9 +179,10 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	cacheAllowed := cacheRequest(r)
 	rangeAllowed := settings.RangeRequests && rangeCacheRequest(r)
-	var cacheEpoch uint64
+	var cacheEpoch,localEpoch uint64
 	if cache := c.cache.Load(); cache != nil {
 		cacheEpoch = cache.Epoch()
+ localEpoch=cache.LocalEpoch()
 	}
 	r = r.Clone(ctx)
 	if !settings.RangeRequests {
@@ -236,10 +238,10 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		if rangeAllowed && c.serveLocalRange(w, r, lease, src, names[i], obj, cacheEpoch, cancel, idle, obs, reject) {
+		if rangeAllowed && c.serveLocalRange(w, r, lease, src, names[i], obj, localEpoch, cancel, idle, obs, reject) {
 			return
 		}
-		c.serveLocalCached(w, r, lease, src, names[i], obj, cacheAllowed, cacheEpoch, cancel, idle, obs, reject)
+		c.serveLocalCached(w, r, lease, src, names[i], obj, cacheAllowed, localEpoch, cancel, idle, obs, reject)
 		return
 	}
 	reject(404, "object_not_found")

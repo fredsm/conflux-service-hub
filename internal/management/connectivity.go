@@ -17,7 +17,10 @@ import (
 func (h *HumanAuth) AttachServicePlane(m *dataplane.Manager){h.plane=m}
 
 func (h *HumanAuth) registerConnectivity(mux *http.ServeMux, protect protectFunc) {
-	mux.HandleFunc("GET /management/v1/connectivity-diagnostics",protect(security.ConnectivityRead,h.connectivityDiagnostics))
+	mux.HandleFunc("GET /management/v1/file-services/status",protect(security.ConnectivityRead,h.fileServicesStatus))
+ mux.HandleFunc("GET /management/v1/connectivity/{id}/file-status",protect(security.ConnectivityRead,h.fileShareStatus))
+ mux.HandleFunc("POST /management/v1/connectivity/{id}/file-inventory",protect(security.ConnectivityRead,h.fileInventory))
+ mux.HandleFunc("GET /management/v1/connectivity-diagnostics",protect(security.ConnectivityRead,h.connectivityDiagnostics))
 	mux.HandleFunc("POST /management/v1/connectivity-route-preview",protect(security.ConnectivityRead,h.connectivityRoutePreview))
 	mux.HandleFunc("GET /management/v1/connectivity/{id}/storage-status",protect(security.ConnectivityRead,h.connectivityStorageStatus))
  mux.HandleFunc("GET /management/v1/connectivity/{id}/transport-status",protect(security.ConnectivityRead,h.connectivityTransportStatus))

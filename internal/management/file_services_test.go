@@ -58,6 +58,15 @@ func TestFileServiceDraftManagement(t *testing.T) {
 	share := `{"expected_revision":0,"definition":{"id":"share","name":"Share","kind":"file-share","file_share":{"storage_id":"root"}}}`
 	call("PUT","/connectivity/share",share,false,403)
 	call("PUT","/connectivity/share",share,true,200)
+ status:=call("GET","/file-services/status","",false,200)
+ if !strings.Contains(status.Body.String(),`"enabled":false`)||!strings.Contains(status.Body.String(),`"pending_uploads":0`){t.Fatal(status.Body.String())}
+ status=call("GET","/connectivity/share/file-status","",false,200)
+ if !strings.Contains(status.Body.String(),`"code":"read_only"`)||strings.Contains(status.Body.String(),"identity"){t.Fatal(status.Body.String())}
+ call("POST","/connectivity/share/file-inventory","",false,403)
+ call("POST","/connectivity/share/file-inventory","",true,503)
+ unauth:=httptest.NewRecorder()
+ handler.ServeHTTP(unauth,httptest.NewRequest("GET","https://localhost/management/v1/file-services/status",nil))
+ if unauth.Code!=401{t.Fatalf("unprotected diagnostics: %d",unauth.Code)}
 	d := flux.Definition{APIVersion:"conflux/v1alpha1",ID:"files",Name:"Files",Type:flux.WebDAVType,Runtime:flux.Embedded,Enabled:true,
 		ResourceRefs:[]string{"share"},Settings:json.RawMessage(`{"share_id":"share","operations":["list","read"]}`)}
 	body,_ := json.Marshal(map[string]any{"definition":d,"base_revision":0,"expected_token":""})

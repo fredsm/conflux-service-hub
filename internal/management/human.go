@@ -4,6 +4,7 @@ import (
 	"errors"
  "context"
  "github.com/fredsm/conflux-service-hub/internal/storage"
+ "github.com/fredsm/conflux-service-hub/internal/transfer"
 	"net"
 	"net/http"
 	"strconv"
@@ -21,6 +22,7 @@ const sessionCookie="__Host-conflux-session"
 type HumanAuth struct {
 	plane *dataplane.Manager
  storageCheck func(context.Context,string)(storage.Status,error)
+ transfers *transfer.Manager
  orchestrator *orchestrator.Manager
  vault *store.Vault
 	db *store.Store

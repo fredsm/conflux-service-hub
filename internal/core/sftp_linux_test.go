@@ -71,7 +71,18 @@ func TestLiveSFTPFileService(t *testing.T){
 		return conn,cl
 	}
 	conn,cl:=dial();defer conn.Close();defer cl.Close()
-	if e=cl.Mkdir("/maps");e!=nil{t.Fatal(e)}
+	probe:=newFileCacheProbe(t,app,actor,now)
+ writeProbe:=func(value string){
+  t.Helper()
+  f,e:=cl.OpenFile("/cdn-visible",os.O_WRONLY|os.O_CREATE|os.O_TRUNC);if e!=nil{t.Fatal(e)}
+  if _,e=f.Write([]byte(value));e!=nil{t.Fatal(e)}
+  if e=f.Close();e!=nil{t.Fatal(e)}
+ }
+ writeProbe("old");probe.warm(t,"cdn-visible","old")
+ writeProbe("new");probe.retired(t);probe.warm(t,"cdn-visible","new")
+ if e=cl.Remove("/cdn-visible");e!=nil{t.Fatal(e)}
+ probe.retired(t);probe.read(t,"cdn-visible","",404)
+ if e=cl.Mkdir("/maps");e!=nil{t.Fatal(e)}
 	f,e:=cl.OpenFile("/maps/map data",os.O_WRONLY|os.O_CREATE|os.O_TRUNC);if e!=nil{t.Fatal(e)}
 	if _,e=f.Write([]byte("abcdef"));e!=nil{t.Fatal(e)}
 	if _,e=os.Stat(filepath.Join(root,"maps","map data"));!os.IsNotExist(e){t.Fatal("partial file visible")}

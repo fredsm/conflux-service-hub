@@ -162,7 +162,7 @@ func (c *CDN) serveLocalRange(w http.ResponseWriter, r *http.Request, lease runt
 		if hit == nil {
 			allHit = false
 			now := time.Now()
-			fill := cache.BeginAt(key, span.size, cdncache.Metadata{}, now.Add(time.Duration(p.DefaultTTLSeconds)*time.Second), now, epoch)
+			fill := cache.BeginLocalAt(key, span.size, cdncache.Metadata{}, now.Add(time.Duration(p.DefaultTTLSeconds)*time.Second), now, epoch)
 			if fill == nil {
 				return false
 			}

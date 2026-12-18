@@ -23,10 +23,13 @@ func alignSpool(f *os.File,offset int64)error{
 	if _,e=f.Seek(offset,io.SeekStart);e!=nil{return storage.ErrUnavailable};return nil
 }
 
-func(m *Manager) Append(ctx context.Context,a Admission,id string,offset,length int64,src io.Reader)(Status,error){
-	return m.append(ctx,a,id,offset,length,src,false)
+func(m *Manager) Append(ctx context.Context,a Admission,id string,offset,length int64,src io.Reader)(result Status,err error){
+ defer func(){m.observe(a.Actor.Protocol,"chunk",length,err)}()
+ if a.Actor.Protocol=="sftp"{return Status{},storage.ErrDenied}
+ return m.append(ctx,a,id,offset,length,src,false)
 }
-func(m *Manager) AppendSFTP(ctx context.Context,a Admission,id string,offset,length int64,src io.Reader)(Status,error){
+func(m *Manager) AppendSFTP(ctx context.Context,a Admission,id string,offset,length int64,src io.Reader)(result Status,err error){
+ defer func(){m.observe(a.Actor.Protocol,"chunk",length,err)}()
 	if a.Actor.Protocol!="sftp"{return Status{},storage.ErrDenied}
 	return m.append(ctx,a,id,offset,length,src,true)
 }
@@ -70,6 +73,7 @@ func(m *Manager) append(ctx context.Context,a Admission,id string,offset,length 
 type UploadResult struct{ Metadata storage.Metadata; SHA256 [32]byte }
 
 func(m *Manager) Commit(ctx context.Context,a Admission,id string)(result UploadResult,err error){
+ defer func(){m.observe(a.Actor.Protocol,"commit",0,err)}()
 	u,p,err:=m.owned(ctx,a,id);if err!=nil{return result,err}
 	if err=m.enter(id,a.Actor.FluxID,p.Settings.MaxConcurrentTransfers);err!=nil{return result,err};defer m.leave(id)
 	ctx,cancel:=timeout(ctx,p);defer cancel()
@@ -96,8 +100,7 @@ func(m *Manager) Commit(ctx context.Context,a Admission,id string)(result Upload
 	reserve:=func(call context.Context,r storage.ReservationRequest)(func(storage.MutationOutcome)error,error){
 		if e:=m.db.PrepareFileMutation(call,id,id,a.Actor,u.StorageIdentity,r,cap,m.now());e!=nil{return nil,e}
 		return func(out storage.MutationOutcome)error{
-			finish,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
-			return m.db.FinishFileMutation(finish,id,id,a.Actor,r,out,m.now())
+			return m.finishMutation(id,id,a.Actor,r,out)
 		},nil
 	}
 	scope,err:=m.scope(a,p,u.StorageIdentity,reserve);if err!=nil{return result,err}
@@ -125,7 +128,8 @@ func(m *Manager) MarkInterrupted(ctx context.Context,a Admission,id string)error
 
 // Mutate shares the same durable journal and quota barrier for metadata
 // mutations. Data-copy adapters must use an admitted streaming transfer.
-func(m *Manager) Mutate(ctx context.Context,a Admission,op storage.FileOperation)error{
+func(m *Manager) Mutate(ctx context.Context,a Admission,op storage.FileOperation)(err error){
+ defer func(){m.observe(a.Actor.Protocol,"mutate",0,err)}()
 	p,e:=m.admit(ctx,a,op);if e!=nil{return e}
 	id,e:=randomID();if e!=nil{return e}
 	if e=m.enter(id,a.Actor.FluxID,p.Settings.MaxConcurrentTransfers);e!=nil{return e};defer m.leave(id)
@@ -136,8 +140,7 @@ func(m *Manager) Mutate(ctx context.Context,a Admission,op storage.FileOperation
 		if r.Operation!=op{return nil,storage.ErrDenied}
 		if e:=m.db.PrepareFileMutation(call,id,"",a.Actor,info.Identity,r,cap,m.now());e!=nil{return nil,e}
 		return func(out storage.MutationOutcome)error{
-			finish,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
-			return m.db.FinishFileMutation(finish,id,"",a.Actor,r,out,m.now())
+			return m.finishMutation(id,"",a.Actor,r,out)
 		},nil
 	}
 	if op.Operation=="copy"{return storage.ErrUnsupported}
@@ -162,4 +165,17 @@ func(m *Manager) recoverOne(ctx context.Context,u store.FileUpload)error{
 	if errors.Is(e,storage.ErrConflict){return m.stopAndClean(u,"failed")}
 	if e!=nil{return e}
 	return m.db.StopFileUpload(ctx,u.ID,"interrupted",m.now())
+}
+
+// Invalidate even when durable journal finalization fails after publication.
+// No client path, callback input or secret reaches cache diagnostics.
+func(m *Manager) finishMutation(id,uploadID string,a store.FileTransferActor,r storage.ReservationRequest,out storage.MutationOutcome)error{
+ if out.Published||out.Uncertain{
+  if m.publicationHook!=nil{m.publicationHook()}
+  m.observePublication(out)
+ }
+ ctx,cancel:=context.WithTimeout(context.Background(),5*time.Second);defer cancel()
+ e:=m.db.FinishFileMutation(ctx,id,uploadID,a,r,out,m.now())
+ if e!=nil{m.metrics.finalizationFailures.Add(1)}
+ return e
 }

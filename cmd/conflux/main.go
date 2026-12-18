@@ -57,7 +57,7 @@ func run() error {
 	key:=flag.String("tls-key",os.Getenv("CONFLUX_TLS_KEY"),"management TLS private key")
 	database:=flag.String("database",startup.Env(startup.DatabaseEnv,"data/conflux.db"),"local SQLite database path")
  sftpBinds:=flag.String("sftp-binds",os.Getenv("CONFLUX_SFTP_BINDS"),"comma-separated exact deployment-approved SFTP IP:port addresses (default none)")
- fileServices:=flag.Bool("enable-file-services",os.Getenv("CONFLUX_ENABLE_FILE_SERVICES")=="true","enable HTTPS File Service runtime (default false)")
+ fileServices:=flag.Bool("enable-file-services",os.Getenv("CONFLUX_ENABLE_FILE_SERVICES")=="true","enable HTTPS File Service, WebDAV and approved SFTP runtimes (default false)")
  writableRoots:=flag.String("writable-storage-roots",os.Getenv("CONFLUX_WRITABLE_STORAGE_ROOTS"),"comma-separated explicitly writable subset of storage roots")
  storageRoots:=flag.String("storage-roots",os.Getenv("CONFLUX_STORAGE_ROOTS"),"comma-separated exact operator-approved CDN storage roots (default: none)")
  keyDir:=flag.String("vault-key-dir",os.Getenv("CONFLUX_VAULT_KEY_DIR"),"private Vault key directory (default: database path + .vault-keys)")
@@ -111,6 +111,7 @@ func run() error {
 	plane:=app.Plane
 	human.AttachServicePlane(plane)
  human.AttachStorageCheck(app.CheckStorage)
+ human.AttachFileTransfers(app.Transfers)
  managementServer:=server(ingress.Wrap(management.HandlerWithHumanSecurity(version,app.Health,app.Library.Catalog,app.Orchestrator.List,human,app.Orchestrator.Events)))
 	probeServer:=server(management.ProbeHandler(version,app.Health))
 	if *cert!=""{managementServer.TLSConfig.Certificates=[]tls.Certificate{pair}}

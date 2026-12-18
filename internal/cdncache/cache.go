@@ -28,6 +28,9 @@ type Budget struct {
 	mu           sync.Mutex
 	memory, disk int64
 	entries      int
+ // Registry lock is never held while acquiring a cache lock or budget lock.
+ registryMu sync.Mutex
+ caches map[*Cache]struct{}
 }
 
 func (b *Budget) reserve(mode, root string, n int64) bool {
@@ -81,6 +84,7 @@ type entry struct {
 	expires     time.Time
 	retainUntil time.Time
 	epoch       uint64
+ local bool
 	used        uint64
 	data        []byte
 	file        *os.File
@@ -99,6 +103,8 @@ type Cache struct {
 	tick                           uint64
 	closed                         bool
 	epoch                          uint64
+ localEpoch uint64
+ localInvalidations uint64
 	stop                           chan struct{}
 	evictions, expirations, purges uint64
 }
@@ -108,7 +114,9 @@ func New(p connectivity.CachePolicy, b *Budget, root string) (*Cache, error) {
 	if !p.Valid() || b == nil || p.Mode == connectivity.CacheDisk && root == "" {
 		return nil, ErrUnavailable
 	}
-	return &Cache{policy: p, budget: b, root: root, entries: make(map[Key]*entry), pending: make(map[Key]*entry), epoch: 1}, nil
+	c:=&Cache{policy: p, budget: b, root: root, entries: make(map[Key]*entry), pending: make(map[Key]*entry), epoch: 1,localEpoch:1}
+ b.register(c)
+ return c,nil
 }
 func (c *Cache) Probe() error {
 	if c.policy.Mode == connectivity.CacheDisk {
@@ -217,16 +225,24 @@ func (c *Cache) Begin(key Key, size int64, meta Metadata, expires, now time.Time
 	return c.BeginAt(key, size, meta, expires, now, c.Epoch())
 }
 func (c *Cache) Epoch() uint64 { c.mu.Lock(); defer c.mu.Unlock(); return c.epoch }
+func(c *Cache) LocalEpoch()uint64{c.mu.Lock();defer c.mu.Unlock();return c.localEpoch}
 
 // A request captures the epoch before origin or filesystem IO. Purge fences
 // even a fill that has not yet acquired its reservation.
 func (c *Cache) BeginAt(key Key, size int64, meta Metadata, expires, now time.Time, epoch uint64) *Fill {
+ return c.beginAt(key,size,meta,expires,now,epoch,false)
+}
+// BeginLocalAt fences local representations independently of remote fills.
+func(c *Cache) BeginLocalAt(key Key,size int64,meta Metadata,expires,now time.Time,epoch uint64)*Fill{
+ return c.beginAt(key,size,meta,expires,now,epoch,true)
+}
+func(c *Cache) beginAt(key Key,size int64,meta Metadata,expires,now time.Time,epoch uint64,local bool)*Fill{
 	if size < 0 || size > c.policy.MaxObjectBytes || !meta.bounded() || !now.Before(expires) {
 		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.closed || epoch != c.epoch {
+	if c.closed || epoch != c.generation(local) {
 		return nil
 	}
 	c.expire(now)
@@ -243,7 +259,7 @@ func (c *Cache) BeginAt(key Key, size int64, meta Metadata, expires, now time.Ti
 			return nil
 		}
 	}
-	e := &entry{key: key, size: size, meta: meta, expires: expires, retainUntil: expires, epoch: epoch}
+	e := &entry{key: key, size: size, meta: meta, expires: expires, retainUntil: expires, epoch: epoch,local:local}
 	if meta.Revalidate {
 		e.retainUntil = expires.Add(time.Minute)
 	}
@@ -312,7 +328,7 @@ func (f *Fill) Commit(now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	delete(c.pending, f.e.key)
-	if c.closed || f.e.epoch != c.epoch || f.written != f.e.size || !now.Before(f.e.expires) {
+	if c.closed || f.e.epoch != c.generation(f.e.local) || f.written != f.e.size || !now.Before(f.e.expires) {
 		c.free(f.e)
 		return false
 	}
@@ -339,6 +355,7 @@ func (c *Cache) Close() {
 		return
 	}
 	c.closed = true
+ c.budget.unregister(c)
 	if c.stop != nil {
 		close(c.stop)
 	}
@@ -396,12 +413,13 @@ type Stats struct {
 	Entries, Pending, ReservedEntries int
 	ReservedBytes                     int64
 	Evictions, Expirations, Purges    uint64
+ LocalInvalidations uint64
 }
 
 func (c *Cache) Stats() Stats {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return Stats{Entries: len(c.entries), Pending: len(c.pending), ReservedEntries: c.count, ReservedBytes: c.bytes, Evictions: c.evictions, Expirations: c.expirations, Purges: c.purges}
+	return Stats{Entries: len(c.entries), Pending: len(c.pending), ReservedEntries: c.count, ReservedBytes: c.bytes, Evictions: c.evictions, Expirations: c.expirations, Purges: c.purges,LocalInvalidations:c.localInvalidations}
 }
 func (c *Cache) Purge() bool {
 	c.mu.Lock()
@@ -410,6 +428,7 @@ func (c *Cache) Purge() bool {
 		return false
 	}
 	c.epoch++
+ c.localEpoch++
 	c.purges++
 	for _, e := range c.entries {
 		c.retire(e)
@@ -466,4 +485,33 @@ func (r *observingReader) Read(p []byte) (int, error) {
 		r.fill.Observe(p[:n])
 	}
 	return n, err
+}
+
+// generation is called under the cache mutex.
+func(c *Cache) generation(local bool)uint64{if local{return c.localEpoch};return c.epoch}
+func(b *Budget) register(c *Cache){
+ b.registryMu.Lock();defer b.registryMu.Unlock()
+ if b.caches==nil{b.caches=make(map[*Cache]struct{})}
+ b.caches[c]=struct{}{}
+}
+func(b *Budget) unregister(c *Cache){b.registryMu.Lock();delete(b.caches,c);b.registryMu.Unlock()}
+
+// InvalidateLocal is a trusted process-local publication fence. The cache
+// does not possess filesystem authority or receive object paths. Retire
+// all local entries conservatively: different registered roots or mounts
+// may alias the same bytes. Remote entries and their in-flight fills remain.
+func(b *Budget) InvalidateLocal(){
+ b.registryMu.Lock()
+ caches:=make([]*Cache,0,len(b.caches));for c:=range b.caches{caches=append(caches,c)}
+ b.registryMu.Unlock()
+ for _,c:=range caches{c.invalidateLocal()}
+}
+func(c *Cache) invalidateLocal(){
+ c.mu.Lock();defer c.mu.Unlock()
+ if c.closed{return}
+ c.localEpoch++
+ c.localInvalidations++
+ for _,e:=range c.entries{if e.local{c.retire(e)}}
+ // Pending local fills are fenced by the epoch; existing readers own
+ // their immutable handles until Close. Do not free a live writer.
 }

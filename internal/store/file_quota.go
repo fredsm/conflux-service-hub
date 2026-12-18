@@ -117,6 +117,7 @@ func(s *Store) ReserveFileUpload(ctx context.Context,u FileUpload,cap FileCapaci
 	tx,e:=s.db.BeginTx(ctx,nil);if e!=nil{return FileUpload{},e};defer tx.Rollback()
 	p,e:=checkFileTransferTx(ctx,tx,u.Actor,u.Operation(),now);if e!=nil{return FileUpload{},e}
 	if u.ExpectedBytes>p.Settings.MaxFileBytes{return FileUpload{},storage.ErrLimit}
+ if u.Actor.Protocol=="sftp"&&u.ExpectedBytes!=0{return FileUpload{},ErrDenied}
 	q,e:=currentQuota(ctx,tx,u.Actor,u.StorageIdentity);if e!=nil{return FileUpload{},e}
 	files:=int64(1);if u.Overwrite{files=0}
 	if e=checkQuotaLimits(ctx,tx,u.Actor,q,p.Share.Definition.Quota,u.ExpectedBytes,files);e!=nil{return FileUpload{},e}

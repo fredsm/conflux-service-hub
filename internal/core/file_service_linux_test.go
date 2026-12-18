@@ -75,7 +75,15 @@ func TestHTTPSFileServiceLive(t *testing.T){
 		if res.Header.Get("Cache-Control")!="no-store"{t.Fatal("file response cacheable")}
 		return string(data),res.Header
 	}
-	request("GET","/read/object?name=missing","","",nil,401)
+	probe:=newFileCacheProbe(t,a,actor,now)
+ request("PUT","/write/object?name=cdn-visible",issued.Token,"old",nil,201)
+ probe.warm(t,"cdn-visible","old")
+ _,ch:=request("HEAD","/read/object?name=cdn-visible",issued.Token,"",nil,200)
+ request("PUT","/write/object?name=cdn-visible",issued.Token,"new",map[string]string{"File-Version":ch.Get("File-Version")},200)
+ probe.retired(t);probe.warm(t,"cdn-visible","new")
+ request("POST","/write/mutate",issued.Token,`{"operation":"delete","name":"cdn-visible"}`,map[string]string{"Content-Type":"application/json"},204)
+ probe.retired(t);probe.read(t,"cdn-visible","",404)
+ request("GET","/read/object?name=missing","","",nil,401)
 	request("PUT","/read/object?name=bad",issued.Token,"x",nil,405)
 	request("PUT","/write/object?name=hello+world",issued.Token,"abcdef",nil,201)
 	data,h:=request("GET","/read/object?name=hello+world",issued.Token,"",map[string]string{"Range":"bytes=1-3"},206)

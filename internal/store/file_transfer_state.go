@@ -20,6 +20,7 @@ func(s *Store) AdvanceFileUpload(ctx context.Context,id string,a FileTransferAct
 	if u.ReceivedBytes!=old||next<old||next>u.ExpectedBytes||
 		(u.State!="created"&&u.State!="receiving"&&u.State!="interrupted"){return ErrConflict}
 	if u.State=="interrupted"&&(u.Actor.Protocol!="https"||p.Settings.ResumeRetentionSeconds==0){return ErrDenied}
+ if u.Actor.Protocol=="sftp"&&next!=u.ExpectedBytes{return ErrConflict}
 	if e=fileUpdateOne(ctx,tx,"UPDATE file_upload_sessions SET received_bytes=?,state='receiving',updated_at=? WHERE id=? AND received_bytes=?",next,now.Unix(),id,old);e!=nil{return e};return tx.Commit()
 }
 

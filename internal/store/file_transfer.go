@@ -78,10 +78,10 @@ func checkFileTransferTx(ctx context.Context,tx *sql.Tx,a FileTransferActor,op s
 	switch a.CredentialKind {
 	case "bearer":
 		if a.Protocol=="sftp" { return p,ErrDenied }
-		query="SELECT count(*) FROM client_credentials WHERE id=? AND client_id=? AND revoked_at IS NULL AND expires_at>?"
+		query="SELECT scopes FROM client_credentials WHERE id=? AND client_id=? AND revoked_at IS NULL AND expires_at>? AND created_at<=?"
 	case "mtls":
 		if a.Protocol=="sftp" { return p,ErrDenied }
-		query="SELECT count(*) FROM client_certificates WHERE fingerprint=? AND client_id=? AND revoked_at IS NULL AND expires_at>?"
+		query="SELECT scopes FROM client_certificates WHERE fingerprint=? AND client_id=? AND revoked_at IS NULL AND expires_at>? AND created_at<=?"
 	case "ssh-key":
 		if a.Protocol!="sftp" { return p,ErrDenied }
 		key,e:=scanSSH(tx.QueryRowContext(ctx,"SELECT "+sshColumns+" FROM client_ssh_keys WHERE fingerprint=? AND client_id=?",a.CredentialID,a.ClientID))
@@ -93,9 +93,18 @@ func checkFileTransferTx(ctx context.Context,tx *sql.Tx,a FileTransferActor,op s
 		return FileTransferPlan{Storage:storage.Resource{ID:a.StorageID,Revision:a.StorageRevision,Definition:*root.Definition.Storage},Share:storage.ShareResource{ID:a.ShareID,Revision:a.ShareRevision,Definition:*f},Settings:s},nil
 	default: return p,ErrDenied // WebDAV-specific credentials are a later adapter.
 	}
-	var n int
-	if err=tx.QueryRowContext(ctx,query,a.CredentialID,a.ClientID,now.Unix()).Scan(&n);err!=nil { return p,err }
-	if n!=1 { return p,ErrDenied }
+	var rawScopes []byte
+ if err=tx.QueryRowContext(ctx,query,a.CredentialID,a.ClientID,now.Unix(),now.Unix()).Scan(&rawScopes);errors.Is(err,sql.ErrNoRows){return p,ErrDenied}else if err!=nil{return p,err}
+ var scopes []security.Scope
+ if json.Unmarshal(rawScopes,&scopes)!=nil||!security.ValidScopes(scopes){return p,ErrDenied}
+ resource:="flux:"+a.FluxID
+ action:="read";if connectivity.FileMutation(op.Operation){action="write"}
+ allowed:=security.HasScope(scopes,security.Scope{Resource:resource,Action:action})
+ // DAV performs a stat as part of a write method to select type/version.
+ // The adapter must independently enforce the actual admitted method and
+ // never expose that write-only stat as a read response.
+ if a.Protocol=="webdav"&&op.Operation==connectivity.FileStat{allowed=allowed||security.HasScope(scopes,security.Scope{Resource:resource,Action:"write"})}
+ if !allowed{return p,ErrDenied}
 	return FileTransferPlan{Storage:storage.Resource{ID:a.StorageID,Revision:a.StorageRevision,Definition:*root.Definition.Storage},
 		Share:storage.ShareResource{ID:a.ShareID,Revision:a.ShareRevision,Definition:*f},Settings:s},nil
 }

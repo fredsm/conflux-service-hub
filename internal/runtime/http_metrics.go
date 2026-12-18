@@ -39,7 +39,8 @@ type HTTPMetrics struct {
 	CacheReservedBytes   uint64             `json:"cache_reserved_bytes"`
 	CacheEvictions       uint64             `json:"cache_evictions"`
 	CacheExpirations     uint64             `json:"cache_expirations"`
-	CachePurges          uint64             `json:"cache_purges"`
+	CacheLocalInvalidations uint64 `json:"cache_local_invalidations"`
+ CachePurges          uint64             `json:"cache_purges"`
 	CacheEnabled         bool               `json:"cache_enabled"`
 	CDNSources           []CDNSourceMetrics `json:"cdn_sources,omitempty"`
 }

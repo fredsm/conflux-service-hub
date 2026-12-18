@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/storage"
+ "github.com/fredsm/conflux-service-hub/internal/store"
 )
 
 // recover is called under the exclusive process spool lock, before admission.
@@ -26,19 +27,33 @@ func(m *Manager) recover(ctx context.Context)error{
 
 // Sweep safely expires idle retained sessions without touching active I/O.
 // A future runtime owner should schedule this periodically and surface errors.
-func(m *Manager) Sweep(ctx context.Context)error{
+func(m *Manager) Sweep(ctx context.Context)(err error){
+ defer func(){m.metrics.lastSweep.Store(m.now().Unix());if err!=nil{m.metrics.sweepFailures.Add(1)}}()
 	uploads,e:=m.db.PendingFileUploads(ctx);if e!=nil{return e}
 	var result error
 	for _,u:=range uploads{
 		if e=ctx.Err();e!=nil{return errors.Join(result,e)}
-		if !terminal(u.State)&&m.now().Unix()<u.ExpiresAt{continue}
 		if u.State=="committing"{continue}
+ // Do not take an active-operation slot merely to check a healthy
+ // retained session: its next chunk may be arriving concurrently.
+ if !terminal(u.State)&&m.now().Unix()<u.ExpiresAt{
+  _,_,check:=m.db.OwnedFileUpload(ctx,u.ID,u.Actor,m.now())
+  if check==nil{continue}
+  if !errors.Is(check,store.ErrDenied)&&!errors.Is(check,store.ErrNotFound){result=errors.Join(result,check);continue}
+ }
 		if e=m.enter(u.ID,u.Actor.FluxID,MaxActiveTransfers);e!=nil{
 			if !errors.Is(e,storage.ErrBusy){return errors.Join(result,e)};continue
 		}
 		current,x:=m.db.FileUpload(ctx,u.ID)
 		if x==nil{
-			if terminal(current.State){x=m.clean(ctx,current)}else if current.State!="committing"&&m.now().Unix()>=current.ExpiresAt{x=m.stopAndClean(current,"expired")}
+			if terminal(current.State){x=m.clean(ctx,current)}else if current.State!="committing"{
+ if m.now().Unix()>=current.ExpiresAt{x=m.stopAndClean(current,"expired")}else{
+  // Revoked credentials or stale desired revisions cannot resume.
+  // Never clean an active handle or an ambiguous publication.
+  _,_,x=m.db.OwnedFileUpload(ctx,current.ID,current.Actor,m.now())
+  if errors.Is(x,store.ErrDenied)||errors.Is(x,store.ErrNotFound){x=m.stopAndClean(current,"failed")}
+ }
+ }
 		}
 		m.leave(u.ID)
 		result=errors.Join(result,x)

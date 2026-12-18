@@ -56,7 +56,7 @@ func (c *CDN) serveLocalCached(w http.ResponseWriter, r *http.Request, lease run
 		return
 	}
 	c.cacheMisses.Add(1)
-	fill := cache.BeginAt(key, meta.Size, cdncache.Metadata{}, now.Add(time.Duration(c.prepared.CachePolicy.DefaultTTLSeconds)*time.Second), now, epoch)
+	fill := cache.BeginLocalAt(key, meta.Size, cdncache.Metadata{}, now.Add(time.Duration(c.prepared.CachePolicy.DefaultTTLSeconds)*time.Second), now, epoch)
 	defer fill.Abort()
 	c.serveLocal(w, r, lease, src, name, obj, obj, fill, cancel, idle, obs, reject)
 	if fill == nil || obs.outcome != "completed" || obs.status != 200 || r.Context().Err() != nil {

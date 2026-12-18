@@ -64,12 +64,18 @@ type Manager struct{
 	closeErr error
 	now func()time.Time
 	cursorKey [32]byte
+ publicationHook func()
+ metrics transferMetrics
 }
 
 func New(ctx context.Context,db *store.Store,service *storage.Service,spoolPath string)(*Manager,error){
-	abs,e:=filepath.Abs(spoolPath);if e!=nil||db==nil||service==nil||!service.ProtectsTransferSpool(filepath.ToSlash(abs)){return nil,storage.ErrDenied}
+	return NewWithPublicationHook(ctx,db,service,spoolPath,nil)
+}
+// The immutable hook belongs to the process owner, not protocol callers.
+func NewWithPublicationHook(ctx context.Context,db *store.Store,service *storage.Service,spoolPath string,hook func())(*Manager,error){
+ abs,e:=filepath.Abs(spoolPath);if e!=nil||db==nil||service==nil||!service.ProtectsTransferSpool(filepath.ToSlash(abs)){return nil,storage.ErrDenied}
 	disk,e:=openSpool(abs);if e!=nil{return nil,e}
-	m:=&Manager{db:db,storage:service,spool:disk,active:map[string]string{},perFlux:map[string]int{},done:make(chan struct{}),now:time.Now}
+	m:=&Manager{db:db,storage:service,spool:disk,active:map[string]string{},perFlux:map[string]int{},done:make(chan struct{}),now:time.Now,publicationHook:hook}
 	if _,e=rand.Read(m.cursorKey[:]);e!=nil{disk.close();return nil,storage.ErrUnavailable}
 	if e=m.recover(ctx);e!=nil{disk.close();return nil,e}
 	return m,nil
@@ -138,13 +144,16 @@ func(m *Manager) quota(ctx context.Context,a Admission,p store.FileTransferPlan,
 	return m.db.ReconcileFileQuota(ctx,a.Actor,op,snapshot,m.now())
 }
 
-func(m *Manager) StartUpload(ctx context.Context,a Admission,o UploadOptions)(Status,error){
+func(m *Manager) StartUpload(ctx context.Context,a Admission,o UploadOptions)(out Status,err error){
+ defer func(){m.observe(a.Actor.Protocol,"start",0,err)}()
+ if a.Actor.Protocol=="sftp"&&o.ExpectedBytes!=0{return Status{},storage.ErrDenied}
 	op:=connectivity.FileCreate;if o.Overwrite{op=connectivity.FileOverwrite}
 	u:=store.FileUpload{Actor:a.Actor,Name:o.Name,ExpectedBytes:o.ExpectedBytes,ExpectedSHA256:o.ExpectedSHA256,Overwrite:o.Overwrite,DestinationVersion:o.ExpectedVersion}
 	p,e:=m.admit(ctx,a,storage.FileOperation{Operation:op,Name:o.Name});if e!=nil{return Status{},e}
 	if o.ExpectedBytes<0||o.ExpectedBytes>p.Settings.MaxFileBytes{return Status{},storage.ErrLimit}
 	u.ID,e=randomID();if e!=nil{return Status{},e};u.StagingID,e=randomID();if e!=nil{return Status{},e}
 	if e=m.enter(u.ID,a.Actor.FluxID,p.Settings.MaxConcurrentTransfers);e!=nil{return Status{},e};defer m.leave(u.ID)
+ ctx,cancel:=timeout(ctx,p);defer cancel()
 	info,_,e:=m.capacity(ctx,p,"");if e!=nil{return Status{},e}
 	if e=m.quota(ctx,a,p,u.Operation(),info);e!=nil{return Status{},e}
 	info,cap,e:=m.capacity(ctx,p,info.Identity);if e!=nil{return Status{},e}
@@ -176,7 +185,8 @@ func(m *Manager) stopAndClean(u store.FileUpload,state string)error{
 
 func resumable(p store.FileTransferPlan,u store.FileUpload)bool{return u.Actor.Protocol=="https"&&p.Settings.ResumeRetentionSeconds>0}
 
-func(m *Manager) Cancel(ctx context.Context,a Admission,id string)error{
+func(m *Manager) Cancel(ctx context.Context,a Admission,id string)(err error){
+ defer func(){m.observe(a.Actor.Protocol,"cancel",0,err)}()
 	u,p,e:=m.owned(ctx,a,id);if e!=nil{return e}
 	if e=m.enter(id,a.Actor.FluxID,p.Settings.MaxConcurrentTransfers);e!=nil{return e};defer m.leave(id)
 	u,_,e=m.owned(ctx,a,id);if e!=nil{return e}
@@ -216,7 +226,8 @@ func timeout(ctx context.Context,p store.FileTransferPlan)(context.Context,conte
 	return context.WithTimeout(ctx,time.Duration(p.Settings.MaxDurationSeconds)*time.Second)
 }
 
-func(m *Manager) Download(ctx context.Context,a Admission,name string,offset,length int64,dst io.Writer)(Progress,error){
+func(m *Manager) Download(ctx context.Context,a Admission,name string,offset,length int64,dst io.Writer)(progress Progress,err error){
+ defer func(){m.observe(a.Actor.Protocol,"read",progress.Bytes,err)}()
 	op:=storage.FileOperation{Operation:connectivity.FileRead,Name:name}
 	p,e:=m.admit(ctx,a,op);if e!=nil{return Progress{},e}
 	if dst==nil||offset<0||length<0||length>p.Settings.MaxFileBytes{return Progress{},storage.ErrLimit}

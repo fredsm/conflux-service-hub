@@ -181,3 +181,29 @@ func TestExpiredCandidateRequiresRefresh(t *testing.T) {
 		t.Fatal("retention not bounded")
 	}
 }
+
+func TestLocalPublicationFencesOnlyLocalCache(t *testing.T){
+ b:=&Budget{}
+ a,_:=New(testPolicy(connectivity.CacheMemory),b,"")
+ other,_:=New(testPolicy(connectivity.CacheMemory),b,"")
+ defer a.Close();defer other.Close()
+ now:=time.Now();expires:=now.Add(time.Second)
+ local,remote:=Key{1},Key{2}
+ le,re:=a.LocalEpoch(),a.Epoch()
+ f:=a.BeginLocalAt(local,2,Metadata{},expires,now,le);f.Observe([]byte("ab"));if !f.Commit(now){t.Fatal("local")}
+ f=a.BeginAt(remote,2,Metadata{},expires,now,re);f.Observe([]byte("cd"));if !f.Commit(now){t.Fatal("remote")}
+ pin:=a.Lookup(local,now);if pin==nil{t.Fatal("pin")};defer pin.Close()
+ pendingLocal:=a.BeginLocalAt(Key{3},2,Metadata{},expires,now,le)
+ pendingRemote:=a.BeginAt(Key{4},2,Metadata{},expires,now,re)
+ pendingLocal.Observe([]byte("ef"));pendingRemote.Observe([]byte("gh"))
+ otherFill:=other.BeginLocalAt(local,2,Metadata{},expires,now,other.LocalEpoch());otherFill.Observe([]byte("ij"));if !otherFill.Commit(now){t.Fatal("other local")}
+ b.InvalidateLocal()
+ if a.Lookup(local,now)!=nil||other.Lookup(local,now)!=nil||pendingLocal.Commit(now){t.Fatal("local survived publication")}
+ if !pendingRemote.Commit(now)||a.BeginLocalAt(Key{5},1,Metadata{},expires,now,le)!=nil{t.Fatal("epoch isolation")}
+ h:=a.Lookup(remote,now);if h==nil{t.Fatal("remote evicted by local mutation")};h.Close()
+ data,e:=io.ReadAll(io.NewSectionReader(pin,0,pin.Size()));if e!=nil||string(data)!="ab"{t.Fatal("pinned snapshot lost")}
+ if a.Stats().LocalInvalidations!=1||other.Stats().Entries!=0{t.Fatal("invalidations")}
+ pin.Close()
+ a.Close();other.Close()
+ if b.entries!=0||len(b.caches)!=0{t.Fatal("budget or registry leaked")}
+}

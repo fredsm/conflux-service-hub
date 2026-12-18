@@ -76,6 +76,15 @@ func TestWebDAVLive(t *testing.T){
 		return string(data),res.Header
 	}
 
+ probe:=newFileCacheProbe(t,a,actor,now)
+ request("PUT","/dav/cdn-visible",issued.Token,"old",nil,201)
+ probe.warm(t,"cdn-visible","old")
+ request("PUT","/dav/cdn-visible",issued.Token,"new",map[string]string{"If-Match":"*"},204)
+ probe.retired(t);probe.warm(t,"cdn-visible","new")
+ request("MOVE","/dav/cdn-visible",issued.Token,"",map[string]string{"Destination":"/dav/cdn-moved","Overwrite":"F"},201)
+ probe.retired(t);probe.read(t,"cdn-visible","",404);probe.warm(t,"cdn-moved","new")
+ request("DELETE","/dav/cdn-moved",issued.Token,"",nil,204)
+ probe.retired(t);probe.read(t,"cdn-moved","",404)
  request("OPTIONS","/dav/","","",nil,401)
  _,h:=request("OPTIONS","/dav/",issued.Token,"",nil,200);if !strings.Contains(h.Get("Allow"),"PROPFIND"){t.Fatal(h)}
  request("MKCOL","/dav/maps/",readOnly.Token,"",nil,403)

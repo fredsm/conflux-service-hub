@@ -247,7 +247,7 @@ func OpenWithSFTP(ctx context.Context,databasePath,keyDir string,protected []net
 	a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane, Processing: engine, CheckStorage: checkStorage}
 	if enabled {
 		if len(approved)==0{_ = a.Close();return nil,storage.ErrDenied}
-		tr,e:=transfer.New(ctx,s,storageService,filepath.Join(filepath.Dir(databasePath),"file-transfers"))
+		tr,e:=transfer.NewWithPublicationHook(ctx,s,storageService,filepath.Join(filepath.Dir(databasePath),"file-transfers"),cacheBudget.InvalidateLocal)
 		if e!=nil{_ = a.Close();return nil,e}
 		a.Transfers=tr
 		resolveFiles:=func(ctx context.Context,d flux.Definition)(runtime.FilePins,error){

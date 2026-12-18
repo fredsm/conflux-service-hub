@@ -28,7 +28,8 @@ func(m *Manager) List(ctx context.Context,a Admission,name,cursor string,limit i
 
 // StreamFile obtains metadata and bytes from the SAME admitted descriptor.
 // The callback selects a single bounded range and may return nil writer for HEAD.
-func(m *Manager) StreamFile(ctx context.Context,a Admission,name string,selectRange func(storage.Metadata)(int64,int64,io.Writer,error))(Progress,error){
+func(m *Manager) StreamFile(ctx context.Context,a Admission,name string,selectRange func(storage.Metadata)(int64,int64,io.Writer,error))(progress Progress,err error){
+ defer func(){m.observe(a.Actor.Protocol,"read",progress.Bytes,err)}()
 	op:=storage.FileOperation{Operation:connectivity.FileRead,Name:name}
 	p,e:=m.admit(ctx,a,op);if e!=nil{return Progress{},e}
 	id,e:=randomID();if e!=nil{return Progress{},e}
