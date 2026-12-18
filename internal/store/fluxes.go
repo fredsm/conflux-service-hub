@@ -51,7 +51,10 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 		}
 	}
 	if err := validateCDNDraft(ctx, tx, d, now); err != nil {
-		return FluxRecord{}, err
+		settings, typed := flux.CDNSettingsFor(d)
+		if d.Enabled || typed != nil || !settings.LocalDelivery() {
+			return FluxRecord{}, err
+		}
 	}
 	// Disabled typed HTTP definitions cannot resolve credentials. Allow
 	// disabling even after revocation; enabling always validates live grants.

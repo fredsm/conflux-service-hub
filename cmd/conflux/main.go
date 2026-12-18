@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"runtime"
 	"syscall"
+ "strings"
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/core"
@@ -55,7 +56,8 @@ func run() error {
 	cert:=flag.String("tls-cert",os.Getenv("CONFLUX_TLS_CERT"),"management TLS certificate")
 	key:=flag.String("tls-key",os.Getenv("CONFLUX_TLS_KEY"),"management TLS private key")
 	database:=flag.String("database",startup.Env(startup.DatabaseEnv,"data/conflux.db"),"local SQLite database path")
-	keyDir:=flag.String("vault-key-dir",os.Getenv("CONFLUX_VAULT_KEY_DIR"),"private Vault key directory (default: database path + .vault-keys)")
+ storageRoots:=flag.String("storage-roots",os.Getenv("CONFLUX_STORAGE_ROOTS"),"comma-separated exact operator-approved CDN storage roots (default: none)")
+ keyDir:=flag.String("vault-key-dir",os.Getenv("CONFLUX_VAULT_KEY_DIR"),"private Vault key directory (default: database path + .vault-keys)")
  rotateVault:=flag.Bool("vault-rotate-key",false,"rotate Vault master key locally with service stopped")
  checkVault:=flag.Bool("vault-check",false,"check Vault keys locally")
  showVersion:=flag.Bool("version",false,"print version")
@@ -92,13 +94,17 @@ func run() error {
 	protected:=[]netip.AddrPort{l.Addr().(*net.TCPAddr).AddrPort(),pl.Addr().(*net.TCPAddr).AddrPort()}
 	for i,a:=range protected{protected[i]=netip.AddrPortFrom(a.Addr().Unmap(),a.Port())}
 	startup,cancelStartup:=context.WithTimeout(context.Background(),15*time.Second)
-	app,err:=core.OpenWithVaultAndProtected(startup,*database,*keyDir,protected);cancelStartup();if err!=nil{return err}
+	var approved,excluded []string
+ if *storageRoots!=""{for _,root:=range strings.Split(*storageRoots,","){approved=append(approved,strings.TrimSpace(root))}}
+ for _,p:=range []string{*cert,*key}{if p!=""{absolute,e:=filepath.Abs(p);if e!=nil{cancelStartup();return e};excluded=append(excluded,absolute)}}
+ app,err:=core.OpenWithStorageRoots(startup,*database,*keyDir,protected,approved,excluded);cancelStartup();if err!=nil{return err}
 	defer app.Close()
 	human,err:=management.NewHumanAuth(app.Store,*minimum);if err!=nil{return err}
 	human.AttachVault(app.Vault)
  human.AttachOrchestrator(app.Orchestrator)
 	plane:=app.Plane
 	human.AttachServicePlane(plane)
+ human.AttachStorageCheck(app.CheckStorage)
  managementServer:=server(ingress.Wrap(management.HandlerWithHumanSecurity(version,app.Health,app.Library.Catalog,app.Orchestrator.List,human,app.Orchestrator.Events)))
 	probeServer:=server(management.ProbeHandler(version,app.Health))
 	if *cert!=""{managementServer.TLSConfig.Certificates=[]tls.Certificate{pair}}

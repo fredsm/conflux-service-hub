@@ -198,3 +198,10 @@ func (s CDNSource) ObjectPath(routePrefix, requestPath string) (string, error) {
 	}
 	return suffix, nil
 }
+
+// LocalDelivery is the Stage 7D-7F executable subset. Never silently ignore
+// a configured cache, remote source or fallback.
+func (s CDNSettings) LocalDelivery() bool {
+	return len(s.Sources) == 1 && s.CachePolicyID == "" && !s.FallbackOnNotFound &&
+		(s.Sources[0].Kind == connectivity.StorageLocal || s.Sources[0].Kind == connectivity.StorageMounted)
+}

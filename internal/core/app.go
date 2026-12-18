@@ -5,14 +5,17 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"path/filepath"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/dataplane"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/httpflux"
 	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
 	"github.com/fredsm/conflux-service-hub/internal/processing"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
+	"github.com/fredsm/conflux-service-hub/internal/storage"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
 )
@@ -24,6 +27,7 @@ type App struct {
 	Orchestrator *orchestrator.Manager
 	Plane        *dataplane.Manager
 	Processing   *processing.Engine
+	CheckStorage func(context.Context, string) (storage.Status, error)
 }
 
 func Open(ctx context.Context, databasePath string) (*App, error) {
@@ -35,6 +39,34 @@ func OpenWithVault(ctx context.Context, databasePath, keyDir string) (*App, erro
 }
 
 func OpenWithVaultAndProtected(ctx context.Context, databasePath, keyDir string, protected []netip.AddrPort) (*App, error) {
+	return OpenWithStorageRoots(ctx, databasePath, keyDir, protected, nil, nil)
+}
+
+// OpenWithStorageRoots accepts only deployment-provisioned exact roots.
+// Managed resource registration cannot grant filesystem access.
+func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, protected []netip.AddrPort, approved, extraProtected []string) (*App, error) {
+	approved = append([]string(nil), approved...)
+	excluded := append([]string(nil), extraProtected...)
+	for _, p := range []string{filepath.Dir(databasePath), keyDir} {
+		absolute, err := filepath.Abs(p)
+		if err != nil {
+			return nil, err
+		}
+		excluded = append(excluded, absolute)
+	}
+	if len(approved) > 128 {
+		return nil, storage.ErrDenied
+	}
+	seen := map[string]bool{}
+	for _, p := range approved {
+		if seen[p] {
+			return nil, storage.ErrDenied
+		}
+		seen[p] = true
+		if _, err := storage.New(connectivity.Storage{Root: p}, approved, excluded); err != nil {
+			return nil, err
+		}
+	}
 	s, err := store.Open(ctx, databasePath)
 	if err != nil {
 		return nil, err
@@ -101,7 +133,62 @@ func OpenWithVaultAndProtected(ctx context.Context, databasePath, keyDir string,
 			return nil, err
 		}
 	}
-	a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane, Processing: engine}
+	if err = l.RegisterCDN(func(ctx context.Context, d flux.Definition) (runtime.PreparedCDN, error) {
+		p, err := s.PrepareLocalCDN(ctx, d)
+		if err != nil {
+			return runtime.PreparedCDN{}, err
+		}
+		root, err := storage.New(p.Storage, approved, excluded)
+		if err != nil {
+			return runtime.PreparedCDN{}, err
+		}
+		return runtime.PreparedCDN{StorageRevision: p.Revision, Open: func(ctx context.Context, lease runtime.HTTPLease, name string) (storage.Object, error) {
+			actual, ok := runtime.ActiveHTTPLease(ctx)
+			if !ok || actual != lease || lease.FluxID != d.ID || lease.Revision == 0 {
+				return nil, storage.ErrDenied
+			}
+			if err := s.CheckLocalCDN(ctx, d.ID, lease.Revision, p); err != nil {
+				return nil, storage.ErrUnavailable
+			}
+			return root.Open(ctx, name)
+		}}, nil
+	}, func(d flux.Definition, p runtime.PreparedCDN) (runtime.Instance, error) {
+		return httpflux.NewCDN(d.ID, p)
+	}); err != nil {
+		_ = plane.Close(ctx)
+		_ = s.Close()
+		return nil, err
+	}
+	probeSlots := make(chan struct{}, 4)
+	checkStorage := func(ctx context.Context, id string) (storage.Status, error) {
+		rec, err := s.Connectivity(ctx, id)
+		if err != nil {
+			return storage.Status{}, err
+		}
+		if rec.Definition.Storage == nil {
+			return storage.Status{}, connectivity.ErrInvalid
+		}
+		def := *rec.Definition.Storage
+		status := storage.Status{Revision: rec.Revision, Backend: def.Mode(), Code: "storage_denied"}
+		root, err := storage.New(def, approved, excluded)
+		if err != nil {
+			return status, nil
+		}
+		select {
+		case probeSlots <- struct{}{}:
+			defer func() { <-probeSlots }()
+		default:
+			status.Code = "storage_busy"
+			return status, nil
+		}
+		status.Code = "storage_unavailable"
+		if err = root.Check(ctx); err == nil {
+			status.Available = true
+			status.Code = "ready"
+		}
+		return status, nil
+	}
+	a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane, Processing: engine, CheckStorage: checkStorage}
 	if err := m.Restore(ctx); err != nil {
 		_ = a.Close()
 		return nil, err

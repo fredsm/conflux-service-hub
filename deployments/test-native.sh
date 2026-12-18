@@ -94,6 +94,11 @@ key_hash=$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)
 test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:8443/management/v1/system)" = 401
 sudo systemctl stop conflux
 sudo -u conflux python3 -c 'import sqlite3; c=sqlite3.connect("/var/lib/conflux/conflux.db"); assert c.execute("SELECT value FROM platform_settings WHERE key=?",("native-check",)).fetchone()==("retained",); c.close()'
+# Provision a read-only approved CDN root outside application state.
+sudo install -d -o root -g root -m 0755 /srv/conflux/native-cdn
+printf '0123456789abcdef' | sudo tee /srv/conflux/native-cdn/content.txt >/dev/null
+sudo chmod 0644 /srv/conflux/native-cdn/content.txt
+echo CONFLUX_STORAGE_ROOTS=/srv/conflux/native-cdn | sudo tee -a /etc/conflux/conflux.env >/dev/null
 # Configure TLS using the same root-owned environment file as LXC installations.
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' -addext 'subjectAltName=IP:127.0.0.1' -keyout "$work/management.key" -out "$work/management.crt"
 sudo install -o root -g conflux -m 0640 "$work/management.key" /etc/conflux/tls.key
@@ -172,7 +177,7 @@ curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Con
 test "$(curl --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$relay_token\"}" -o /dev/null -w '%{http_code}' "$base/management/v1/flux-drafts/relay-draft/activate")" = 200
 test "$(curl --silent --cacert "$cert" -b "$jar" -o /dev/null -w '%{http_code}' "$base/management/v1/fluxes/relay-draft")" = 200
 # Stage 5D-F: the native binary exposes the implemented HTTP capabilities.
-curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/library" | python3 -c 'import json,sys;d={v["id"]:v["available"] for v in json.load(sys.stdin)};assert d["http-proxy"] and d["api-relay"] and d["direct-handler"] and d["transform"],d'
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/library" | python3 -c 'import json,sys;d={v["id"]:v["available"] for v in json.load(sys.stdin)};assert d["http-proxy"] and d["api-relay"] and d["direct-handler"] and d["transform"] and d["cdn"],d'
 mkdir "$work/proxy-content"
 printf '%s' 'native-proxy-content' > "$work/proxy-content/proxy-test.txt"
 dd if=/dev/zero of="$work/proxy-content/proxy-large.bin" bs=1048576 count=2 2>/dev/null
@@ -187,9 +192,9 @@ curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Con
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-proxy-route","name":"Native proxy route","kind":"route","route":{"listener_id":"native-edge","host":"edge.internal","path_prefix":"/proxy","flux_id":"native-proxy","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-proxy-route" >/dev/null
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"id":"native-proxy-client","name":"Native proxy client"}' "$base/management/v1/clients" >/dev/null
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PATCH -d '{"enabled":true}' "$base/management/v1/clients/native-proxy-client" >/dev/null
-proxy_cred=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"label":"native","scopes":[{"resource":"flux:native-proxy","action":"read"},{"resource":"flux:relay-draft","action":"read"},{"resource":"flux:native-direct","action":"read"}]}' "$base/management/v1/clients/native-proxy-client/credentials")
+proxy_cred=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"label":"native","scopes":[{"resource":"flux:native-proxy","action":"read"},{"resource":"flux:relay-draft","action":"read"},{"resource":"flux:native-direct","action":"read"},{"resource":"flux:native-local","action":"read"}]}' "$base/management/v1/clients/native-proxy-client/credentials")
 native_proxy_token=$(printf '%s' "$proxy_cred" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
-curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"client_id":"native-proxy-client","enabled":true,"expected_revision":0,"name":"Native proxy access","rules":[{"effect":"allow","resource":"flux:native-proxy","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:relay-draft","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:native-direct","action":"read","methods":["GET"]}]}' "$base/management/v1/policies/native-proxy-policy" >/dev/null
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"client_id":"native-proxy-client","enabled":true,"expected_revision":0,"name":"Native proxy access","rules":[{"effect":"allow","resource":"flux:native-proxy","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:relay-draft","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:native-direct","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:native-local","action":"read","methods":["GET","HEAD"]}]}' "$base/management/v1/policies/native-proxy-policy" >/dev/null
 native_proxy_get() {
   curl --fail --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "https://edge.internal:19443/proxy/proxy-test.txt"
 }
@@ -212,6 +217,25 @@ native_direct_get() {
 }
 test "$(service_code /local)" = 401
 test "$(native_direct_get)" = '{"ok":true}'
+# Stage 7D–7F: an authenticated CDN on the real systemd service.
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-local-root","name":"Native local files","kind":"storage","storage":{"root":"/srv/conflux/native-cdn","backend":"local"}},"expected_revision":0}' "$base/management/v1/connectivity/native-local-root" >/dev/null
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-local-root/storage-status" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["available"] and d["revision"]==1,d'
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-maps/storage-status" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert not d["available"],d'
+local_draft=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-local","name":"Native local CDN","type":"cdn","runtime":"embedded","enabled":true,"resourceRefs":["native-local-root"],"settings":{"sources":[{"kind":"local","resource_id":"native-local-root"}],"max_response_bytes":64}},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/native-local")
+local_token=$(printf '%s' "$local_draft" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$local_token\"}" "$base/management/v1/flux-drafts/native-local/validate" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["activatable"] and not d["storage_tested"],d'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d "{\"token\":\"$local_token\"}" "$base/management/v1/flux-drafts/native-local/activate" | grep '"activation":"applied"'
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-local-route","name":"Native CDN route","kind":"route","route":{"listener_id":"native-edge","host":"edge.internal","path_prefix":"/cdn","flux_id":"native-local","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-local-route" >/dev/null
+native_local_get(){
+ curl --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "$@" "https://edge.internal:19443/cdn/content.txt"
+}
+test "$(service_code /cdn/content.txt)" = 401
+test "$(native_local_get --fail)" = 0123456789abcdef
+test "$(native_local_get --fail -H 'Range: bytes=3-6' -D "$work/cdn-range-headers")" = 3456
+grep -i '^Content-Range: bytes 3-6/16' "$work/cdn-range-headers"
+native_local_get --fail -I | grep -i '^Content-Length: 16'
+test "$(native_local_get -H 'Range: bytes=99-' -o /dev/null -w '%{http_code}')" = 416
+
 # Stage 6R: publish and pin keyed pipelines through protected management APIs,
 # then exercise the actual HTTPS service listener and live grant revocation.
 mgmt() {
@@ -293,6 +317,7 @@ service_status
 test "$(service_code /maps)" = 401
 test "$(native_proxy_get)" = native-proxy-content
 test "$(native_direct_get)" = '{"ok":true}'
+test "$(native_local_get --fail -H 'Range: bytes=-4')" = cdef
 mgmt pipelines/native-decrypt/revisions/1 | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["revision"]==1 and d["definition"]["steps"][0]["crypto"]["key_version"]==1'
 test "$(native_crypto_call decrypt "$work/crypto-cipher" "$work/crypto-out")" = 200
 cmp "$work/crypto-plain" "$work/crypto-out"

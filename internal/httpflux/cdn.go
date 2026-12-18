@@ -1,0 +1,291 @@
+package httpflux
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"net/http"
+	"path"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/fredsm/conflux-service-hub/internal/flux"
+	"github.com/fredsm/conflux-service-hub/internal/runtime"
+	"github.com/fredsm/conflux-service-hub/internal/storage"
+)
+
+type CDN struct {
+	id       string
+	prepared runtime.PreparedCDN
+	running  atomic.Bool
+	slots    chan struct{}
+	metrics  httpCounters
+}
+
+func NewCDN(id string, p runtime.PreparedCDN) (*CDN, error) {
+	if id == "" || !p.Settings.LocalDelivery() || p.Settings.MaxConcurrentRequests < 1 || p.Settings.MaxConcurrentRequests > 64 {
+		return nil, flux.ErrCDNSettings
+	}
+	return &CDN{id: id, prepared: p, slots: make(chan struct{}, p.Settings.MaxConcurrentRequests), metrics: httpCounters{started: time.Now().UTC()}}, nil
+}
+func (c *CDN) Start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if c.prepared.Open == nil || c.prepared.StorageRevision < 1 {
+		return storage.ErrUnavailable
+	}
+	c.running.Store(true)
+	return nil
+}
+func (c *CDN) Stop(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c.running.Store(false)
+	return nil
+}
+func (c *CDN) ManagesHTTPBodyLimits() bool      { return true }
+func (c *CDN) HTTPMetrics() runtime.HTTPMetrics { return c.metrics.snapshot() }
+
+func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	lease, ok := runtime.ActiveHTTPLease(r.Context())
+	route, admitted := runtime.AdmittedRoute(r.Context())
+	if !c.running.Load() || !ok || !admitted || lease.FluxID != c.id || lease.Revision == 0 || route.FluxID != c.id {
+		fail(w, 503, "flux_unavailable")
+		return
+	}
+	obs := c.metrics.begin()
+	defer obs.finish()
+	reject := func(n int, code string) { obs.status = n; obs.reject(code); fail(w, n, code) }
+	if route.Action != "read" || !route.MethodAllowed(r.Method) || (r.Method != "GET" && r.Method != "HEAD") {
+		w.Header().Set("Allow", "GET, HEAD")
+		reject(405, "method_not_allowed")
+		return
+	}
+	rc := http.NewResponseController(w)
+	if !validFraming(r) || r.ContentLength != 0 || len(r.TransferEncoding) != 0 || (r.Body != nil && r.Body != http.NoBody) {
+		// Do not drain an unwanted body before returning the rejection.
+		_ = rc.EnableFullDuplex()
+		w.Header().Set("Connection", "close")
+		_ = rc.SetReadDeadline(time.Now())
+		reject(400, "unexpected_request_body")
+		_ = rc.Flush()
+		return
+	}
+	if r.URL == nil || r.URL.RawPath != "" || r.URL.EscapedPath() != r.URL.Path {
+		reject(400, "invalid_path")
+		return
+	}
+	settings := c.prepared.Settings
+	name, err := settings.Sources[0].ObjectPath(route.PathPrefix, r.URL.Path)
+	if err != nil {
+		reject(404, "object_not_found")
+		return
+	}
+	if settings.RangeRequests {
+		values := r.Header.Values("Range")
+		if len(values) > 1 || len(values) == 1 && (len(values[0]) > 1024 || strings.Count(values[0], ",") >= 8) || len(r.Header.Values("If-Range")) > 1 {
+			reject(400, "range_limit")
+			return
+		}
+	}
+	select {
+	case c.slots <- struct{}{}:
+		c.metrics.acquire()
+		defer func() { c.metrics.release(); <-c.slots }()
+	default:
+		reject(429, "flux_busy")
+		return
+	}
+	deadline, stop := context.WithTimeout(r.Context(), time.Duration(settings.MaxDurationSeconds)*time.Second)
+	defer stop()
+	ctx, cancel := context.WithCancelCause(deadline)
+	defer cancel(nil)
+	idle := time.Duration(settings.ResponseIdleSeconds) * time.Second
+	obj, err := c.prepared.Open(ctx, lease, name)
+	if err != nil {
+		switch {
+		case errors.Is(err, context.DeadlineExceeded):
+			reject(504, "response_timeout")
+		case errors.Is(err, storage.ErrNotFound), errors.Is(err, storage.ErrDenied), errors.Is(err, storage.ErrInvalidPath):
+			reject(404, "object_not_found")
+		default:
+			reject(503, "storage_unavailable")
+		}
+		return
+	}
+	defer obj.Close()
+	meta := obj.Metadata()
+	if meta.Size < 0 {
+		reject(503, "storage_unavailable")
+		return
+	}
+	if ctx.Err() != nil {
+		reject(504, "response_timeout")
+		return
+	}
+	r = r.Clone(ctx)
+	if !settings.RangeRequests {
+		r.Header.Del("Range")
+		r.Header.Del("If-Range")
+	}
+	media := mime.TypeByExtension(strings.ToLower(path.Ext(name)))
+	if media == "" {
+		media = "application/octet-stream"
+	}
+	h := w.Header()
+	h.Set("Content-Type", media)
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	// Prevent active content from executing in the service origin. Raster,
+	// audio and video content can be rendered without script privileges.
+	if !strings.HasPrefix(media, "image/") || strings.HasPrefix(media, "image/svg") {
+		if !strings.HasPrefix(media, "audio/") && !strings.HasPrefix(media, "video/") {
+			h.Set("Content-Disposition", "attachment")
+		}
+	}
+	if meta.Version != "" {
+		hash := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%s", lease.Revision, c.prepared.StorageRevision, meta.Version)))
+		h.Set("ETag", fmt.Sprintf("W/\"%x\"", hash))
+	}
+	cw := &cdnWriter{ResponseWriter: w, rc: rc, ctx: ctx, idle: idle, limit: settings.MaxResponseBytes, head: r.Method == "HEAD", ranges: settings.RangeRequests, obs: obs}
+	// A section fixes the response length to the opened descriptor's observed
+	// size; no extra bytes can leak if the file grows during a transfer.
+	reader := io.NewSectionReader(cdnReaderAt{ctx: ctx, idle: idle, r: obj, cancel: cancel}, 0, meta.Size)
+	http.ServeContent(cw, r, path.Base(name), meta.Modified, reader)
+	if cw.rejected {
+		return
+	}
+	if cw.err != nil || cw.expected >= 0 && !cw.head && cw.sent != cw.expected {
+		obs.abort(cw.err, ctx)
+		panic(http.ErrAbortHandler)
+	}
+	if err = rc.SetWriteDeadline(nextDeadline(ctx, idle)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		obs.abort(err, ctx)
+		panic(http.ErrAbortHandler)
+	}
+	if err = rc.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		obs.abort(err, ctx)
+		panic(http.ErrAbortHandler)
+	}
+	obs.complete()
+}
+
+// ReadAt checks cancellation and elapsed idle time without leaving an
+// unbounded goroutine behind on a stalled mounted filesystem operation.
+type cdnReaderAt struct {
+	ctx    context.Context
+	idle   time.Duration
+	r      io.ReaderAt
+	cancel context.CancelCauseFunc
+}
+
+func (r cdnReaderAt) ReadAt(p []byte, off int64) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	start := time.Now()
+	n, err := r.r.ReadAt(p, off)
+	if e := r.ctx.Err(); e != nil {
+		return 0, e
+	}
+	if time.Since(start) > r.idle {
+		r.cancel(errResponseIdle)
+		return 0, errResponseIdle
+	}
+	return n, err
+}
+
+// ServeContent implements preconditions and single/multipart ranges. Gate
+// its exact response Content-Length before committing headers, and detect
+// short reads/writes that ServeContent itself does not return to callers.
+type cdnWriter struct {
+	http.ResponseWriter
+	rc                              *http.ResponseController
+	ctx                             context.Context
+	idle                            time.Duration
+	limit                           int64
+	head, ranges, started, rejected bool
+	expected, sent                  int64
+	err                             error
+	obs                             *observation
+}
+
+func (w *cdnWriter) WriteHeader(status int) {
+	if w.started {
+		return
+	}
+	w.started = true
+	w.expected = -1
+	h := w.Header()
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if !w.ranges {
+		h.Set("Accept-Ranges", "none")
+	}
+	if (status == 200 || status == 206) && !w.head {
+		n, err := strconv.ParseInt(h.Get("Content-Length"), 10, 64)
+		if err != nil || n < 0 || n > w.limit {
+			for _, key := range []string{"Content-Length", "Content-Range", "Content-Disposition", "ETag", "Last-Modified", "Accept-Ranges"} {
+				h.Del(key)
+			}
+			w.rejected = true
+			w.obs.status = 413
+			w.obs.reject("cdn_response_too_large")
+			fail(w.ResponseWriter, 413, "response_too_large")
+			return
+		}
+		w.expected = n
+	}
+	if err := w.ctx.Err(); err != nil {
+		w.err = err
+		return
+	}
+	if err := w.rc.SetWriteDeadline(nextDeadline(w.ctx, w.idle)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		w.err = err
+		return
+	}
+	w.obs.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+func (w *cdnWriter) Write(p []byte) (int, error) {
+	if !w.started {
+		w.WriteHeader(200)
+	}
+	if w.rejected {
+		return 0, errResponseLimit
+	}
+	if w.err != nil {
+		return 0, w.err
+	}
+	if w.head {
+		return len(p), nil
+	}
+	if err := w.ctx.Err(); err != nil {
+		w.err = err
+		return 0, err
+	}
+	if w.expected >= 0 && int64(len(p)) > w.expected-w.sent {
+		w.err = errResponseLimit
+		return 0, w.err
+	}
+	if err := w.rc.SetWriteDeadline(nextDeadline(w.ctx, w.idle)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		w.err = err
+		return 0, err
+	}
+	n, err := w.ResponseWriter.Write(p)
+	w.sent += int64(n)
+	w.obs.m.responseBytes.Add(uint64(n))
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	w.err = err
+	return n, err
+}

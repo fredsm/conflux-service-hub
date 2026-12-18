@@ -2,6 +2,9 @@ package management
 
 import (
 	"errors"
+ "context"
+ "time"
+ "github.com/fredsm/conflux-service-hub/internal/storage"
 	"net/http"
 	"strconv"
 
@@ -16,7 +19,8 @@ func (h *HumanAuth) AttachServicePlane(m *dataplane.Manager){h.plane=m}
 func (h *HumanAuth) registerConnectivity(mux *http.ServeMux, protect protectFunc) {
 	mux.HandleFunc("GET /management/v1/connectivity-diagnostics",protect(security.ConnectivityRead,h.connectivityDiagnostics))
 	mux.HandleFunc("POST /management/v1/connectivity-route-preview",protect(security.ConnectivityRead,h.connectivityRoutePreview))
-	mux.HandleFunc("GET /management/v1/connectivity/{id}/transport-status",protect(security.ConnectivityRead,h.connectivityTransportStatus))
+	mux.HandleFunc("GET /management/v1/connectivity/{id}/storage-status",protect(security.ConnectivityRead,h.connectivityStorageStatus))
+ mux.HandleFunc("GET /management/v1/connectivity/{id}/transport-status",protect(security.ConnectivityRead,h.connectivityTransportStatus))
 	mux.HandleFunc("GET /management/v1/connectivity", protect(security.ConnectivityRead, h.connectivityList))
 	mux.HandleFunc("GET /management/v1/connectivity/{id}", protect(security.ConnectivityRead, h.connectivityGet))
 	mux.HandleFunc("GET /management/v1/connectivity/{id}/runtime-status", protect(security.ConnectivityRead,h.connectivityRuntimeStatus))
@@ -131,4 +135,13 @@ func(h *HumanAuth) connectivityRoutePreview(w http.ResponseWriter,r *http.Reques
 	out,err:=h.db.PreviewRoute(r.Context(),in)
 	if err!=nil{h.connectivityError(w,r,err,"connectivity.route.preview");return}
 	writeJSON(w,out)
+}
+
+func(h *HumanAuth) AttachStorageCheck(check func(context.Context,string)(storage.Status,error)){h.storageCheck=check}
+func(h *HumanAuth) connectivityStorageStatus(w http.ResponseWriter,r *http.Request){
+ if h.storageCheck==nil{writeError(w,r,503,"storage_unavailable");return}
+ ctx,cancel:=context.WithTimeout(r.Context(),5*time.Second);defer cancel()
+ status,err:=h.storageCheck(ctx,r.PathValue("id"))
+ if err!=nil{h.connectivityError(w,r,err,"connectivity.storage.status");return}
+ writeJSON(w,status)
 }

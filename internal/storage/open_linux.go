@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -33,27 +34,47 @@ func openRoot(name string) (int, error) {
 	})
 }
 
-func openObject(def connectivity.Storage, name string) (Object, error) {
+func checkedRoot(def connectivity.Storage) (int, error) {
 	root, err := openRoot(def.Root)
 	if err != nil {
-		return nil, rootError(err)
+		return -1, rootError(err)
 	}
-	defer unix.Close(root)
 	if def.Mode() == connectivity.StorageMounted {
-		// A mounted resource must name the mount itself, not its parent or a
-		// subdirectory. Check mount identity, including same-device bind mounts.
-		parent, err := openRoot(path.Dir(def.Root))
-		if err != nil {
-			return nil, rootError(err)
+		parent, e := openRoot(path.Dir(def.Root))
+		if e != nil {
+			unix.Close(root)
+			return -1, rootError(e)
 		}
 		defer unix.Close(parent)
 		var a, b unix.Statx_t
 		if unix.Statx(root, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &a) != nil ||
 			unix.Statx(parent, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &b) != nil ||
 			a.Mask&unix.STATX_MNT_ID == 0 || b.Mask&unix.STATX_MNT_ID == 0 || a.Mnt_id == b.Mnt_id {
-			return nil, ErrUnavailable
+			unix.Close(root)
+			return -1, ErrUnavailable
 		}
 	}
+	return root, nil
+}
+
+func checkStorageRoot(def connectivity.Storage) error {
+	fd, err := checkedRoot(def)
+	if err != nil {
+		return err
+	}
+	defer unix.Close(fd)
+	if err = unix.Faccessat(fd, ".", unix.X_OK, unix.AT_EACCESS); err != nil {
+		return rootError(err)
+	}
+	return nil
+}
+
+func openObject(def connectivity.Storage, name string) (Object, error) {
+	root, err := checkedRoot(def)
+	if err != nil {
+		return nil, err
+	}
+	defer unix.Close(root)
 	// Resolve in one kernel operation, so concurrent rename/symlink swaps
 	// cannot escape the root. Do not cross nested mounts or bind mounts.
 	// O_PATH avoids opening a device/FIFO for IO before verifying its type.
@@ -90,7 +111,8 @@ func openObject(def connectivity.Storage, name string) (Object, error) {
 		unix.Close(readFD)
 		return nil, ErrUnavailable
 	}
-	return &fileObject{file: file, metadata: Metadata{Size: after.Size, Modified: time.Unix(after.Mtim.Sec, after.Mtim.Nsec).UTC()}}, nil
+	version := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%d:%v:%v", after.Dev, after.Ino, after.Size, after.Mtim, after.Ctim)))
+	return &fileObject{file: file, metadata: Metadata{Size: after.Size, Modified: time.Unix(after.Mtim.Sec, after.Mtim.Nsec).UTC(), Version: fmt.Sprintf("%x", version)}}, nil
 }
 
 func rootError(err error) error {
@@ -116,4 +138,3 @@ func objectError(err error) error {
 		return ErrUnavailable
 	}
 }
-

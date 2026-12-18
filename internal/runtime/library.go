@@ -30,6 +30,8 @@ type Library struct {
 	cryptoPrepare    CryptoPreparation
 	cryptoRun        CryptoRunner
 	directFactories  map[string]DirectFactory
+	cdnResolver      CDNResolver
+	cdnFactory       CDNFactory
 }
 
 func NewLibrary() *Library {
@@ -50,7 +52,7 @@ func (l *Library) Register(c flux.Capability, f Factory) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.factories[c.ID]; ok {
+	if _, ok := l.factories[c.ID]; ok || c.ID == flux.CDNType && l.cdnFactory != nil {
 		return fmt.Errorf("capability already registered: %s", c.ID)
 	}
 	c.Available = true
@@ -123,6 +125,29 @@ func (l *Library) PrepareContext(ctx context.Context, d flux.Definition) (Instan
 			return nil, fmt.Errorf("factory returned nil")
 		}
 		return instance, err
+	}
+	if d.Type == flux.CDNType {
+		l.mu.RLock()
+		factory := l.cdnFactory
+		l.mu.RUnlock()
+		if factory != nil {
+			var p PreparedCDN
+			var err error
+			if d.Enabled {
+				p, err = l.PrepareCDN(ctx, d)
+			} else {
+				p.Settings, err = flux.CDNSettingsFor(d)
+				if err == nil && !p.Settings.LocalDelivery() {
+					err = flux.ErrCDNSettings
+				}
+				// Disabled real instances acquire no scoped reader; draft validation
+				// separately checks dependencies.
+			}
+			if err != nil {
+				return nil, err
+			}
+			return factory(d, p)
+		}
 	}
 	// Fail closed until dependency and policy registries exist.
 	if len(d.SecretRefs) > 0 || len(d.ResourceRefs) > 0 || d.PolicyRef != "" || d.RequestPipeline != "" || d.ResponsePipeline != "" {

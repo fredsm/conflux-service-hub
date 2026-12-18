@@ -21,6 +21,9 @@ func(m *Manager) ValidateManaged(ctx context.Context,d flux.Definition)error{
 func(m *Manager) PrepareHTTPDraft(ctx context.Context,d flux.Definition)(runtime.PreparedHTTP,error){
  return m.library.PrepareHTTP(ctx,d)
 }
+func(m *Manager) PrepareCDNDraft(ctx context.Context,d flux.Definition)(runtime.PreparedCDN,error){
+ return m.library.PrepareCDN(ctx,d)
+}
 func(m *Manager) SaveManagedDraft(ctx context.Context,a store.SessionActor,d flux.Definition,base uint64,token string,now time.Time)(store.ManagedDraft,error){
  m.mu.Lock();defer m.mu.Unlock()
  if m.closed{return store.ManagedDraft{},ErrActivation}
@@ -41,6 +44,10 @@ func(m *Manager) applyManaged(ctx context.Context,a store.SessionActor,d flux.De
 func(m *Manager) ActivateManagedDraft(ctx context.Context,a store.SessionActor,id,token string,now time.Time)(store.FluxRecord,error){
  m.mu.Lock();defer m.mu.Unlock()
  d,e:=m.store.ManagedDraft(ctx,id);if e!=nil{return store.FluxRecord{},e};if d.Token!=token{return store.FluxRecord{},store.ErrConflict}
+ if d.Definition.Type==flux.CDNType{
+  if e=m.store.CheckFluxActor(ctx,a,now);e!=nil{return store.FluxRecord{},e}
+  if _,e=m.PrepareCDNDraft(ctx,d.Definition);e!=nil{return store.FluxRecord{},ErrInvalidFlux}
+ }
  return m.applyManaged(ctx,a,d.Definition,d.BaseRevision,now)
 }
 func(m *Manager) RollbackManaged(ctx context.Context,a store.SessionActor,id string,target,expected uint64,now time.Time)(store.FluxRecord,error){

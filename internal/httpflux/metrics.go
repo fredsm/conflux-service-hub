@@ -61,7 +61,7 @@ func (o *observation) finish() {
 		m.busy.Add(1)
 	case "request_too_large":
 		m.requestLimit.Add(1)
-	case "upstream_response_too_large":
+	case "upstream_response_too_large", "cdn_response_too_large":
 		m.responseLimit.Add(1)
 	case "request_timeout", "upstream_timeout", "response_timeout":
 		m.timeouts.Add(1)

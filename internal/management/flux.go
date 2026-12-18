@@ -237,7 +237,13 @@ func (h *HumanAuth) draftValidate(w http.ResponseWriter, r *http.Request) {
 	}
 	if d.Definition.Type == flux.CDNType {
 		if h.db.ValidateCDNConfiguration(r.Context(), d.Definition, h.now()) == nil {
-			writeJSON(w, map[string]any{"valid": false, "configuration_valid": true, "activatable": false, "code": "capability_unavailable", "storage_tested": false, "network_tested": false})
+			p, err := h.orchestrator.PrepareCDNDraft(r.Context(), d.Definition)
+			available := err == nil
+			code := "capability_unavailable"
+			if available {
+				code = "configuration_valid"
+			}
+			writeJSON(w, map[string]any{"valid": available, "configuration_valid": true, "activatable": available, "code": code, "storage_tested": false, "network_tested": false, "storage_revision": p.StorageRevision})
 			return
 		}
 		writeJSON(w, map[string]any{"valid": false, "configuration_valid": false, "activatable": false, "code": "invalid_flux_definition", "storage_tested": false, "network_tested": false})
@@ -325,7 +331,7 @@ func (h *HumanAuth) fluxHTTPMetrics(w http.ResponseWriter, r *http.Request) {
 		h.fluxError(w, r, e, "flux.metrics", rec)
 		return
 	}
-	if !flux.IsHTTPType(rec.Definition.Type) && !flux.IsDirectType(rec.Definition.Type) {
+	if !flux.IsHTTPType(rec.Definition.Type) && !flux.IsDirectType(rec.Definition.Type) && rec.Definition.Type != flux.CDNType {
 		writeError(w, r, 400, "not_http_flux")
 		return
 	}

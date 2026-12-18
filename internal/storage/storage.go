@@ -24,6 +24,8 @@ var (
 type Metadata struct {
 	Size     int64
 	Modified time.Time
+	// Version is an opaque weak representation identity, not a content digest.
+	Version string
 }
 
 type Object interface {
@@ -100,4 +102,26 @@ func (r *Root) Open(ctx context.Context, name string) (Object, error) {
 		return nil, err
 	}
 	return obj, nil
+}
+
+// Check reports root or mount availability without listing content.
+func (r *Root) Check(ctx context.Context) error {
+	if r == nil || !r.definition.Valid() {
+		return ErrDenied
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := checkStorageRoot(r.definition); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
+
+// Status is safe management metadata, never a path or raw operating error.
+type Status struct {
+	Revision  int64  `json:"revision"`
+	Backend   string `json:"backend"`
+	Available bool   `json:"available"`
+	Code      string `json:"code"`
 }
