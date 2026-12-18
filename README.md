@@ -81,3 +81,5 @@ Stage 6G–6I adds [pinned HTTP processing and direct/transform Fluxes](docs/sta
 Stage 6J-6L adds [bounded cryptographic primitives and pipeline hashing](docs/stage-6-cryptography.md) on schema 12. Keyed encryption, MAC and signatures remain internal-only until Vault-backed execution is authorized.
 
 Stage 6M-6O adds [Vault-backed keyed pipelines and protected pipeline management](docs/stage-6-vault-processing.md) on schema 13. Typed operation grants and the durable AES-GCM usage ledger protect runtime key use.
+
+Stage 6P–6R adds the [Pipeline Builder, typed Vault operation grants, pinned Flux selectors and final Stage 6 acceptance coverage](docs/stage-6-vault-processing.md) on schema 13. Full Stage 6 verification uses the existing Foundation and Native Deployment CI workflows.

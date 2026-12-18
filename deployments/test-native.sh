@@ -205,6 +205,58 @@ native_direct_get() {
 }
 test "$(service_code /local)" = 401
 test "$(native_direct_get)" = '{"ok":true}'
+# Stage 6R: publish and pin keyed pipelines through protected management APIs,
+# then exercise the actual HTTPS service listener and live grant revocation.
+mgmt() {
+  local endpoint=$1; shift
+  curl --fail --silent --show-error --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' "$@" "$base/management/v1/$endpoint"
+}
+mgmt auth/reauthenticate -d '{"password":"native-test password"}' >/dev/null
+test "$(curl --silent --cacert "$cert" -o /dev/null -w '%{http_code}' "$base/management/v1/pipelines")" = 401
+test "$(service_code /management/v1/pipelines)" = 404
+payload_key=$(openssl rand -base64 32)
+mgmt vault -d "{\"id\":\"native-payload-key\",\"name\":\"Native payload key\",\"type\":\"encryption-key\",\"value\":\"$payload_key\"}" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["version"]==1 and "value" not in d'
+unset payload_key
+for operation in encrypt decrypt; do
+  id="native-$operation"
+  mgmt "vault/native-payload-key/grants/$id" -X PUT >/dev/null
+  mgmt "vault/native-payload-key/crypto-grants/$id/$operation" -X PUT >/dev/null
+  saved=$(mgmt "pipeline-drafts/$id" -X PUT -d "{\"definition\":{\"apiVersion\":\"conflux/pipeline/v1alpha1\",\"id\":\"$id\",\"name\":\"Native $operation\",\"directions\":[\"direct\"],\"input_format\":\"bytes\",\"output_format\":\"bytes\",\"limits\":{\"input_bytes\":4096,\"intermediate_bytes\":4096,\"output_bytes\":4096,\"duration_millis\":5000},\"steps\":[{\"id\":\"protect\",\"operation\":\"$operation\",\"crypto\":{\"algorithm\":\"aes-256-gcm\",\"key_ref\":\"vault://native-payload-key\",\"key_version\":1,\"aad\":\"native-v1\"}}]},\"base_revision\":0,\"expected_token\":\"\"}")
+  token=$(printf '%s' "$saved" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+  mgmt "pipeline-drafts/$id/validate" -d "{\"token\":\"$token\"}" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["valid"] and d["requires_vault"] and d["output_format"]=="bytes",d'
+  mgmt "pipeline-drafts/$id/publish" -d "{\"token\":\"$token\"}" | python3 -c 'import json,sys;assert json.load(sys.stdin)["revision"]==1'
+  saved=$(mgmt "flux-drafts/$id" -X PUT -d "{\"definition\":{\"apiVersion\":\"conflux/v1alpha1\",\"id\":\"$id\",\"name\":\"Native $operation\",\"type\":\"transform\",\"runtime\":\"embedded\",\"enabled\":true,\"secretRefs\":[\"vault://native-payload-key\"],\"requestPipeline\":\"$id\",\"requestPipelineRevision\":1,\"settings\":{\"mode\":\"process\",\"methods\":[\"POST\"]}},\"base_revision\":0,\"expected_token\":\"\"}")
+  token=$(printf '%s' "$saved" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+  mgmt "flux-drafts/$id/validate" -d "{\"token\":\"$token\"}" | python3 -c 'import json,sys;assert json.load(sys.stdin)["valid"]'
+  mgmt "flux-drafts/$id/activate" -d "{\"token\":\"$token\"}" | grep '"activation":"applied"'
+  mgmt "connectivity/$id-route" -X PUT -d "{\"definition\":{\"id\":\"$id-route\",\"name\":\"Native $operation route\",\"kind\":\"route\",\"route\":{\"listener_id\":\"native-edge\",\"host\":\"edge.internal\",\"path_prefix\":\"/crypto/$operation\",\"flux_id\":\"$id\",\"action\":\"invoke\"}},\"expected_revision\":0}" >/dev/null
+done
+mgmt clients -d '{"id":"native-crypto-client","name":"Native crypto client"}' >/dev/null
+mgmt clients/native-crypto-client -X PATCH -d '{"enabled":true}' >/dev/null
+native_crypto_token=$(mgmt clients/native-crypto-client/credentials -d '{"label":"native","scopes":[{"resource":"flux:native-encrypt","action":"invoke"},{"resource":"flux:native-decrypt","action":"invoke"}]}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+mgmt policies/native-crypto-policy -X PUT -d '{"client_id":"native-crypto-client","enabled":true,"expected_revision":0,"name":"Native crypto access","rules":[{"effect":"allow","resource":"flux:native-encrypt","action":"invoke","methods":["POST"]},{"effect":"allow","resource":"flux:native-decrypt","action":"invoke","methods":["POST"]}]}' >/dev/null
+native_crypto_call() {
+  curl --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_crypto_token" -H 'Content-Type: application/octet-stream' --data-binary "@$2" -o "$3" -w '%{http_code}' "https://edge.internal:19443/crypto/$1"
+}
+printf 'native binary\000payload\n' > "$work/crypto-plain"
+test "$(native_crypto_call encrypt "$work/crypto-plain" "$work/crypto-cipher")" = 200
+if cmp -s "$work/crypto-plain" "$work/crypto-cipher"; then echo "Encryption returned plaintext"; exit 1; fi
+test "$(native_crypto_call decrypt "$work/crypto-cipher" "$work/crypto-out")" = 200
+cmp "$work/crypto-plain" "$work/crypto-out"
+python3 - "$work/crypto-cipher" "$work/crypto-tampered" <<'PY'
+import sys
+data=bytearray(open(sys.argv[1],"rb").read())
+data[-1]^=1
+open(sys.argv[2],"wb").write(data)
+PY
+test "$(native_crypto_call decrypt "$work/crypto-tampered" "$work/crypto-error")" = 400
+if grep -aF 'native binary' "$work/crypto-error"; then echo 'Processing failure exposed plaintext'; exit 1; fi
+mgmt vault/native-payload-key/crypto-grants/native-decrypt/decrypt -X DELETE >/dev/null
+test "$(native_crypto_call decrypt "$work/crypto-cipher" "$work/crypto-error")" = 503
+if grep -aF 'native binary' "$work/crypto-error"; then echo 'Processing failure exposed plaintext'; exit 1; fi
+mgmt vault/native-payload-key/crypto-grants/native-decrypt/decrypt -X PUT >/dev/null
+test "$(native_crypto_call decrypt "$work/crypto-cipher" "$work/crypto-out")" = 200
+cmp "$work/crypto-plain" "$work/crypto-out"
 # Stage 5M-O: observed HTTP activity is authenticated and revision scoped.
 test "$(curl --silent --cacert "$cert" -o /dev/null -w '%{http_code}' "$base/management/v1/fluxes/native-proxy/http-metrics")" = 401
 # HTTP clients may finish reading before the handler publishes its final counters.
@@ -234,6 +286,9 @@ service_status
 test "$(service_code /maps)" = 401
 test "$(native_proxy_get)" = native-proxy-content
 test "$(native_direct_get)" = '{"ok":true}'
+mgmt pipelines/native-decrypt/revisions/1 | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["revision"]==1 and d["definition"]["steps"][0]["crypto"]["key_version"]==1'
+test "$(native_crypto_call decrypt "$work/crypto-cipher" "$work/crypto-out")" = 200
+cmp "$work/crypto-plain" "$work/crypto-out"
 kill "$proxy_pid"
 wait "$proxy_pid" || true
 proxy_pid=

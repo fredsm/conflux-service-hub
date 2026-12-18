@@ -11,12 +11,12 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
  try {
   const page = await browser.newPage({viewport:{width:1250,height:850}});
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
-  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,clientCerts=[],importedPair=false;
+  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[];
   const registry=new Map([
    ["private-trust",{revision:1,definition:{id:"private-trust",name:"Private trust",kind:"trust",trust:{mode:"custom",authorities:[{ref:"vault://ca",version:1}]}}}],
    ["edge-cert",{revision:1,definition:{id:"edge-cert",name:"Edge certificate",kind:"certificate-profile",certificate:{material:{ref:"vault://pair",version:1},trust_profile_id:"private-trust",usage:"server",names:["maps.home"]}}}]
   ]);
-  let updateChecks=0,updateJob={};
+  let updateChecks=0,updateJob={},pipelineDraft=null,pipelinePublished=null;
   const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:false},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true}];
   const session={id:"mock-session",expires_at:Math.floor(Date.now()/1000)+3600};
   await page.route("https://conflux.test/**",async route=>{
@@ -32,6 +32,15 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/system")return respond({version:"test",database:"ready",connection:"HTTPS · Trusted reverse proxy"});
    if(p==="/updates"){assert.equal(role,"administrator");if(method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(route.request().postDataJSON(),{action:"check"});updateChecks++;updateJob={action:"check",phase:"completed",started:Math.floor(Date.now()/1000),finished:Math.floor(Date.now()/1000)};}return respond({current:"v0.0.3",key_ready:true,channel:"stable",automatic:"disabled",supported_schema:11,job:updateJob,history:[],candidate:{version:"v0.0.4",schema:11,notes:"Test release"}})}
    if(p==="/library")return respond(catalog);
+   if(p==="/pipeline-operations")return respond({items:[{id:"identity",preserves_format:true},{id:"hash",preserves_format:false}]});
+   if(p==="/pipelines")return respond({items:pipelinePublished?[pipelinePublished]:[]});
+   if(p==="/pipeline-drafts")return respond({items:pipelineDraft?[pipelineDraft]:[]});
+   if(p==="/pipeline-drafts/smoke-hash"&&method==="PUT"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.base_revision,0);assert.equal(b.definition.steps[0].operation,"hash");assert.deepEqual(b.definition.steps[0].hash,{algorithm:"sha256",encoding:"hex"});pipelineDraft={definition:b.definition,token:"p".repeat(64),base_revision:0};return respond(pipelineDraft)}
+   if(p==="/pipeline-drafts/smoke-hash/validate"){assert.equal(route.request().postDataJSON().token,pipelineDraft.token);return respond({valid:true,output_format:"text",output_media_type:"text/plain",requires_vault:false})}
+   if(p==="/pipeline-drafts/smoke-hash/publish"){assert.equal(route.request().postDataJSON().token,pipelineDraft.token);pipelinePublished={definition:pipelineDraft.definition,revision:1};pipelineDraft=null;return respond(pipelinePublished)}
+   if(p==="/pipelines/smoke-hash/history")return respond({items:[pipelinePublished]});
+   if(p==="/pipelines/smoke-hash/revisions/1")return respond(pipelinePublished);
+   if(p==="/pipelines/smoke-hash/revisions/1/consumers")return respond({items:[],possibly_truncated:false});
    if(p==="/fluxes")return respond(httpActive?[httpActive]:[]);
    if(p==="/events")return respond([]);
    if(p==="/flux-drafts")return respond({items:[draft,httpDraft].filter(Boolean),next_cursor:""});
@@ -57,10 +66,15 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p.startsWith("/connectivity/")&&method==="PUT"){
     assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON(),id=p.split("/")[2],old=registry.get(id);assert.equal(b.definition.id,id);assert.equal(b.expected_revision,old?.revision||0);if(id==="routing")assert.deepEqual(b.definition.upstream.allowed_cidrs,["192.168.20.15/32"]);if(id==="maps-edge"&&!old)assert.equal(b.definition.listener.enabled,false);const rec={definition:b.definition,revision:(old?.revision||0)+1};registry.set(id,rec);return respond(rec)
    }
-   if(p==="/vault"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.type,"tls-keypair");assert.equal(b.value.private_key_pem,"fixture private key");assert.equal(b.value.certificate_pem,"fixture chain");importedPair=true;return respond({id:b.id,version:1},201)}
+   if(p==="/vault"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();if(b.type==="encryption-key"){assert.equal(b.value,Buffer.alloc(32,7).toString("base64"));cryptoRecord={id:b.id,name:b.name,type:b.type,version:1,revision:1,enabled:true};return respond(cryptoRecord,201)}assert.equal(b.type,"tls-keypair");assert.equal(b.value.private_key_pem,"fixture private key");assert.equal(b.value.certificate_pem,"fixture chain");importedPair=true;return respond({id:b.id,version:1},201)}
    if(p==="/clients")return respond({items:[{id:"watch",name:"Watch",enabled:true}],next_cursor:""});
    if(p==="/clients/watch/certificates"){if(method==="GET")return respond({items:clientCerts,next_cursor:""});assert.equal(method,"POST");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.trust_profile_id,"private-trust");assert.equal(b.certificate_pem,"fixture public leaf");assert.ok(!("private_key_pem" in b));const cert={fingerprint:"b".repeat(64),label:b.label,trust_profile_id:b.trust_profile_id,scopes:b.scopes,expires_at:Math.floor(Date.now()/1000)+3600,certificate_not_after:Math.floor(Date.now()/1000)+3600};clientCerts=[cert];return respond(cert,201)}
    if(p.startsWith("/clients/watch/certificates/")&&method==="DELETE"){assert.equal(route.request().headers()["x-csrf-token"],"mock");clientCerts=clientCerts.map(x=>({...x,revoked_at:Math.floor(Date.now()/1000)}));return route.fulfill({status:204})}
+   if(p==="/vault"&&method==="GET")return respond({items:cryptoRecord?[cryptoRecord]:[]});
+   if(p==="/vault/ui-key/versions")return respond({items:[{version:1,key_version:1}]});
+   if(p==="/vault/ui-key/grants")return respond({items:["processor"]});
+   if(p==="/vault/ui-key/crypto-grants")return respond({items:cryptoGrants});
+   if(p==="/vault/ui-key/crypto-grants/processor/encrypt"&&method==="PUT"){assert.equal(route.request().headers()["x-csrf-token"],"mock");cryptoGrants=[{flux_id:"processor",operation:"encrypt"}];return route.fulfill({status:204})}
    if(p==="/vault/status")return respond({active_key_version:1,key_versions:1});
    if(p==="/roles")return respond([{id:"administrator",name:"Administrator",permissions:["management.flux.write"]}]);
    if(p==="/auth/sessions"||["/users","/clients","/policies","/vault","/sessions","/audit"].includes(p))return respond({items:[],next_cursor:""});
@@ -100,6 +114,24 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByText("routing.home:9443",{exact:false}).waitFor();
   await page.getByRole("button",{name:"Check configuration"}).click();
   await page.getByText("No · DNS and connection are not attempted",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  // Stage 6: build, validate and publish an immutable processing definition.
+  await page.getByRole("button",{name:"Pipelines",exact:true}).click();
+  await page.getByRole("button",{name:"New pipeline",exact:true}).click();
+  await page.getByLabel("Pipeline ID",{exact:true}).fill("smoke-hash");
+  await page.getByLabel("Pipeline name",{exact:true}).fill("Smoke hash");
+  await page.getByLabel("Operation",{exact:true}).selectOption("hash");
+  await page.getByLabel("Output format",{exact:true}).selectOption("text");
+  await page.getByRole("button",{name:"Save pipeline draft",exact:true}).click();
+  await page.getByRole("cell",{name:"Smoke hash · smoke-hash",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Validate",exact:true}).click();
+  await page.getByRole("dialog",{name:"Pipeline validation"}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("button",{name:"Publish",exact:true}).click();
+  await page.getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.getByRole("button",{name:"History",exact:true}).click();
+  await page.getByRole("button",{name:"Inspect",exact:true}).click();
+  await page.getByRole("heading",{name:"Consumers",exact:true}).waitFor();
   await page.getByRole("button",{name:"Close",exact:true}).click();
   // Stage 5: create/edit/validate/activate a typed relay using the registry.
   await page.getByRole("button",{name:"Fluxes",exact:true}).click();
@@ -189,6 +221,19 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    await page.getByRole("button",{name:label,exact:true}).click();
    await page.getByRole("heading",{name:label,exact:true}).first().waitFor();
   }
+  await page.getByRole("button",{name:"Vault",exact:true}).click();
+  await page.getByRole("button",{name:"New secret",exact:true}).click();
+  await page.getByLabel("Record ID",{exact:true}).fill("ui-key");
+  await page.getByLabel("Name",{exact:true}).fill("UI key");
+  await page.getByLabel("Type",{exact:true}).selectOption("encryption-key");
+  await page.getByLabel("Secret value",{exact:true}).fill(Buffer.alloc(32,7).toString("base64"));
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByRole("cell",{name:"UI key",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Versions & grants",exact:true}).click();
+  await page.getByRole("button",{name:"Grant operation",exact:true}).click();
+  await page.getByLabel("Flux ID",{exact:true}).fill("processor");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByRole("cell",{name:"encrypt",exact:true}).waitFor();
   await page.getByRole("button",{name:"Overview",exact:true}).click();
   if(process.env.UI_SCREENSHOT)await page.screenshot({path:process.env.UI_SCREENSHOT});
   await page.getByRole("button",{name:"Sign out",exact:true}).click();
@@ -225,6 +270,9 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"HTTP activity",exact:true}).click();
   await page.getByText("4 KiB",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("button",{name:"Pipelines",exact:true}).click();
+  await page.getByRole("cell",{name:"Smoke hash · smoke-hash",exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"New pipeline",exact:true}).count(),0);
   assert.deepEqual(errors,[]);
   console.log("Management React browser smoke passed.");
  } finally {await browser.close()}

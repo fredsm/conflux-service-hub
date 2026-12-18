@@ -100,8 +100,38 @@ VaultWrite-protected operation grants:
 * PUT /vault/{id}/crypto-grants/{flux}/{operation}
 * DELETE /vault/{id}/crypto-grants/{flux}/{operation}
 
-The pipeline builder, typed key/grant UI and final end-to-end native
-acceptance remain 6P–6R.
-Until that builder is available, use the protected APIs for keyed pipeline
-and Flux configuration rather than editing their key references through
-the interim Stage 6I Flux editor.
+## 6P–6R — Management workflow and acceptance
+
+1. In **Vault**, create a typed payload key with independently generated
+   canonical Base64 material. Grant the intended Flux ordinary access, then
+   grant each specific cryptographic operation in **Versions & grants**.
+   The UI never displays key values or resolves keys.
+2. In **Pipelines**, create a draft, choose directions and formats, configure
+   limits, add/reorder steps and set typed operation parameters. JSON mapping
+   and validation rule arrays and condition literals use JSON editors with
+   exact numeric serialization. Save, validate, and publish an immutable
+   revision. History displays the definition and a bounded consumer sample.
+3. In **Fluxes**, choose request/direct and response pipeline IDs and pin
+   explicit published revisions. The typed HTTP and direct editors derive
+   the exact required Vault references from those pinned definitions;
+   ordinary upstream authentication remains separate. Configure direct
+   mode, methods and bounds or an HTTP upstream, and disable streaming if
+   attaching processing. Validate and activate normally. Configure a
+   service listener, route, client scope and policy as before.
+4. To change processing, publish a new pipeline revision, then activate a
+   new Flux revision with the new pin. No existing pin changes automatically.
+   For key rotation, plan the migration first; historical key fallback is
+   deliberately not supported.
+
+Stage 6R adds tests to the normal Foundation and Native Deployment workflows:
+browser pipeline draft/validation/publication/history and read-only navigation,
+exact-number serialization and reference-union tests, and native HTTPS
+AES-GCM encryption/decryption through separate admitted Transform Fluxes.
+The native acceptance also checks tampering, live operation-grant revocation
+and restoration, management/service-plane separation and recovery of pins
+and decryption after a failed signed update rollback.
+
+Schema remains 13. No deployment components, public management endpoints, or
+runtime scripting capabilities are added by this UI batch. The declarative
+operator catalog is limited to the implemented operations; arbitrary scripts,
+JWS/JWE and distributed key/nonce coordination remain outside Stage 6.

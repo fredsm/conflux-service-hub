@@ -8,3 +8,5 @@
 .main{grid-template-columns:minmax(0,1fr)}.tablewrap{max-width:100%}.navgroup,.sidebar,.topbar,.form label{min-width:0}.form select{min-width:0;max-width:100%}@media(max-width:620px){.sidebar{grid-template-columns:minmax(0,1fr)}.topbar{flex-wrap:wrap}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .http-metrics-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.http-metrics-grid .metric{font-size:23px;overflow-wrap:anywhere}.http-metrics-grid .card{padding:13px}
+
+.pipeline-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,225px),1fr));gap:12px;margin:12px 0}.pipeline-fields label{display:flex;flex-direction:column;gap:5px;min-width:0}.pipeline-fields .checklabel{flex-direction:row;align-items:center}.pipeline-fields input:not([type=checkbox]),.pipeline-fields select,.pipeline-fields textarea{width:100%;min-width:0;box-sizing:border-box}.pipeline-step{border:1px solid var(--border,#425266);border-radius:8px;padding:12px;margin:12px 0}.pipeline-json{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto}

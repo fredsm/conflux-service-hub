@@ -169,7 +169,7 @@ func TestFluxManagementDraftLifecycle(t *testing.T) {
 }
 func TestManagementUIAssets(t *testing.T) {
 	handler := Handler("test")
-	for _, p := range []string{"/", "/ui/react.js", "/ui/react-dom.js", "/ui/app.js", "/ui/style.css", "/ui/react.LICENSE.txt"} {
+	for _, p := range []string{"/", "/ui/react.js", "/ui/react-dom.js", "/ui/app.js", "/ui/pipelines.js", "/ui/style.css", "/ui/react.LICENSE.txt"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", p, nil))
 		if w.Code != 200 || w.Body.Len() == 0 {
