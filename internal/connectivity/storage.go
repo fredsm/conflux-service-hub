@@ -22,7 +22,7 @@ func (s Storage) Valid() bool {
 // ValidObjectPath deliberately shares the existing canonical service path
 // grammar. It accepts relative file names only, never directories or URLs.
 func ValidObjectPath(name string) bool {
-	return name != "" && ValidPath("/"+name) && name[0] != '/'
+	return name != "" && ValidPath("/"+name) && name[0] != '/' && !ReservedFilePath(name)
 }
 
 // CachePolicy describes a budget, not cache data or authorization. Origin

@@ -75,6 +75,10 @@ func openObject(def connectivity.Storage, name string) (Object, error) {
 		return nil, err
 	}
 	defer unix.Close(root)
+	return openObjectAt(root, name)
+}
+
+func openObjectAt(root int, name string) (Object, error) {
 	// Resolve in one kernel operation, so concurrent rename/symlink swaps
 	// cannot escape the root. Do not cross nested mounts or bind mounts.
 	// O_PATH avoids opening a device/FIFO for IO before verifying its type.
@@ -111,8 +115,12 @@ func openObject(def connectivity.Storage, name string) (Object, error) {
 		unix.Close(readFD)
 		return nil, ErrUnavailable
 	}
-	version := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%d:%v:%v", after.Dev, after.Ino, after.Size, after.Mtim, after.Ctim)))
-	return &fileObject{file: file, metadata: Metadata{Size: after.Size, Modified: time.Unix(after.Mtim.Sec, after.Mtim.Nsec).UTC(), Version: fmt.Sprintf("%x", version)}}, nil
+	return &fileObject{file: file, metadata: metadataForStat(after)}, nil
+}
+
+func metadataForStat(st unix.Stat_t) Metadata {
+	version := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%d:%v:%v", st.Dev, st.Ino, st.Size, st.Mtim, st.Ctim)))
+	return Metadata{Size: st.Size, Modified: time.Unix(st.Mtim.Sec, st.Mtim.Nsec).UTC(), Version: fmt.Sprintf("%x", version)}
 }
 
 func rootError(err error) error {

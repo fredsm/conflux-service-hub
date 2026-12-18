@@ -46,3 +46,15 @@ func TestFileShareGraph(t *testing.T) {
 	root.Storage.Writable = false
 	if err := ValidateGraph([]Definition{root,share}); !errors.Is(err,ErrReference) { t.Fatalf("read-only: %v",err) }
 }
+
+func TestFileRelativeNameCodec(t *testing.T) {
+	for _,name := range []string{"","space name.txt","café/地图.pmtiles","a-b_1.txt"} {
+		if !ValidFileRelativePath(name) { t.Fatalf("rejected %q",name) }
+	}
+	for _,name := range []string{"/absolute","a//b","a/../b","a/.","a\\b","a%2fb","a/ .txt","a./b","a/","a\x00b","a\u202eb",".CONFLUX-STAGING/x"} {
+		if ValidFileRelativePath(name) { t.Fatalf("accepted %q",name) }
+	}
+	if ValidObjectPath("space name.txt") || ValidObjectPath("a/.conflux-staging/b") || ValidObjectPath(".CONFLUX-STAGING/b") {
+		t.Fatal("CDN grammar loosened or staging namespace accepted")
+	}
+}

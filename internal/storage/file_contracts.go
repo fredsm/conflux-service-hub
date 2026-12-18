@@ -9,7 +9,7 @@ import (
 
 // FileOperation describes an operation within a virtual share, never an
 // absolute host path. Cross-object operations require separate authorization
-// for the source and destination. No interface is implemented in 8A–8C.
+// for the source and destination.
 type FileOperation struct {
 	Operation string
 	Name string
@@ -28,9 +28,10 @@ func (o FileOperation) Valid(writable bool) bool {
 	return o.Destination == ""
 }
 
-// FileAuthorizer is an operation guard that future scopes must call before
+// FileAuthorizer is an operation guard that scopes must call before
 // acquisition and mutation/publication. Only trusted runtime code may
-// construct it from live admission; nil must never grant access.
+// construct it from live admission; nil must never grant access. For rename
+// and copy the guard must check the named operation at BOTH endpoints.
 type FileAuthorizer func(context.Context, FileOperation) error
 
 // DirectoryEntry contains only share-relative metadata, no OS path,
@@ -68,7 +69,7 @@ type AtomicWriter interface {
 // FileScope is the intended shared adapter boundary. All names are canonical
 // share-relative names. Implementations must use descriptor-relative access,
 // live guards, independent resource limits and a quota reservation before
-// any write. The current read-only Service exposes no FileScope factory.
+// any write. Only a trusted caller with live guards can prepare this scope.
 type FileScope interface {
 	Open(context.Context, string) (Object, error)
 	StatEntry(context.Context, string) (DirectoryEntry, error)
@@ -76,3 +77,23 @@ type FileScope interface {
 	BeginWrite(context.Context, string, AtomicWriteOptions) (AtomicWriter, error)
 	Mutate(context.Context, FileOperation) error
 }
+
+// ReservationRequest is the best available preflight metadata, not a
+// durable reservation by itself. The later Transfer Manager must atomically
+// reserve capacity, enforce quotas and reconcile physical filesystem aliases.
+type ReservationRequest struct {
+	Operation FileOperation
+	ExpectedBytes int64
+	Existing Metadata
+	ExistingDirectory bool
+}
+
+// MutationOutcome distinguishes abort from publication and uncertainty.
+// Uncertain reservations must be retained for reconciliation.
+type MutationOutcome struct {
+	Published bool
+	Uncertain bool
+	Metadata Metadata
+}
+
+type FileReservation func(context.Context, ReservationRequest) (finish func(MutationOutcome) error, err error)

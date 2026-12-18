@@ -74,3 +74,6 @@ Stage 7S–7U: [typed CDN and cache policy console, storage checks, deployment r
 
 
 Stage 8A–8C: [file-share, operation-grant and transfer contracts, schema 15, typed draft validation](stage-8-foundation.md). HTTPS File Service, SFTP and WebDAV remain unavailable for activation. 8D–8F secure directory/mutation/atomic writer; 8G–8I transfers/quotas/recovery; 8J–8L HTTPS; 8M–8O SFTP; 8P–8R WebDAV; 8S–8U CDN coherence/security/observability; 8V–8X console and acceptance.
+
+
+Stage 8D–8F: [descriptor-scoped directories, secure mutations and anonymous atomic writer](stage-8-storage-engine.md), on unchanged schema 15. Internal file scopes require deployment write approval, live operation guards and reservation callbacks. Core remains read-only; file-service protocols are unavailable. 8G–8I adds shared transfer management, durable quotas and recovery.

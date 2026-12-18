@@ -14,9 +14,14 @@ const (
 )
 
 // Service owns process-wide reader admission across all Fluxes and revisions.
-// It exposes no write, listing or authentication capability.
+// File scopes use separate directory and writer budgets; the CDN read scope
+// never exposes these operations.
 type Service struct {
 	approved, protected []string
+	writable map[string]bool
+	directories, writers map[string]int
+	activeDirectories, activeWriters int
+	fileMu sync.Mutex
 	mu                  sync.Mutex
 	active              int
 	readers             map[string]int
@@ -24,10 +29,16 @@ type Service struct {
 }
 
 func NewService(approved, protected []string) (*Service, error) {
-	if len(approved) > 128 {
+	return NewServiceWithWritableRoots(approved, nil, protected)
+}
+
+// NewServiceWithWritableRoots is for trusted deployment configuration only.
+// The existing core constructor still supplies no write roots in 8D–8F.
+func NewServiceWithWritableRoots(approved, writable, protected []string) (*Service, error) {
+	if len(approved) > 128 || len(writable) > 128 {
 		return nil, ErrDenied
 	}
-	s := &Service{approved: append([]string(nil), approved...), protected: append([]string(nil), protected...), readers: make(map[string]int), probes: make(chan struct{}, 4)}
+	s := &Service{approved: append([]string(nil), approved...), protected: append([]string(nil), protected...), readers: make(map[string]int), probes: make(chan struct{}, 4), writable: map[string]bool{}, directories: map[string]int{}, writers: map[string]int{}}
 	seen := make(map[string]bool)
 	for _, p := range s.approved {
 		if seen[p] {
@@ -37,6 +48,10 @@ func NewService(approved, protected []string) (*Service, error) {
 		if _, err := New(connectivity.Storage{Root: p}, s.approved, s.protected); err != nil {
 			return nil, err
 		}
+	}
+	for _, p := range writable {
+		if !seen[p] || s.writable[p] { return nil, ErrDenied }
+		s.writable[p] = true
 	}
 	return s, nil
 }

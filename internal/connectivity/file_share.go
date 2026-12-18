@@ -6,6 +6,8 @@ import (
 	"io"
 	"path"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -22,19 +24,31 @@ const (
 	FileStagingName = ".conflux-staging"
 )
 
-// ValidFileRelativePath accepts the initial canonical relative-name grammar.
-// Empty names denote the virtual share root, never a host filesystem path.
-// A later protocol adapter may add a carefully bounded filename codec.
-func ValidFileRelativePath(name string) bool {
-	if name == "" {
-		return true
+// ReservedFilePath fences the internal staging namespace in both file
+// service and CDN paths, including explicit deployment roots.
+func ReservedFilePath(name string) bool {
+	for _, part := range strings.Split(name, "/") {
+		if strings.EqualFold(part, FileStagingName) { return true }
 	}
-	if !ValidObjectPath(name) {
+	return false
+}
+
+// ValidFileRelativePath accepts UTF-8 filesystem names, including interior
+// spaces. Names are exact bytes, never URL-decoded, cleaned or normalized.
+// Protocol adapters must decode exactly once before calling this layer.
+func ValidFileRelativePath(name string) bool {
+	if name == "" { return true }
+	if len(name) > 1024 || !utf8.ValidString(name) || ReservedFilePath(name) {
 		return false
 	}
 	for _, part := range strings.Split(name, "/") {
-		if part == FileStagingName {
+		if len(part) == 0 || len(part) > 255 || part == "." || part == ".." ||
+			strings.TrimSpace(part) != part || strings.HasSuffix(part, ".") ||
+			strings.ContainsAny(part, "\\%:?#*\"<>|") {
 			return false
+		}
+		for _, r := range part {
+			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || (unicode.IsSpace(r) && r != ' ') { return false }
 		}
 	}
 	return true

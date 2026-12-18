@@ -1,4 +1,4 @@
-// Package storage provides read-only, root-scoped file access for trusted
+// Package storage provides root-scoped file access for trusted
 // runtime adapters. It is not a user authentication or service admission API.
 package storage
 
@@ -20,6 +20,9 @@ var (
 	ErrNotFound    = errors.New("storage object not found")
 	ErrUnavailable = errors.New("storage unavailable")
 	ErrUnsupported = errors.New("secure storage unsupported")
+	ErrConflict = errors.New("storage object conflict")
+	ErrLimit = errors.New("storage operation limit exceeded")
+	ErrPublicationUncertain = errors.New("storage publication requires reconciliation")
 )
 
 type Metadata struct {
@@ -51,7 +54,7 @@ type Root struct{ definition connectivity.Storage }
 // by the resource registry. Additional protected roots must include any custom
 // state, database, Vault, updater and release directories.
 func New(def connectivity.Storage, approved, additionalProtected []string) (*Root, error) {
-	if !def.Valid() {
+	if !def.Valid() || connectivity.ReservedFilePath(def.Root) {
 		return nil, ErrDenied
 	}
 	allowed := false
