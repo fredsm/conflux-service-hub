@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,6 +18,130 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
 )
+
+func TestHybridCDNDelivery(t *testing.T) {
+	ctx := context.Background()
+	db := filepath.Join(t.TempDir(), "db")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "local.txt"), []byte("local"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/passwd", filepath.Join(dir, "denied")); err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int64
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if r.URL.RawQuery != "" || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Forwarded-For") != "" {
+			t.Error("unexpected forwarded metadata")
+		}
+		w.Header().Set("Set-Cookie", "private=secret")
+		switch r.URL.Path {
+		case "/remote/data.txt", "/remote/local.txt":
+			w.Header().Set("ETag", `"origin-1"`)
+			http.ServeContent(w, r, "data.txt", time.Unix(1700000000, 0), strings.NewReader("0123456789abcdef"))
+		case "/remote/malformed":
+			w.Header().Set("Content-Range", "bytes 0-2/16")
+			w.WriteHeader(206)
+			_, _ = w.Write([]byte("012"))
+		case "/remote/redirect":
+			http.Redirect(w, r, "https://example.com/private", 302)
+		case "/remote/forbidden":
+			w.WriteHeader(403)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer origin.Close()
+	a, err := OpenWithStorageRoots(ctx, db, vault.DefaultKeyDir(db), nil, []string{dir}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	now := time.Now()
+	if err = a.Store.BootstrapAdmin(ctx, "admin-id", "admin", "hash"); err != nil {
+		t.Fatal(err)
+	}
+	cred, err := a.Store.CredentialByName(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	actor := store.SessionActor{UserID: cred.UserID, TokenHash: []byte("session-hash")}
+	if _, err = a.Store.CompleteLogin(ctx, cred, "session", actor.TokenHash, now); err != nil {
+		t.Fatal(err)
+	}
+	root := connectivity.Definition{ID: "maps-root", Name: "Maps", Kind: connectivity.StorageKind, Configuration: connectivity.Configuration{Storage: &connectivity.Storage{Root: dir}}}
+	upstream := connectivity.Definition{ID: "maps-origin", Name: "Origin", Kind: connectivity.UpstreamKind, Configuration: connectivity.Configuration{Upstream: &connectivity.Upstream{Origin: origin.URL, AllowPlainHTTP: true, AllowLoopback: true, AllowedCIDRs: []string{"127.0.0.1/32"}}}}
+	for _, item := range []connectivity.Definition{root, upstream} {
+		if _, err = a.Store.PutConnectivity(ctx, actor, item, 0, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	def := flux.Definition{APIVersion: "conflux/v1alpha1", ID: "hybrid", Name: "Hybrid", Type: flux.CDNType, Runtime: flux.Embedded, Enabled: true, ResourceRefs: []string{root.ID, upstream.ID}, Settings: json.RawMessage(`{"sources":[{"kind":"local","resource_id":"maps-root"},{"kind":"remote","resource_id":"maps-origin","prefix":"remote"}],"fallback_on_not_found":true,"max_response_bytes":1024}`)}
+	rec, err := a.Orchestrator.Apply(ctx, def, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := connectivity.Route{FluxID: def.ID, PathPrefix: "/maps", Action: "read"}
+	request := func(method, name string, headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, "/maps/"+name, nil)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		req = req.WithContext(runtime.WithAdmittedRoute(req.Context(), route))
+		w := httptest.NewRecorder()
+		if !a.Orchestrator.DispatchHTTP(def.ID, rec.Revision, w, req) {
+			t.Fatal("dispatch unavailable")
+		}
+		return w
+	}
+	w := request("GET", "local.txt", nil)
+	if w.Code != 200 || w.Body.String() != "local" || hits.Load() != 0 {
+		t.Fatalf("local precedence %d %s %d", w.Code, w.Body, hits.Load())
+	}
+	w = request("GET", "denied", nil)
+	if w.Code != 404 || hits.Load() != 0 {
+		t.Fatalf("denial must not fall back %d %d", w.Code, hits.Load())
+	}
+	w = request("GET", "data.txt?ignored=1", map[string]string{"Authorization": "Bearer client", "Cookie": "client=secret", "X-Forwarded-For": "10.0.0.1"})
+	tag := w.Header().Get("ETag")
+	if w.Code != 200 || w.Body.String() != "0123456789abcdef" || tag == "" || tag == `"origin-1"` || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("remote %d %s %v", w.Code, w.Body, w.Header())
+	}
+	for _, tc := range []struct {
+		method, name string
+		headers      map[string]string
+		status       int
+		body         string
+	}{
+		{"HEAD", "data.txt", nil, 200, ""},
+		{"GET", "data.txt", map[string]string{"Range": "bytes=2-5"}, 206, "2345"},
+		{"GET", "data.txt", map[string]string{"Range": "bytes=-4"}, 206, "cdef"},
+		{"GET", "data.txt", map[string]string{"Range": "bytes=99-"}, 416, ""},
+		{"GET", "data.txt", map[string]string{"Range": "bytes=0-1,4-5"}, 400, ""},
+		{"GET", "data.txt", map[string]string{"If-None-Match": tag}, 304, ""},
+		{"GET", "data.txt", map[string]string{"Range": "bytes=0-1", "If-Range": tag}, 206, "01"},
+		{"GET", "data.txt", map[string]string{"If-Match": `"other"`}, 412, ""},
+		{"GET", "malformed", map[string]string{"Range": "bytes=2-5"}, 502, ""},
+		{"GET", "redirect", nil, 502, ""},
+		{"GET", "forbidden", nil, 502, ""},
+		{"GET", "missing", nil, 404, ""},
+	} {
+		w = request(tc.method, tc.name, tc.headers)
+		if w.Code != tc.status || tc.status < 400 && w.Body.String() != tc.body || w.Header().Get("Location") != "" {
+			t.Fatalf("%+v: %d %s", tc, w.Code, w.Body)
+		}
+	}
+	prior := hits.Load()
+	upstream.Name = "Changed"
+	if _, err = a.Store.PutConnectivity(ctx, actor, upstream, 1, now); err != nil {
+		t.Fatal(err)
+	}
+	w = request("GET", "local.txt", nil)
+	if w.Code != 503 || hits.Load() != prior {
+		t.Fatalf("source fencing %d", w.Code)
+	}
+}
 
 func TestLocalCDNDelivery(t *testing.T) {
 	ctx := context.Background()

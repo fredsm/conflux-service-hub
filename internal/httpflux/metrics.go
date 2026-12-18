@@ -65,7 +65,7 @@ func (o *observation) finish() {
 		m.responseLimit.Add(1)
 	case "request_timeout", "upstream_timeout", "response_timeout":
 		m.timeouts.Add(1)
-	case "upstream_unavailable", "invalid_upstream_response", "upstream_upload_incomplete":
+	case "upstream_unavailable", "invalid_upstream_response", "upstream_upload_incomplete", "origin_unavailable", "invalid_origin_response", "origin_rejected":
 		m.upstreamFailures.Add(1)
 	}
 	switch o.status / 100 {

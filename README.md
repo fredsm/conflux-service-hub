@@ -1,6 +1,6 @@
-# CONFLUX — Your Private Service Cloud
+# CONFLUX - Your Private Service Cloud
 
-**Connect · Orchestrate · Transform · Secure · Deliver**
+**Connect � Orchestrate � Transform � Secure � Deliver**
 
 CONFLUX is a self-hosted service connectivity and data orchestration platform. Build a capability once, configure it anywhere, deploy on demand, manage centrally. A **Flux** is an independently configured operational service; the **Flux Library** contains reusable capabilities, not running instances.
 
@@ -42,48 +42,48 @@ Embedded execution is the initial default. Later systemd-supervised workers may 
 Management navigation: Overview, Fluxes, Groups, Blueprints, Flux Library, Pipelines, Listeners, Connections, Resources, Security/Vault/Certificates, Observability, Software Management, Administration/Updates. UI/API/CLI and Flux as Code JSON/YAML use a common validation and activation path. SQLite owns persistent desired state and revision history; immutable runtime snapshots keep database reads out of the traffic path. Git-managed definitions require explicit ownership and reconciliation.
 
 ## Security and operation
-Default deny, verified upstream TLS, scoped identities and secrets, bounded bodies and concurrency, streaming where possible, explicit egress policy and safe filesystem roots. Keep mandatory authorization outside freely editable pipeline steps. Never log credentials or plaintext sensitive payloads. No arbitrary deployment shell by default. Independent self-updater implements: signed GitHub releases, staged versioned binaries, consistent SQLite backup, health checks and rollback; separate from optional external software management. Private release credentials are read-only. Native installation and offline signed updates are implemented. Stage 3C adds local administrator bootstrap, schema 4, optional management TLS, and a dedicated updater readiness probe. Stage 3D–3F implements schema 5, HTTPS-only human authentication, RBAC, persistent sessions and audit. Anonymous protected API access remains denied. See [human security](docs/stage-3-human-security.md). See [management foundation](docs/stage-3-management.md).
+Default deny, verified upstream TLS, scoped identities and secrets, bounded bodies and concurrency, streaming where possible, explicit egress policy and safe filesystem roots. Keep mandatory authorization outside freely editable pipeline steps. Never log credentials or plaintext sensitive payloads. No arbitrary deployment shell by default. Independent self-updater implements: signed GitHub releases, staged versioned binaries, consistent SQLite backup, health checks and rollback; separate from optional external software management. Private release credentials are read-only. Native installation and offline signed updates are implemented. Stage 3C adds local administrator bootstrap, schema 4, optional management TLS, and a dedicated updater readiness probe. Stage 3D-3F implements schema 5, HTTPS-only human authentication, RBAC, persistent sessions and audit. Anonymous protected API access remains denied. See [human security](docs/stage-3-human-security.md). See [management foundation](docs/stage-3-management.md).
 
 ## Development
 This is an early foundation, not a production-ready gateway. The stable branch is main; active development is dev. See the development branch for architecture, roadmap, source and tests.
 
-Stage 3G–3I adds [client identities, credentials and policy enforcement](docs/stage-3-client-security.md) on schema 6.
-Stage 3J–3L adds [Vault encryption, versioned secrets and scoped Flux references](docs/stage-3-vault.md) on schema 7.
+Stage 3G-3I adds [client identities, credentials and policy enforcement](docs/stage-3-client-security.md) on schema 6.
+Stage 3J-3L adds [Vault encryption, versioned secrets and scoped Flux references](docs/stage-3-vault.md) on schema 7.
 
-Stage 3M–3R adds the [management console and native deployment runbook](docs/stage-3-console.md): Flux draft/lifecycle API, embedded React UI, security administration, and native TLS integration tests. Planned services remain unavailable until their implementation stages.
+Stage 3M-3R adds the [management console and native deployment runbook](docs/stage-3-console.md): Flux draft/lifecycle API, embedded React UI, security administration, and native TLS integration tests. Planned services remain unavailable until their implementation stages.
 
-Stage 4A–4C adds [typed connectivity configuration](docs/stage-4-connectivity.md) on schema 8: shared upstream/storage resources, service listener and route definitions, conflict validation, and protected management API. No service sockets or traffic are activated at this checkpoint.
+Stage 4A-4C adds [typed connectivity configuration](docs/stage-4-connectivity.md) on schema 8: shared upstream/storage resources, service listener and route definitions, conflict validation, and protected management API. No service sockets or traffic are activated at this checkpoint.
 
-Stage 4D–4F adds [certificate and trust management](docs/stage-4-tls.md) on schema 9: encrypted atomic TLS keypairs, explicit CA trust, version-pinned profile validation and rotation, and metadata-only status. Service-side TLS/mTLS remains a subsequent stage.
+Stage 4D-4F adds [certificate and trust management](docs/stage-4-tls.md) on schema 9: encrypted atomic TLS keypairs, explicit CA trust, version-pinned profile validation and rotation, and metadata-only status. Service-side TLS/mTLS remains a subsequent stage.
 
-Stage 4G–4I adds [secure service transport](docs/stage-4-transport.md) on schema 10: inbound TLS/mTLS snapshots, scoped certificate identities and live policy admission, verified outbound TLS and explicit CIDR/DNS egress rules. Integration tests open test listeners; production listener lifecycle and dispatch follow in Stage 4J–4L.
+Stage 4G-4I adds [secure service transport](docs/stage-4-transport.md) on schema 10: inbound TLS/mTLS snapshots, scoped certificate identities and live policy admission, verified outbound TLS and explicit CIDR/DNS egress rules. Integration tests open test listeners; production listener lifecycle and dispatch follow in Stage 4J-4L.
 
-Stage 4J–4L adds [live service listener lifecycle, route admission and revision-safe dispatch](docs/stage-4-runtime.md) on schema 11. Listeners remain disabled until explicitly enabled; existing management/readiness sockets are protected, and unavailable Flux adapters fail closed.
+Stage 4J-4L adds [live service listener lifecycle, route admission and revision-safe dispatch](docs/stage-4-runtime.md) on schema 11. Listeners remain disabled until explicitly enabled; existing management/readiness sockets are protected, and unavailable Flux adapters fail closed.
 
-Stage 4M–4O completes the [connectivity management console, operational diagnostics, route preview and validation gates](docs/stage-4-console.md) on schema 11. Service capabilities are not available until their own implementation stages; real LXC acceptance remains separate from CI.
+Stage 4M-4O completes the [connectivity management console, operational diagnostics, route preview and validation gates](docs/stage-4-console.md) on schema 11. Service capabilities are not available until their own implementation stages; real LXC acceptance remains separate from CI.
 
 Stage 3S adds [trusted management ingress and console stylesheet rendering](docs/stage-3s-management-ingress.md), with explicit direct HTTPS or trusted reverse proxy modes and unchanged loopback defaults.
 
 Stage 3T adds [the independent Update Manager control service and management UI](docs/stage-3t-update-manager.md), with verified release channels, scheduled same-schema updates and accurate connection status.
 
-Stage 5A–5C adds [shared startup configuration and typed HTTP Flux preparation](docs/stage-5-foundation.md) on schema 11. This foundation preceded the HTTP forwarding adapters.
+Stage 5A-5C adds [shared startup configuration and typed HTTP Flux preparation](docs/stage-5-foundation.md) on schema 11. This foundation preceded the HTTP forwarding adapters.
 
-Stage 5D–5F introduces the [functional HTTP reverse proxy](docs/stage-5-http-proxy.md) using scoped routing, path/query mapping and bounded forwarding on schema 11. Stage 5G–5I adds [API Relay, Vault-backed upstream authentication and HTTP gateway security](docs/stage-5-relay-security.md). Stage 5J–5L adds [bounded streaming and per-Flux deadlines](docs/stage-5-streaming.md) for both adapters.
+Stage 5D-5F introduces the [functional HTTP reverse proxy](docs/stage-5-http-proxy.md) using scoped routing, path/query mapping and bounded forwarding on schema 11. Stage 5G-5I adds [API Relay, Vault-backed upstream authentication and HTTP gateway security](docs/stage-5-relay-security.md). Stage 5J-5L adds [bounded streaming and per-Flux deadlines](docs/stage-5-streaming.md) for both adapters.
 
-Stage 5M–5O completes [HTTP activity, typed Proxy/Relay configuration and acceptance gates](docs/stage-5-console.md) on schema 11. Final CI and real LXC acceptance are separate verification gates.
+Stage 5M-5O completes [HTTP activity, typed Proxy/Relay configuration and acceptance gates](docs/stage-5-console.md) on schema 11. Final CI and real LXC acceptance are separate verification gates.
 
-Stage 6A–6C adds [typed processing contracts, immutable pipeline revisions and bounded execution](docs/stage-6-foundation.md) on schema 12. Pipeline traffic integration, mapping and cryptography remain subsequent checkpoints.
+Stage 6A-6C adds [typed processing contracts, immutable pipeline revisions and bounded execution](docs/stage-6-foundation.md) on schema 12. Pipeline traffic integration, mapping and cryptography remain subsequent checkpoints.
 
-Stage 6D–6F adds [bounded JSON mapping, validation, conditions and content conversion](docs/stage-6-mapping.md) on schema 12. HTTP integration remains disabled until the next checkpoint.
+Stage 6D-6F adds [bounded JSON mapping, validation, conditions and content conversion](docs/stage-6-mapping.md) on schema 12. HTTP integration remains disabled until the next checkpoint.
 
-Stage 6G–6I adds [pinned HTTP processing and direct/transform Fluxes](docs/stage-6-http-processing.md) on schema 12. Streaming remains unchanged without pipelines; cryptographic capabilities are not yet enabled.
+Stage 6G-6I adds [pinned HTTP processing and direct/transform Fluxes](docs/stage-6-http-processing.md) on schema 12. Streaming remains unchanged without pipelines; cryptographic capabilities are not yet enabled.
 
 Stage 6J-6L adds [bounded cryptographic primitives and pipeline hashing](docs/stage-6-cryptography.md) on schema 12. Keyed encryption, MAC and signatures remain internal-only until Vault-backed execution is authorized.
 
 Stage 6M-6O adds [Vault-backed keyed pipelines and protected pipeline management](docs/stage-6-vault-processing.md) on schema 13. Typed operation grants and the durable AES-GCM usage ledger protect runtime key use.
 
-Stage 6P–6R adds the [Pipeline Builder, typed Vault operation grants, pinned Flux selectors and final Stage 6 acceptance coverage](docs/stage-6-vault-processing.md) on schema 13. Full Stage 6 verification uses the existing Foundation and Native Deployment CI workflows.
+Stage 6P-6R adds the [Pipeline Builder, typed Vault operation grants, pinned Flux selectors and final Stage 6 acceptance coverage](docs/stage-6-vault-processing.md) on schema 13. Full Stage 6 verification uses the existing Foundation and Native Deployment CI workflows.
 
-Stage 7A–7C adds [CDN and cache policy contracts, schema 14 and the secure read-only storage library](docs/stage-7-foundation.md). CDN runtime delivery and cache execution remain unavailable until subsequent checkpoints.
+Stage 7A-7C adds [CDN and cache policy contracts, schema 14 and the secure read-only storage library](docs/stage-7-foundation.md). CDN runtime delivery and cache execution remain unavailable until subsequent checkpoints.
 
-Stage 7D–7F enables [authenticated local and mounted CDN delivery, HTTP ranges and revision-scoped storage](docs/stage-7-local-cdn.md) on schema 14. Remote delivery, hybrid sources and active caching are subsequent checkpoints.
+Stage 7D-7F enables [authenticated local and mounted CDN delivery, HTTP ranges and revision-scoped storage](docs/stage-7-local-cdn.md) on schema 14. Stage 7G-7I adds [registered remote origins and ordered hybrid delivery](docs/stage-7-remote-cdn.md). Active caching remains a subsequent checkpoint.

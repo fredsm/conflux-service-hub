@@ -4,6 +4,7 @@ package core
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/netip"
 	"path/filepath"
 	"time"
@@ -134,24 +135,46 @@ func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, prot
 		}
 	}
 	if err = l.RegisterCDN(func(ctx context.Context, d flux.Definition) (runtime.PreparedCDN, error) {
-		p, err := s.PrepareLocalCDN(ctx, d)
+		pins, err := v.PrepareCDNSources(ctx, d, binds, time.Now())
 		if err != nil {
 			return runtime.PreparedCDN{}, err
 		}
-		root, err := storage.New(p.Storage, approved, excluded)
-		if err != nil {
-			return runtime.PreparedCDN{}, err
-		}
-		return runtime.PreparedCDN{StorageRevision: p.Revision, Open: func(ctx context.Context, lease runtime.HTTPLease, name string) (storage.Object, error) {
+		check := func(ctx context.Context, lease runtime.HTTPLease) error {
 			actual, ok := runtime.ActiveHTTPLease(ctx)
 			if !ok || actual != lease || lease.FluxID != d.ID || lease.Revision == 0 {
-				return nil, storage.ErrDenied
+				return storage.ErrDenied
 			}
-			if err := s.CheckLocalCDN(ctx, d.ID, lease.Revision, p); err != nil {
-				return nil, storage.ErrUnavailable
+			if err := s.CheckCDNSources(ctx, d.ID, lease.Revision, pins, time.Now()); err != nil {
+				return storage.ErrUnavailable
 			}
-			return root.Open(ctx, name)
-		}}, nil
+			return nil
+		}
+		p := runtime.PreparedCDN{Check: check}
+		for i, pin := range pins {
+			src := runtime.PreparedCDNSource{ID: pin.ID, Revision: pin.Revision}
+			if pin.Kind == flux.CDNRemote {
+				index := i
+				src.Fetch = func(ctx context.Context, lease runtime.HTTPLease, r *http.Request) (*http.Response, error) {
+					return plane.DoCDNUpstream(ctx, lease, pins, index, r)
+				}
+			} else {
+				root, err := storage.New(pin.Storage, approved, excluded)
+				if err != nil {
+					return p, err
+				}
+				src.Open = func(ctx context.Context, lease runtime.HTTPLease, name string) (storage.Object, error) {
+					if err := check(ctx, lease); err != nil {
+						return nil, err
+					}
+					return root.Open(ctx, name)
+				}
+				if len(pins) == 1 {
+					p.StorageRevision = pin.Revision
+				}
+			}
+			p.Sources = append(p.Sources, src)
+		}
+		return p, nil
 	}, func(d flux.Definition, p runtime.PreparedCDN) (runtime.Instance, error) {
 		return httpflux.NewCDN(d.ID, p)
 	}); err != nil {

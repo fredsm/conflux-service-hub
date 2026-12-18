@@ -52,13 +52,13 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 	}
 	if err := validateCDNDraft(ctx, tx, d, now); err != nil {
 		settings, typed := flux.CDNSettingsFor(d)
-		if d.Enabled || typed != nil || !settings.LocalDelivery() {
+		if d.Enabled || typed != nil || !settings.DeliveryEnabled() {
 			return FluxRecord{}, err
 		}
 	}
 	// Disabled typed HTTP definitions cannot resolve credentials. Allow
 	// disabling even after revocation; enabling always validates live grants.
-	if _, typed := flux.HTTPSettingsFor(d); d.Enabled || typed != nil && !flux.IsDirectType(d.Type) {
+	if _, typed := flux.HTTPSettingsFor(d); d.Enabled || typed != nil && !flux.IsDirectType(d.Type) && d.Type != flux.CDNType {
 		for _, ref := range d.SecretRefs {
 			if _, err := validateVaultReference(ctx, tx, d.ID, ref, now); err != nil {
 				return FluxRecord{}, err

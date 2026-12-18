@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/storage"
@@ -14,7 +15,14 @@ type CDNOpen func(context.Context, HTTPLease, string) (storage.Object, error)
 type PreparedCDN struct {
 	Settings        flux.CDNSettings
 	StorageRevision int64
-	Open            CDNOpen
+	Sources         []PreparedCDNSource
+	Check           func(context.Context, HTTPLease) error
+}
+type PreparedCDNSource struct {
+	ID       string
+	Revision int64
+	Open     CDNOpen
+	Fetch    func(context.Context, HTTPLease, *http.Request) (*http.Response, error)
 }
 type CDNResolver func(context.Context, flux.Definition) (PreparedCDN, error)
 type CDNFactory func(flux.Definition, PreparedCDN) (Instance, error)
@@ -40,7 +48,7 @@ func (l *Library) PrepareCDN(ctx context.Context, d flux.Definition) (PreparedCD
 	if err != nil {
 		return PreparedCDN{}, err
 	}
-	if !s.LocalDelivery() {
+	if !s.DeliveryEnabled() {
 		return PreparedCDN{}, flux.ErrCDNSettings
 	}
 	l.mu.RLock()
@@ -53,8 +61,15 @@ func (l *Library) PrepareCDN(ctx context.Context, d flux.Definition) (PreparedCD
 	if err != nil {
 		return PreparedCDN{}, err
 	}
-	if p.StorageRevision < 1 || p.Open == nil {
+	if p.Check == nil || len(p.Sources) != len(s.Sources) {
 		return PreparedCDN{}, errors.New("CDN dependency unavailable")
+	}
+	for i, src := range p.Sources {
+		if src.ID != s.Sources[i].ResourceID || src.Revision < 1 ||
+			s.Sources[i].Kind == flux.CDNRemote && (src.Fetch == nil || src.Open != nil) ||
+			s.Sources[i].Kind != flux.CDNRemote && (src.Open == nil || src.Fetch != nil) {
+			return PreparedCDN{}, errors.New("CDN dependency unavailable")
+		}
 	}
 	p.Settings = s
 	return p, nil

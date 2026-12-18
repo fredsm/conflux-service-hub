@@ -137,7 +137,7 @@ func (l *Library) PrepareContext(ctx context.Context, d flux.Definition) (Instan
 				p, err = l.PrepareCDN(ctx, d)
 			} else {
 				p.Settings, err = flux.CDNSettingsFor(d)
-				if err == nil && !p.Settings.LocalDelivery() {
+				if err == nil && !p.Settings.DeliveryEnabled() {
 					err = flux.ErrCDNSettings
 				}
 				// Disabled real instances acquire no scoped reader; draft validation

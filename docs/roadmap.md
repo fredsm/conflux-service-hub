@@ -20,44 +20,46 @@ Stages are implementation gates, not claims of completion.
 
 CI gates: formatting, build, tests, race detection, vet; add fuzzing, dependency vulnerability scans, integration and release verification as modules arrive. No production claim until security and deployment gates pass.
 
-Stage 3 checkpoints: 3A–3C security contracts, schema migration, local bootstrap and management API; 3D–3F users, sessions, permissions and audit; 3G–3I client identity, credentials and policy; 3J–3L Vault; 3M–3O Flux management and React UI; 3P–3R security UI, administration and deployment gates.
+Stage 3 checkpoints: 3A-3C security contracts, schema migration, local bootstrap and management API; 3D-3F users, sessions, permissions and audit; 3G-3I client identity, credentials and policy; 3J-3L Vault; 3M-3O Flux management and React UI; 3P-3R security UI, administration and deployment gates.
 
-Stage 3J–3L: [Vault encryption, metadata administration and scoped internal references](stage-3-vault.md). Runtime secret injection and React screens remain later milestones.
+Stage 3J-3L: [Vault encryption, metadata administration and scoped internal references](stage-3-vault.md). Runtime secret injection and React screens remain later milestones.
 
-Stage 3M–3R: [Flux management, embedded React console and native deployment gate](stage-3-console.md). CI and actual LXC acceptance are required before declaring Stage 3 fully verified.
+Stage 3M-3R: [Flux management, embedded React console and native deployment gate](stage-3-console.md). CI and actual LXC acceptance are required before declaring Stage 3 fully verified.
 
-Stage 4A–4C: [typed connectivity configuration, resource registry, listener and route validation, and protected management API](stage-4-connectivity.md) on schema 8. Socket binding, TLS/mTLS enforcement and live data-plane activation remain future checkpoints.
+Stage 4A-4C: [typed connectivity configuration, resource registry, listener and route validation, and protected management API](stage-4-connectivity.md) on schema 8. Socket binding, TLS/mTLS enforcement and live data-plane activation remain future checkpoints.
 
-Stage 4D–4F: [certificate and trust profiles, Vault-backed TLS material, validation and version-pinned rotation](stage-4-tls.md) on schema 9. No service data-plane TLS or mTLS handshake is active yet.
+Stage 4D-4F: [certificate and trust profiles, Vault-backed TLS material, validation and version-pinned rotation](stage-4-tls.md) on schema 9. No service data-plane TLS or mTLS handshake is active yet.
 
-Stage 4G–4I: [secure TLS/mTLS transport, client certificate credentials and explicit outbound egress](stage-4-transport.md) on schema 10.
+Stage 4G-4I: [secure TLS/mTLS transport, client certificate credentials and explicit outbound egress](stage-4-transport.md) on schema 10.
 
-Stage 4J–4L: [live service listener lifecycle, route authorization, revision-safe dispatch and reconciliation](stage-4-runtime.md) on schema 11. Stage 4M–4O will add connectivity management UI, diagnostics and integration/acceptance gates.
+Stage 4J-4L: [live service listener lifecycle, route authorization, revision-safe dispatch and reconciliation](stage-4-runtime.md) on schema 11. Stage 4M-4O will add connectivity management UI, diagnostics and integration/acceptance gates.
 
-Stage 4M–4O: [connectivity console, listener activity, route preview, offline upstream validation and integration gates](stage-4-console.md). Stage 4 implementation is complete at this checkpoint; actual service Flux adapters begin in Stage 5. Native CI and real LXC acceptance are distinct gates.
+Stage 4M-4O: [connectivity console, listener activity, route preview, offline upstream validation and integration gates](stage-4-console.md). Stage 4 implementation is complete at this checkpoint; actual service Flux adapters begin in Stage 5. Native CI and real LXC acceptance are distinct gates.
 
-Stage 5A–5C: [shared startup configuration, typed HTTP settings and scoped dependency preparation](stage-5-foundation.md). HTTP forwarding/relay and streaming remain subsequent checkpoints.
+Stage 5A-5C: [shared startup configuration, typed HTTP settings and scoped dependency preparation](stage-5-foundation.md). HTTP forwarding/relay and streaming remain subsequent checkpoints.
 
-Stage 5D–5F: [functional HTTP Proxy and shared forwarding engine](stage-5-http-proxy.md) with path/query mapping and revision-scoped upstream transport. API Relay and credential injection follow in 5G–5I.
-
-
-Stage 5G–5I: [API Relay, scoped upstream credentials and HTTP security](stage-5-relay-security.md). The HTTP Proxy and API Relay share the bounded forwarding engine. Extended streaming and independent idle deadlines are implemented in 5J–5L.
+Stage 5D-5F: [functional HTTP Proxy and shared forwarding engine](stage-5-http-proxy.md) with path/query mapping and revision-scoped upstream transport. API Relay and credential injection follow in 5G-5I.
 
 
-Stage 5J–5L: [HTTP streaming, resource limits, timeouts and cancellation](stage-5-streaming.md). Per-Flux byte and duration settings are enforced; streaming is opt-in. The next checkpoint completes observability, management configuration and Stage 5 acceptance.
+Stage 5G-5I: [API Relay, scoped upstream credentials and HTTP security](stage-5-relay-security.md). The HTTP Proxy and API Relay share the bounded forwarding engine. Extended streaming and independent idle deadlines are implemented in 5J-5L.
 
-Stage 5M–5O: [revision-scoped HTTP activity, typed management console and acceptance gates](stage-5-console.md). Stage 5 implementation is complete; final CI and actual LXC acceptance remain verification gates before deployment.
 
-Stage 6A–6C: [pipeline contracts, schema-12 registry and bounded execution engine](stage-6-foundation.md). No new data-plane capability is enabled. Stage 6D–6F adds mapping and validation; 6G–6I HTTP and direct processing; 6J–6L cryptographic foundation; 6M–6O crypto integration and management contracts; 6P–6R console and acceptance.
+Stage 5J-5L: [HTTP streaming, resource limits, timeouts and cancellation](stage-5-streaming.md). Per-Flux byte and duration settings are enforced; streaming is opt-in. The next checkpoint completes observability, management configuration and Stage 5 acceptance.
 
-Stage 6D–6F: [structured mapping, validation, conditional steps, content conversion](stage-6-mapping.md) on schema 12. The internal library is available for testing; production pipeline traffic and direct processing remain 6G–6I.
+Stage 5M-5O: [revision-scoped HTTP activity, typed management console and acceptance gates](stage-5-console.md). Stage 5 implementation is complete; final CI and actual LXC acceptance remain verification gates before deployment.
 
-Stage 6G–6I: [HTTP request/response pipeline execution and local direct/transform Fluxes](stage-6-http-processing.md) on schema 12. Cryptography remains Stage 6J–6M; full pipeline management follows 6O–6P.
+Stage 6A-6C: [pipeline contracts, schema-12 registry and bounded execution engine](stage-6-foundation.md). No new data-plane capability is enabled. Stage 6D-6F adds mapping and validation; 6G-6I HTTP and direct processing; 6J-6L cryptographic foundation; 6M-6O crypto integration and management contracts; 6P-6R console and acceptance.
+
+Stage 6D-6F: [structured mapping, validation, conditional steps, content conversion](stage-6-mapping.md) on schema 12. The internal library is available for testing; production pipeline traffic and direct processing remain 6G-6I.
+
+Stage 6G-6I: [HTTP request/response pipeline execution and local direct/transform Fluxes](stage-6-http-processing.md) on schema 12. Cryptography remains Stage 6J-6M; full pipeline management follows 6O-6P.
 
 Stage 6J-6L: [bounded payload cryptography and executable unkeyed hashing](stage-6-cryptography.md) on schema 12. AES-GCM, HMAC and Ed25519 primitives are internal-only pending scoped Vault authorization and integration in 6M-6O.
 
-Stage 6M-6O: [Vault-backed keyed processing, operation grants, durable encryption-use accounting and protected registry management](stage-6-vault-processing.md) on schema 13. Stage 6P–6R adds the Pipeline Builder, typed Vault grants, pinned Flux configuration and native acceptance on unchanged schema 13. Stage 6 implementation is complete pending both CI workflows.
+Stage 6M-6O: [Vault-backed keyed processing, operation grants, durable encryption-use accounting and protected registry management](stage-6-vault-processing.md) on schema 13. Stage 6P-6R adds the Pipeline Builder, typed Vault grants, pinned Flux configuration and native acceptance on unchanged schema 13. Stage 6 implementation is complete pending both CI workflows.
 
-Stage 7A–7C: [typed CDN configuration, schema-14 compatibility, cache policy registry and secure storage reader](stage-7-foundation.md). 7D–7F local/mounted CDN; 7G–7I remote and hybrid delivery; 7J–7L cache engine; 7M–7O range cache and lifecycle; 7P–7R shared storage, security and observability; 7S–7U console and acceptance. No CDN or cache execution is enabled at 7C.
+Stage 7A-7C: [typed CDN configuration, schema-14 compatibility, cache policy registry and secure storage reader](stage-7-foundation.md). 7D-7F local/mounted CDN; 7G-7I remote and hybrid delivery; 7J-7L cache engine; 7M-7O range cache and lifecycle; 7P-7R shared storage, security and observability; 7S-7U console and acceptance. No CDN or cache execution is enabled at 7C.
 
-Stage 7D–7F: [functional local/mounted CDN, range streaming and secure runtime integration](stage-7-local-cdn.md) on schema 14. 7G–7I adds remote and hybrid delivery; caches remain unavailable.
+Stage 7D-7F: [functional local/mounted CDN, range streaming and secure runtime integration](stage-7-local-cdn.md) on schema 14. 7G-7I adds remote and hybrid delivery; caches remain unavailable.
+
+Stage 7G-7I: [remote origin delivery, bounded range streaming and ordered hybrid sources](stage-7-remote-cdn.md) on schema 14. Cache execution remains disabled until 7J-7L.
