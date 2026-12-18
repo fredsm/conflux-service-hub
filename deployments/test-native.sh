@@ -219,7 +219,7 @@ test "$(service_code /local)" = 401
 test "$(native_direct_get)" = '{"ok":true}'
 # Stage 7D–7F: an authenticated CDN on the real systemd service.
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-local-root","name":"Native local files","kind":"storage","storage":{"root":"/srv/conflux/native-cdn","backend":"local"}},"expected_revision":0}' "$base/management/v1/connectivity/native-local-root" >/dev/null
-curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-local-root/storage-status" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["available"] and d["revision"]==1,d'
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-local-root/storage-status" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["available"] and d["revision"]==1 and d["capabilities"]=={"read":True,"seek":True,"write":False} and d["reader_limit"]==64 and d["global_reader_limit"]==256 and d["active_readers"]==0,d'
 curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/connectivity/native-maps/storage-status" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert not d["available"],d'
 local_draft=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-local","name":"Native local CDN","type":"cdn","runtime":"embedded","enabled":true,"resourceRefs":["native-local-root","native-cache"],"settings":{"sources":[{"kind":"local","resource_id":"native-local-root"}],"cache_policy_id":"native-cache","max_response_bytes":64}},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/native-local")
 local_token=$(printf '%s' "$local_draft" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
@@ -241,7 +241,7 @@ for attempt in $(seq 1 20); do
  sleep 0.2
 done
 test "$(native_local_get --fail -H 'Range: bytes=4-7')" = 4567
-curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/fluxes/native-local/http-metrics" | python3 -c 'import json,sys;d=json.load(sys.stdin)["metrics"]["counters"];assert d["cache_range_fills"] >= 1 and d["cache_range_hits"] >= 1,d'
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/fluxes/native-local/http-metrics" | python3 -c 'import json,sys;d=json.load(sys.stdin)["metrics"]["counters"];assert d["cache_range_fills"] >= 1 and d["cache_range_hits"] >= 1 and d["cdn_sources"][0]["resource_id"]=="native-local-root" and d["cdn_sources"][0]["revision"]==1 and d["cdn_sources"][0]["completed"]>=1,d'
 
 # Stage 6R: publish and pin keyed pipelines through protected management APIs,
 # then exercise the actual HTTPS service listener and live grant revocation.

@@ -114,6 +114,10 @@ func TestHybridCDNDelivery(t *testing.T) {
 	if w.Code != 404 || hits.Load() != 0 {
 		t.Fatalf("denial must not fall back %d %d", w.Code, hits.Load())
 	}
+	sources := a.Orchestrator.HTTPMetrics(def.ID).Counters.CDNSources
+	if len(sources) != 2 || sources[0].ResourceID != root.ID || sources[0].Attempts != 2 || sources[0].Completed != 1 || sources[0].Failures != 1 || sources[0].Misses != 0 || sources[1].Attempts != 0 {
+		t.Fatalf("source denial accounting: %+v", sources)
+	}
 	w = request("GET", "data.txt?ignored=1", map[string]string{"Authorization": "Bearer client", "Cookie": "client=secret", "X-Forwarded-For": "10.0.0.1"})
 	tag := w.Header().Get("ETag")
 	if w.Code != 200 || w.Body.String() != "0123456789abcdef" || tag == "" || tag == `"origin-1"` || w.Header().Get("Set-Cookie") != "" || w.Header().Get("Cache-Control") != "no-store" {
@@ -142,6 +146,10 @@ func TestHybridCDNDelivery(t *testing.T) {
 		if w.Code != tc.status || tc.status < 400 && w.Body.String() != tc.body || w.Header().Get("Location") != "" {
 			t.Fatalf("%+v: %d %s", tc, w.Code, w.Body)
 		}
+	}
+	sources = a.Orchestrator.HTTPMetrics(def.ID).Counters.CDNSources
+	if sources[0].Misses != sources[1].Attempts || sources[1].Misses != 1 || sources[1].Completed == 0 || sources[1].Failures == 0 {
+		t.Fatalf("source fallback accounting: %+v", sources)
 	}
 	prior := hits.Load()
 	upstream.Name = "Changed"

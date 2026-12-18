@@ -56,18 +56,9 @@ func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, prot
 		}
 		excluded = append(excluded, absolute)
 	}
-	if len(approved) > 128 {
-		return nil, storage.ErrDenied
-	}
-	seen := map[string]bool{}
-	for _, p := range approved {
-		if seen[p] {
-			return nil, storage.ErrDenied
-		}
-		seen[p] = true
-		if _, err := storage.New(connectivity.Storage{Root: p}, approved, excluded); err != nil {
-			return nil, err
-		}
+	storageService, err := storage.NewService(approved, excluded)
+	if err != nil {
+		return nil, err
 	}
 	s, err := store.Open(ctx, databasePath)
 	if err != nil {
@@ -168,15 +159,22 @@ func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, prot
 					return plane.DoCDNUpstream(ctx, lease, pins, index, r)
 				}
 			} else {
-				root, err := storage.New(pin.Storage, approved, excluded)
+				scope, err := storageService.PrepareRead(storage.Resource{ID: pin.ID, Revision: pin.Revision, Definition: pin.Storage}, pin.Prefix, func(ctx context.Context, name string) error {
+					lease, ok := runtime.ActiveHTTPLease(ctx)
+					if !ok || !runtime.MatchesCDNObject(ctx, pin.Prefix, name) {
+						return storage.ErrDenied
+					}
+					return check(ctx, lease)
+				})
 				if err != nil {
 					return p, err
 				}
 				src.Open = func(ctx context.Context, lease runtime.HTTPLease, name string) (storage.Object, error) {
-					if err := check(ctx, lease); err != nil {
-						return nil, err
+					actual, ok := runtime.ActiveHTTPLease(ctx)
+					if !ok || actual != lease {
+						return nil, storage.ErrDenied
 					}
-					return root.Open(ctx, name)
+					return scope.Open(ctx, name)
 				}
 				if len(pins) == 1 || len(pins) == 2 && pins[1].Kind == connectivity.CachePolicyKind {
 					p.StorageRevision = pin.Revision
@@ -192,7 +190,6 @@ func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, prot
 		_ = s.Close()
 		return nil, err
 	}
-	probeSlots := make(chan struct{}, 4)
 	checkStorage := func(ctx context.Context, id string) (storage.Status, error) {
 		rec, err := s.Connectivity(ctx, id)
 		if err != nil {
@@ -201,25 +198,7 @@ func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, prot
 		if rec.Definition.Storage == nil {
 			return storage.Status{}, connectivity.ErrInvalid
 		}
-		def := *rec.Definition.Storage
-		status := storage.Status{Revision: rec.Revision, Backend: def.Mode(), Code: "storage_denied"}
-		root, err := storage.New(def, approved, excluded)
-		if err != nil {
-			return status, nil
-		}
-		select {
-		case probeSlots <- struct{}{}:
-			defer func() { <-probeSlots }()
-		default:
-			status.Code = "storage_busy"
-			return status, nil
-		}
-		status.Code = "storage_unavailable"
-		if err = root.Check(ctx); err == nil {
-			status.Available = true
-			status.Code = "ready"
-		}
-		return status, nil
+		return storageService.Probe(ctx, storage.Resource{ID: id, Revision: rec.Revision, Definition: *rec.Definition.Storage}), nil
 	}
 	a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane, Processing: engine, CheckStorage: checkStorage}
 	if err := m.Restore(ctx); err != nil {

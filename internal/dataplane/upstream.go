@@ -4,9 +4,11 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
+	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 )
@@ -102,7 +104,8 @@ func (m *Manager) DoCDNUpstream(ctx context.Context, lease runtime.HTTPLease, pi
 	route, admitted := runtime.AdmittedRoute(ctx)
 	if !ok || !admitted || actual != lease || lease.Revision == 0 || route.FluxID != lease.FluxID || route.Action != "read" ||
 		r == nil || (r.Method != "GET" && r.Method != "HEAD") || !route.MethodAllowed(r.Method) || r.URL == nil || r.URL.Scheme != "" || r.URL.Host != "" || r.Host != "" || r.URL.User != nil || r.URL.Opaque != "" || r.URL.Fragment != "" || r.URL.RawPath != "" || r.URL.RawQuery != "" ||
-		!connectivity.ValidRequestPath(r.URL.Path) || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Body != nil && r.Body != http.NoBody || r.ContentLength != 0 {
+		!connectivity.ValidRequestPath(r.URL.Path) || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Body != nil && r.Body != http.NoBody || r.ContentLength != 0 ||
+		index < 0 || index >= len(pins) || pins[index].Kind != flux.CDNRemote || !runtime.MatchesCDNObject(ctx, pins[index].Prefix, strings.TrimPrefix(r.URL.Path, "/")) {
 		m.upstream.attempts.Add(1)
 		m.upstream.configRejected.Add(1)
 		if r != nil && r.Body != nil {

@@ -29,13 +29,18 @@ type CDN struct {
 	cache                                               atomic.Pointer[cdncache.Cache]
 	cacheHits, cacheMisses, cacheStores, cacheBypasses  atomic.Uint64
 	cacheRangeHits, cacheRangeFills, cacheRevalidations atomic.Uint64
+	sourceMetrics                                       []cdnSourceCounters
+}
+
+type cdnSourceCounters struct {
+	attempts, misses, completed, failures atomic.Uint64
 }
 
 func NewCDN(id string, p runtime.PreparedCDN) (*CDN, error) {
 	if id == "" || !p.Settings.DeliveryEnabled() || p.Settings.MaxConcurrentRequests < 1 || p.Settings.MaxConcurrentRequests > 64 {
 		return nil, flux.ErrCDNSettings
 	}
-	return &CDN{id: id, prepared: p, slots: make(chan struct{}, p.Settings.MaxConcurrentRequests), metrics: httpCounters{started: time.Now().UTC()}}, nil
+	return &CDN{id: id, prepared: p, slots: make(chan struct{}, p.Settings.MaxConcurrentRequests), metrics: httpCounters{started: time.Now().UTC()}, sourceMetrics: make([]cdnSourceCounters, len(p.Sources))}, nil
 }
 func (c *CDN) Start(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
@@ -84,6 +89,13 @@ func (c *CDN) HTTPMetrics() runtime.HTTPMetrics {
 	m.CacheRangeHits = c.cacheRangeHits.Load()
 	m.CacheRangeFills = c.cacheRangeFills.Load()
 	m.CacheRevalidations = c.cacheRevalidations.Load()
+	for i, src := range c.prepared.Sources {
+		if i >= len(c.prepared.Settings.Sources) {
+			break
+		}
+		counter := &c.sourceMetrics[i]
+		m.CDNSources = append(m.CDNSources, runtime.CDNSourceMetrics{ResourceID: src.ID, Kind: c.prepared.Settings.Sources[i].Kind, Revision: src.Revision, Attempts: counter.attempts.Load(), Misses: counter.misses.Load(), Completed: counter.completed.Load(), Failures: counter.failures.Load()})
+	}
 	if cache := c.cache.Load(); cache != nil {
 		m.CacheEnabled = true
 		s := cache.Stats()
@@ -183,21 +195,38 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for i, src := range c.prepared.Sources {
+		counter := &c.sourceMetrics[i]
+		counter.attempts.Add(1)
+		missed := false
+		defer func() {
+			switch {
+			case missed:
+				counter.misses.Add(1)
+			case obs.outcome == "completed" && obs.status >= 200 && obs.status < 400:
+				counter.completed.Add(1)
+			default:
+				counter.failures.Add(1)
+			}
+		}()
 		if src.Fetch != nil {
 			if rangeAllowed && c.serveRemoteRange(w, r, lease, src, names[i], cacheEpoch, cancel, idle, obs, reject) {
 				return
 			}
 			if c.serveRemote(w, r, lease, src, names[i], cacheAllowed, cacheEpoch, cancel, idle, obs, reject) {
+				missed = true
 				continue
 			}
 			return
 		}
 		obj, err := src.Open(ctx, lease, names[i])
 		if errors.Is(err, storage.ErrNotFound) {
+			missed = true
 			continue
 		}
 		if err != nil {
 			switch {
+			case errors.Is(err, storage.ErrBusy):
+				reject(429, "flux_busy")
 			case errors.Is(err, context.DeadlineExceeded):
 				reject(504, "response_timeout")
 			case errors.Is(err, storage.ErrNotFound), errors.Is(err, storage.ErrDenied), errors.Is(err, storage.ErrInvalidPath):

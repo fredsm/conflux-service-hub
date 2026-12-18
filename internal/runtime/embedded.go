@@ -224,6 +224,12 @@ func (e *EmbeddedExecutor) DispatchHTTP(id string, revision uint64, w http.Respo
 		r = r.WithContext(r.Context())
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	}
-	handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), leaseKey{}, HTTPLease{FluxID: id, Revision: revision})))
+	ctx := context.WithValue(r.Context(), leaseKey{}, HTTPLease{FluxID: id, Revision: revision})
+	if r.URL != nil && r.URL.RawPath == "" && r.URL.EscapedPath() == r.URL.Path {
+		ctx = context.WithValue(ctx, requestPathKey{}, r.URL.Path)
+	} else {
+		ctx = context.WithValue(ctx, requestPathKey{}, "")
+	}
+	handler.ServeHTTP(w, r.WithContext(ctx))
 	return true
 }

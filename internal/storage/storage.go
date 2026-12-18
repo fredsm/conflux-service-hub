@@ -14,6 +14,7 @@ import (
 )
 
 var (
+	ErrBusy        = errors.New("storage reader limit reached")
 	ErrDenied      = errors.New("storage access denied")
 	ErrInvalidPath = errors.New("invalid storage object path")
 	ErrNotFound    = errors.New("storage object not found")
@@ -37,9 +38,9 @@ type Object interface {
 }
 
 type Capabilities struct {
-	Read  bool
-	Seek  bool
-	Write bool
+	Read  bool `json:"read"`
+	Seek  bool `json:"seek"`
+	Write bool `json:"write"`
 }
 
 // Root is bound to a validated definition and an operator-approved physical
@@ -63,7 +64,7 @@ func New(def connectivity.Storage, approved, additionalProtected []string) (*Roo
 	if !allowed {
 		return nil, ErrDenied
 	}
-	protected := []string{"/etc", "/proc", "/sys", "/dev", "/run", "/root", "/home", "/var/lib/conflux", "/opt/conflux", "/var/log", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot"}
+	protected := []string{"/etc", "/proc", "/sys", "/dev", "/run", "/root", "/home", "/var/lib/conflux", "/var/lib/conflux-updater", "/var/lib/private", "/var/cache/conflux", "/opt/conflux", "/var/log", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot"}
 	protected = append(protected, additionalProtected...)
 	for _, other := range protected {
 		if !strings.HasPrefix(other, "/") || path.Clean(other) != other || overlaps(def.Root, other) {
@@ -120,8 +121,13 @@ func (r *Root) Check(ctx context.Context) error {
 
 // Status is safe management metadata, never a path or raw operating error.
 type Status struct {
-	Revision  int64  `json:"revision"`
-	Backend   string `json:"backend"`
-	Available bool   `json:"available"`
-	Code      string `json:"code"`
+	Revision            int64        `json:"revision"`
+	Backend             string       `json:"backend"`
+	Available           bool         `json:"available"`
+	Code                string       `json:"code"`
+	Capabilities        Capabilities `json:"capabilities"`
+	ActiveReaders       int          `json:"active_readers"`
+	ReaderLimit         int          `json:"reader_limit"`
+	GlobalActiveReaders int          `json:"global_active_readers"`
+	GlobalReaderLimit   int          `json:"global_reader_limit"`
 }
