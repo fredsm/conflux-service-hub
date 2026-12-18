@@ -33,7 +33,9 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 	if err := d.Validate(); err != nil {
 		return FluxRecord{}, err
 	}
-	if expected >= 1<<63-1 {
+	// Stage 9A–9C never persists a new non-embedded desired revision.
+ if d.Runtime != flux.Embedded { return FluxRecord{},flux.ErrPlacement }
+ if expected >= 1<<63-1 {
 		return FluxRecord{}, ErrConflict
 	}
 	body, err := json.Marshal(d)

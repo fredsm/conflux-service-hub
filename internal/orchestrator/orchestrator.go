@@ -17,7 +17,7 @@ type Manager struct {
 	mu       sync.Mutex
 	store    *store.Store
 	library  *runtime.Library
-	executor *runtime.EmbeddedExecutor
+	executor runtime.ServiceExecutor
 	failures map[string]bool
 	closed   bool
 	Events   *diagnostics.Journal

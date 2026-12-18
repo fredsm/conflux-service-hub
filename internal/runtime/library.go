@@ -87,7 +87,7 @@ func (l *Library) PrepareContext(ctx context.Context, d flux.Definition) (Instan
 		return nil, err
 	}
 	if d.Runtime != flux.Embedded {
-		return nil, fmt.Errorf("runtime not implemented: %s", d.Runtime)
+		return nil, fmt.Errorf("%w: runtime not implemented: %s", flux.ErrPlacement,d.Runtime)
 	}
 	if flux.IsFileServiceType(d.Type) {
 		

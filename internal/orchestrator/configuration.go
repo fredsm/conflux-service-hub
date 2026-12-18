@@ -41,7 +41,9 @@ func (m *Manager) validate(ctx context.Context, d flux.Definition) error {
 	if err := d.Validate(); err != nil {
 		return err
 	}
-	// A typed disabled HTTP Flux acquires no runtime capabilities. Permit
+	// The Core never prepares worker placements as embedded execution.
+ if d.Runtime!=flux.Embedded{return flux.ErrPlacement}
+ // A typed disabled HTTP Flux acquires no runtime capabilities. Permit
 	// stopping it even if a grant has been revoked; re-enable revalidates.
 	if _, err := flux.HTTPSettingsFor(d); !flux.IsFileServiceType(d.Type) && (d.Enabled || err != nil && !flux.IsDirectType(d.Type) && d.Type != flux.CDNType) {
 		if err := m.ValidateReferences(ctx, d); err != nil {

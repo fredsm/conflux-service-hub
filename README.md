@@ -100,3 +100,6 @@ Stage 8D–8F adds [secure directory scopes, controlled mutations and anonymous 
 Stage 8G–8I implements the [shared transfer manager and durable quota/recovery engine](docs/stage-8-transfer-manager.md). Stage 8J–8L enables [HTTPS file services](docs/stage-8-https.md), 8M–8O [SFTP](docs/stage-8-sftp.md), and 8P–8R [bounded WebDAV](docs/stage-8-webdav.md). Stage 8S–8U adds [CDN publication coherence and diagnostics](docs/stage-8-coherence.md).
 
 Stage 8V–8X completes the [typed File Services console and deployment acceptance checklist](docs/stage-8-console.md) on schema **15**. File services require explicit deployment opt-in and approved roots; the existing CDN remains read-only. Both CI workflows and actual LXC acceptance are separate verification gates.
+
+
+Stage 9A–9C: [execution placement contracts, revisioned worker-group configuration, schema 16 and common executor interface](docs/stage-9-foundation.md). All existing execution remains embedded; worker metadata and drafts are configuration-only until later checkpoints. Stage 8 passed both CI workflows at `85acf5f`.

@@ -29,7 +29,7 @@ func NewEmbedded(l *Library) *EmbeddedExecutor {
 	return &EmbeddedExecutor{library: l, slots: make(map[string]*slot)}
 }
 
-var _ Executor = (*EmbeddedExecutor)(nil)
+var _ ServiceExecutor = (*EmbeddedExecutor)(nil)
 
 // Apply prepares a replacement before touching the old instance. If starting
 // the replacement fails, attempt to restore the old instance. Report failed

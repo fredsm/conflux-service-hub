@@ -3,6 +3,7 @@ package runtime
 
 import (
 	"context"
+ "net/http"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 )
 
@@ -21,4 +22,15 @@ type Executor interface {
 	Start(context.Context, string) error
 	Stop(context.Context, string) error
 	Status(context.Context, string) (Status, error)
+}
+
+// ServiceExecutor is the full Core-to-execution boundary, not process
+// ownership. Dispatch must reach only an exact running admitted revision.
+// Diagnostics and cache operations must not fall back to other revisions.
+type ServiceExecutor interface {
+ Executor
+ Close(context.Context) error
+ DispatchHTTP(string,uint64,http.ResponseWriter,*http.Request) bool
+ HTTPMetrics(string) HTTPMetricsView
+ PurgeCDNCache(string,uint64) bool
 }

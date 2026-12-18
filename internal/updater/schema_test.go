@@ -44,7 +44,7 @@ func TestSchemaUpgradePreservesBackupAndDoesNotDowngrade(t *testing.T) {
 			db,e:=store.Open(ctx,path);if e!=nil{t.Fatal(e)};if e=db.Close();e!=nil{t.Fatal(e)}
 			// Reconstruct the actual pre-migration table set and version.
 			legacy,e:=sql.Open("sqlite",path);if e!=nil{t.Fatal(e)}
-			for _,table:=range []string{"webdav_locks","webdav_properties","client_ssh_keys","file_mutation_journal","file_transfer_reservations","file_client_quota_usage","file_quota_usage","file_upload_sessions", "payload_crypto_grants","payload_crypto_usage","pipeline_drafts","pipeline_revisions","pipeline_heads","client_certificates","connectivity_managed","vault_grants","vault_entries","vault_state","vault_keys","sessions","client_credentials","client_identities","user_roles","permissions","roles","users","access_policies","vault_records","audit_events"}{
+			for _,table:=range []string{"worker_group_revisions","worker_groups","webdav_locks","webdav_properties","client_ssh_keys","file_mutation_journal","file_transfer_reservations","file_client_quota_usage","file_quota_usage","file_upload_sessions", "payload_crypto_grants","payload_crypto_usage","pipeline_drafts","pipeline_revisions","pipeline_heads","client_certificates","connectivity_managed","vault_grants","vault_entries","vault_state","vault_keys","sessions","client_credentials","client_identities","user_roles","permissions","roles","users","access_policies","vault_records","audit_events"}{
 				if _,e=legacy.Exec("DROP TABLE "+table);e!=nil{t.Fatal(e)}
 			}
 			if _,e=legacy.Exec("DELETE FROM schema_migrations WHERE version>=4; PRAGMA user_version=3; INSERT INTO platform_settings VALUES ('legacy','retained')");e!=nil{t.Fatal(e)}

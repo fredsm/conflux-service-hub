@@ -90,3 +90,6 @@ Stage 8S–8U: [shared publication cache fences, transactional scope checks, rec
 
 
 Stage 8V–8X: [typed File Services console, SSH key management, quota/transfer diagnostics and native acceptance checklist](stage-8-console.md) on schema 15. Stage 8 implementation is complete pending both CI workflows and target LXC acceptance. File services remain deployment opt-in; Stage 7 CDN remains read-only.
+
+
+Stage 9A–9C: [execution placement contracts, revisioned worker-group configuration, schema 16 and common executor interface](stage-9-foundation.md). All existing execution remains embedded; worker metadata and drafts are configuration-only until later checkpoints. Stage 8 passed both CI workflows at `85acf5f`.

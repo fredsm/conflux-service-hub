@@ -187,7 +187,10 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current < 15 {
 		if err := migrateFileServices(ctx, tx); err != nil { return fmt.Errorf("migration 15: %w", err) }
 	}
-	return tx.Commit()
+	if current < 16 {
+ if err := migrateWorkerGroups(ctx,tx);err!=nil{return fmt.Errorf("migration 16: %w",err)}
+ }
+ return tx.Commit()
 }
 
 func (s *Store) Health(ctx context.Context) error {

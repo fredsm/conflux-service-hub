@@ -20,6 +20,7 @@ func (h *HumanAuth) registerFlux(mux *http.ServeMux, protect protectFunc) {
 	if h.orchestrator == nil {
 		return
 	}
+	h.registerWorkerGroups(mux,protect)
 	for p, f := range map[string]http.HandlerFunc{
 		"GET /management/v1/fluxes/{id}":              h.fluxGet,
 		"GET /management/v1/fluxes/{id}/history":      h.fluxHistory,
@@ -67,7 +68,7 @@ func (h *HumanAuth) fluxError(w http.ResponseWriter, r *http.Request, e error, a
 	switch {
 	case errors.Is(e, store.ErrConflict):
 		writeError(w, r, 409, "revision_conflict")
-	case errors.Is(e, flux.ErrHTTPSettings) || errors.Is(e, flux.ErrCDNSettings) || errors.Is(e, flux.ErrFileSettings) || errors.Is(e, connectivity.ErrReference) || errors.Is(e, store.ErrVaultInvalid) || errors.Is(e, processing.ErrDefinition):
+	case errors.Is(e, flux.ErrPlacement) || errors.Is(e, flux.ErrHTTPSettings) || errors.Is(e, flux.ErrCDNSettings) || errors.Is(e, flux.ErrFileSettings) || errors.Is(e, connectivity.ErrReference) || errors.Is(e, store.ErrVaultInvalid) || errors.Is(e, processing.ErrDefinition):
 		writeError(w, r, 400, "invalid_flux_definition")
 	case errors.Is(e, orchestrator.ErrInvalidFlux):
 		writeError(w, r, 400, "flux_not_activatable")
@@ -87,13 +88,14 @@ func (h *HumanAuth) fluxError(w http.ResponseWriter, r *http.Request, e error, a
 // Only known, validated HTTP settings may be returned; opaque legacy
 // settings are still redacted. Never return secret values.
 func safeDefinition(d flux.Definition) flux.Definition {
-	if s, e := flux.HTTPSettingsFor(d); e == nil {
+ metadata,err:=flux.DraftSettingsDefinition(d);if err!=nil{d.Settings=nil;return d}
+	if s, e := flux.HTTPSettingsFor(metadata); e == nil {
 		d.Settings, _ = json.Marshal(s)
-	} else if s, e := flux.DirectSettingsFor(d); e == nil {
+	} else if s, e := flux.DirectSettingsFor(metadata); e == nil {
 		d.Settings, _ = json.Marshal(s)
-	} else if s, e := flux.CDNSettingsFor(d); e == nil {
+	} else if s, e := flux.CDNSettingsFor(metadata); e == nil {
 		d.Settings, _ = json.Marshal(s)
-	} else if s, e := flux.FileSettingsFor(d); e == nil {
+	} else if s, e := flux.FileSettingsFor(metadata); e == nil {
 		d.Settings, _ = json.Marshal(s)
 	} else {
 		d.Settings = nil
@@ -260,6 +262,12 @@ func (h *HumanAuth) draftValidate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, 409, "revision_conflict")
 		return
 	}
+ if flux.IsWorkerRuntime(d.Definition.Runtime){
+  e=h.db.ValidateWorkerDraft(r.Context(),d.Definition,h.now())
+  code:="runtime_unavailable";if e!=nil{code="invalid_flux_definition"}
+  writeJSON(w,map[string]any{"valid":false,"configuration_valid":e==nil,"activatable":false,"code":code,"network_tested":false,"storage_tested":false})
+  return
+ }
 	if flux.IsFileServiceType(d.Definition.Type) {
 		p, err := h.db.ValidateFileConfiguration(r.Context(), d.Definition)
 		code := "invalid_flux_definition"

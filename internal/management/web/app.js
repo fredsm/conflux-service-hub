@@ -151,6 +151,7 @@ function cdnDraftUpdate(previous,key,value){
 }
 async function draftSpec(type,old,base,api,open,notify,refresh,catalog){
  const d=old?.definition||{id:"",name:"",type:type||catalog[0]?.id||"http-proxy",enabled:false,runtime:"embedded",secretRefs:[],resourceRefs:[],policyRef:"",requestPipeline:"",responsePipeline:""};
+ if(old&&["shared-worker","dedicated-worker"].includes(d.runtime)){notify("Worker placement drafts are API-only until the worker console checkpoint.","error");return}
  const types=[...new Set([d.type,...catalog.map(x=>x.id)])].map(x=>({value:x,label:catalog.find(c=>c.id===x)?.name||x}));
  const values=httpDraftValues(d);
  const httpOnly=v=>httpFluxType(v.type),directOnly=v=>directFluxType(v.type),other=v=>!httpOnly(v)&&!directOnly(v)&&v.type!=="cdn"&&!fileFluxType(v.type);
@@ -181,7 +182,7 @@ async function draftSpec(type,old,base,api,open,notify,refresh,catalog){
  field("id","Flux ID","text",{value:d.id,disabled:!!d.id,maxLength:63}),field("name","Name","text",{value:d.name,maxLength:128}),field("type","Capability","select",{value:d.type,options:types}),field("enabled","Enable on activation","checkbox",{value:d.enabled}),
  ...cdnFields(d,records,registryOK),
  ...fileDraftFields(d,records,registryOK),
- field("runtime","Runtime","select",{value:d.runtime,options:options("embedded","shared-worker","dedicated-worker","external"),show:other}),
+ field("runtime","Runtime","select",{value:d.runtime,options:options("embedded","external"),show:other}),
  field("secretRefs","Vault references (comma-separated)","text",{value:(d.secretRefs||[]).join(", "),required:false,placeholder:"vault://upstream-key",show:other}),field("resourceRefs","Resource IDs","text",{value:(d.resourceRefs||[]).join(", "),required:false,show:other}),field("policyRef","Policy ID","text",{value:d.policyRef||"",required:false,show:other}),planField("request","Request or direct pipeline ID"),field("requestPipelineRevision","Request pipeline revision","number",{value:d.requestPipelineRevision||"",min:1,required:false,show:v=>v.type!=="cdn"&&!fileFluxType(v.type)&&!!v.requestPipeline}),planField("response","Response pipeline ID"),field("responsePipelineRevision","Response pipeline revision","number",{value:d.responsePipelineRevision||"",min:1,required:false,show:v=>v.type!=="cdn"&&!fileFluxType(v.type)&&!!v.responsePipeline}),
  directField("mode","Direct mode","select",{options:options("process","static")}),
  directField("methods","Direct allowed methods (comma-separated)"),

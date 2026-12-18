@@ -166,6 +166,22 @@ func TestFluxManagementDraftLifecycle(t *testing.T) {
 	}
 	call("POST", "/flux-drafts/unavailable/activate", payload(draft.Token), raw, true, "", 400)
 	call("GET", "/fluxes/unavailable", "", raw, false, "", 404)
+ groupPath:="/worker-groups/api"
+ groupBody:=`{"definition":{"id":"api","name":"API","enabled":true,"max_fluxes":4,"memory_bytes":134217728,"cpu_quota_percent":100},"expected_revision":0}`
+ call("GET","/worker-groups","", "",false,"",401)
+ call("GET","/worker-groups","",viewerRaw,false,"",200)
+ call("PUT",groupPath,groupBody,viewerRaw,true,"",403)
+ call("PUT",groupPath,groupBody,raw,false,"",403)
+ call("PUT",groupPath,groupBody,raw,true,"",200)
+ call("PUT",groupPath,groupBody,raw,true,"",409)
+ call("GET",groupPath+"/revisions/1","",viewerRaw,false,"",200)
+ d=flux.Definition{APIVersion:"conflux/v1alpha1",ID:"worker",Name:"Worker",Type:flux.DirectHandlerType,Enabled:true,Runtime:flux.SharedWorker,WorkerGroup:"api",WorkerGroupRevision:1,Settings:json.RawMessage(`{"mode":"static","methods":["GET"],"static_format":"json","static_body":"{}"}`)}
+ w=call("PUT","/flux-drafts/worker",draftBody("",0),raw,true,"",200)
+ if e=json.Unmarshal(w.Body.Bytes(),&draft);e!=nil||draft.Definition.WorkerGroup!="api"||draft.Definition.Runtime!=flux.SharedWorker||len(draft.Definition.Settings)==0{t.Fatal(draft,e)}
+ w=call("POST","/flux-drafts/worker/validate",payload(draft.Token),raw,true,"",200)
+ if !strings.Contains(w.Body.String(),`"configuration_valid":true`)||!strings.Contains(w.Body.String(),`"activatable":false`){t.Fatal(w.Body.String())}
+ call("POST","/flux-drafts/worker/activate",payload(draft.Token),raw,true,"",400)
+ call("GET","/fluxes/worker","",raw,false,"",404)
 }
 func TestManagementUIAssets(t *testing.T) {
 	handler := Handler("test")

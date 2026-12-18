@@ -79,3 +79,16 @@ func TestUnavailableCapabilityNotPersisted(t *testing.T){
 	rows,err:=s.ListFluxes(ctx)
 	if err!=nil || len(rows)!=0{t.Fatalf("unexpected records: %v %v",rows,err)}
 }
+
+func TestWorkerPlacementCannotReplaceEmbedded(t *testing.T){
+ ctx:=context.Background()
+ s,e:=store.Open(ctx,filepath.Join(t.TempDir(),"db"));if e!=nil{t.Fatal(e)};defer s.Close()
+ l:=runtime.NewLibrary()
+ if e=l.Register(flux.Capability{ID:"cdn",Name:"Test CDN",Category:"Testing"},func(flux.Definition)(runtime.Instance,error){return &fake{},nil});e!=nil{t.Fatal(e)}
+ m:=New(s,l);defer m.Close(ctx)
+ d:=flux.Definition{APIVersion:"conflux/v1alpha1",ID:"demo",Name:"Demo",Type:"cdn",Runtime:flux.Embedded,Enabled:true}
+ if _,e=m.Apply(ctx,d,0);e!=nil{t.Fatal(e)}
+ d.Runtime=flux.DedicatedWorker
+ if _,e=m.Apply(ctx,d,1);!errors.Is(e,flux.ErrPlacement){t.Fatal("worker execution was not fenced",e)}
+ rows,e:=m.List(ctx);if e!=nil||len(rows)!=1||rows[0].Runtime!=flux.Embedded||rows[0].DesiredRevision!=1||rows[0].Observed.Revision!=1||rows[0].Observed.State!=flux.Running{t.Fatal(rows,e)}
+}
