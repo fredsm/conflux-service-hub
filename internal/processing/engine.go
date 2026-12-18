@@ -57,7 +57,7 @@ func checkContext(ctx context.Context) error {
 }
 
 // Execute runs a compiled plan against a caller-owned, bounded byte slice.
-// It never mutates input. All steps here are fixed, non-expanding operations;
+// It never mutates input. All steps are built-in and bounded;
 // no network, Vault, interpreter, callbacks or goroutines are available.
 func (e *Engine) Execute(ctx context.Context, p *Plan, direction Direction, input []byte) ([]byte, error) {
 	if p == nil || !p.Allows(direction) {
@@ -69,17 +69,28 @@ func (e *Engine) Execute(ctx context.Context, p *Plan, direction Direction, inpu
 		return nil, err
 	}
 	l := p.limits
-	if len(input) > l.InputBytes || len(input) > l.IntermediateBytes || len(input) > l.OutputBytes {
+	if len(input) > l.InputBytes || len(input) > l.IntermediateBytes {
 		return nil, ErrLimit
 	}
 	// Reserve worst-case working/output buffers before copying anything.
 	reservation := l.IntermediateBytes + l.OutputBytes
+	if p.advanced {
+		reservation = 4*l.IntermediateBytes + l.OutputBytes
+	}
+	if p.structured {
+		reservation += structuredScratch
+	}
 	if !e.reserve(reservation) {
 		return nil, ErrBusy
 	}
 	defer e.release(reservation)
 	if p.format == Text && !utf8.Valid(input) || p.format == JSON && (!utf8.Valid(input) || !json.Valid(input)) {
 		return nil, ErrRejected
+	}
+	if p.structured && p.format == JSON {
+		if _, err := parseJSON(ctx, input); err != nil {
+			return nil, err
+		}
 	}
 	data := append([]byte(nil), input...)
 	success := false
@@ -92,6 +103,18 @@ func (e *Engine) Execute(ctx context.Context, p *Plan, direction Direction, inpu
 		if err := checkContext(ctx); err != nil {
 			return nil, err
 		}
+		if step.When != nil {
+			match, err := conditionMatches(ctx, data, step.When)
+			if err != nil {
+				return nil, err
+			}
+			if !match {
+				continue
+			}
+		}
+		var next []byte
+		var err error
+		replace := false
 		switch step.Operation {
 		case "identity":
 		case "require-nonempty":
@@ -102,8 +125,24 @@ func (e *Engine) Execute(ctx context.Context, p *Plan, direction Direction, inpu
 			if len(data) > step.LimitBytes {
 				return nil, ErrLimit
 			}
+		case "json-map":
+			next, err = mapJSON(ctx, data, step.Mapping, l.IntermediateBytes)
+			replace = true
+		case "json-validate":
+			err = validateJSON(ctx, data, step.Validation)
+		case "convert":
+			next, err = convertData(ctx, data, step.Conversion, l.IntermediateBytes)
+			replace = true
 		default:
 			return nil, ErrDefinition
+		}
+		if err != nil {
+			clear(next)
+			return nil, err
+		}
+		if replace {
+			clear(data)
+			data = next
 		}
 		if len(data) > l.IntermediateBytes {
 			return nil, ErrLimit
@@ -111,6 +150,9 @@ func (e *Engine) Execute(ctx context.Context, p *Plan, direction Direction, inpu
 	}
 	if len(data) > l.OutputBytes {
 		return nil, ErrLimit
+	}
+	if p.outputFormat == Text && !utf8.Valid(data) || p.outputFormat == JSON && !json.Valid(data) {
+		return nil, ErrRejected
 	}
 	if err := checkContext(ctx); err != nil {
 		return nil, err

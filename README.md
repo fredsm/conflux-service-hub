@@ -73,3 +73,5 @@ Stage 5D–5F introduces the [functional HTTP reverse proxy](docs/stage-5-http-p
 Stage 5M–5O completes [HTTP activity, typed Proxy/Relay configuration and acceptance gates](docs/stage-5-console.md) on schema 11. Final CI and real LXC acceptance are separate verification gates.
 
 Stage 6A–6C adds [typed processing contracts, immutable pipeline revisions and bounded execution](docs/stage-6-foundation.md) on schema 12. Pipeline traffic integration, mapping and cryptography remain subsequent checkpoints.
+
+Stage 6D–6F adds [bounded JSON mapping, validation, conditions and content conversion](docs/stage-6-mapping.md) on schema 12. HTTP integration remains disabled until the next checkpoint.

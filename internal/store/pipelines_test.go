@@ -152,3 +152,33 @@ func TestSchema11PipelineMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestStructuredPipelineRevisionRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	d := examplePipeline()
+	d.InputFormat, d.OutputFormat = processing.JSON, processing.JSON
+	p := "/mapped"
+	d.Steps = []processing.Step{{ID: "map", Operation: "json-map", Mapping: &processing.MappingConfig{Mode: "construct", Rules: []processing.MappingRule{{Action: "set", Path: &p, Value: []byte(`null`)}}}}}
+	draft, err := s.SavePipelineDraft(ctx, d, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.PublishPipeline(ctx, d.ID, draft.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := s.CompilePipeline(ctx, d.ID, r.Revision, processing.Request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, _ := processing.NewEngine(processing.DefaultMemoryBudget)
+	got, err := engine.Execute(ctx, plan, processing.Request, []byte("{}"))
+	if err != nil || string(got) != `{"mapped":null}` {
+		t.Fatalf("mapped output: %s %v", got, err)
+	}
+}

@@ -56,14 +56,6 @@ func (o *observation) abort(err error, ctx context.Context) {
 func (o *observation) finish() {
 	m := o.m
 	m.duration.Add(uint64(time.Since(o.start).Milliseconds()))
-	switch o.outcome {
-	case "completed":
-		m.completed.Add(1)
-	case "rejected":
-		m.rejected.Add(1)
-	default:
-		m.aborted.Add(1)
-	}
 	switch o.code {
 	case "flux_busy":
 		m.busy.Add(1)
@@ -85,5 +77,15 @@ func (o *observation) finish() {
 		m.response4xx.Add(1)
 	case 5:
 		m.response5xx.Add(1)
+	}
+	// Publish terminal outcomes last so a snapshot that observes completion
+	// also observes the associated response and error counters.
+	switch o.outcome {
+	case "completed":
+		m.completed.Add(1)
+	case "rejected":
+		m.rejected.Add(1)
+	default:
+		m.aborted.Add(1)
 	}
 }

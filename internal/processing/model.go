@@ -53,9 +53,13 @@ type Limits struct {
 }
 
 type Step struct {
-	ID         string `json:"id"`
-	Operation  string `json:"operation"`
-	LimitBytes int    `json:"limit_bytes,omitempty"`
+	ID         string            `json:"id"`
+	Operation  string            `json:"operation"`
+	LimitBytes int               `json:"limit_bytes,omitempty"`
+	Mapping    *MappingConfig    `json:"mapping,omitempty"`
+	Validation *ValidationConfig `json:"validation,omitempty"`
+	Conversion *ConversionConfig `json:"conversion,omitempty"`
+	When       *Condition        `json:"when,omitempty"`
 }
 
 type Definition struct {
@@ -70,7 +74,7 @@ type Definition struct {
 }
 
 // Descriptor advertises the actual compiled operations, not future roadmap
-// entries. All current steps preserve the input format and require buffering.
+// entries. Current steps require buffering; conversion may change format.
 // No current operation accepts dependency references or secrets.
 type Descriptor struct {
 	ID                   string `json:"id"`
@@ -84,6 +88,9 @@ func Catalog() []Descriptor {
 		{ID: "identity", Buffering: true, PreservesFormat: true},
 		{ID: "require-nonempty", Buffering: true, PreservesFormat: true},
 		{ID: "limit-bytes", Buffering: true, PreservesFormat: true},
+		{ID: "json-map", Buffering: true, PreservesFormat: true},
+		{ID: "json-validate", Buffering: true, PreservesFormat: true},
+		{ID: "convert", Buffering: true},
 	}
 }
 func ValidID(id string) bool { return identifier.MatchString(id) }
@@ -105,7 +112,7 @@ func (d Definition) Validate() error {
 	if d.InputFormat != Bytes && d.InputFormat != Text && d.InputFormat != JSON {
 		return ErrDefinition
 	}
-	if d.OutputFormat != d.InputFormat {
+	if d.OutputFormat != Bytes && d.OutputFormat != Text && d.OutputFormat != JSON {
 		return ErrDefinition
 	}
 	l := d.Limits
@@ -118,23 +125,51 @@ func (d Definition) Validate() error {
 		return ErrDefinition
 	}
 	seen := map[string]bool{}
+	format := d.InputFormat
 	for _, step := range d.Steps {
 		if !ValidID(step.ID) || seen[step.ID] {
 			return ErrDefinition
 		}
 		seen[step.ID] = true
+		if step.When != nil && (format != JSON || !step.When.valid()) {
+			return ErrDefinition
+		}
 		switch step.Operation {
 		case "identity", "require-nonempty":
-			if step.LimitBytes != 0 {
+			if step.LimitBytes != 0 || step.Mapping != nil || step.Validation != nil || step.Conversion != nil {
 				return ErrDefinition
 			}
 		case "limit-bytes":
-			if step.LimitBytes < 1 || step.LimitBytes > MaxPayloadBytes {
+			if step.LimitBytes < 1 || step.LimitBytes > MaxPayloadBytes || step.Mapping != nil || step.Validation != nil || step.Conversion != nil {
 				return ErrDefinition
 			}
+		case "json-map":
+			if format != JSON || step.LimitBytes != 0 || !step.Mapping.valid() || step.Validation != nil || step.Conversion != nil {
+				return ErrDefinition
+			}
+		case "json-validate":
+			if format != JSON || step.LimitBytes != 0 || step.Mapping != nil || !step.Validation.valid() || step.Conversion != nil {
+				return ErrDefinition
+			}
+		case "convert":
+			if step.LimitBytes != 0 || step.Mapping != nil || step.Validation != nil {
+				return ErrDefinition
+			}
+			next, ok := step.Conversion.formats(format)
+			if !ok || step.When != nil && next != format {
+				return ErrDefinition
+			}
+			format = next
 		default:
 			return ErrDefinition
 		}
+	}
+	if format != d.OutputFormat {
+		return ErrDefinition
+	}
+	raw, err := json.Marshal(d)
+	if err != nil || len(raw) > MaxDefinitionBytes {
+		return ErrDefinition
 	}
 	return nil
 }
@@ -147,7 +182,7 @@ func Decode(raw []byte) (Definition, error) {
 		return d, ErrDefinition
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	if err := checkValue(dec, 0); err != nil {
+	if err := checkValue(dec, 0, false); err != nil {
 		return d, ErrDefinition
 	}
 	if _, err := dec.Token(); err != io.EOF {
@@ -162,17 +197,17 @@ func Decode(raw []byte) (Definition, error) {
 }
 func knownKey(s string) bool {
 	switch s {
-	case "apiVersion", "id", "name", "directions", "input_format", "output_format", "limits", "steps", "input_bytes", "intermediate_bytes", "output_bytes", "duration_millis", "operation", "limit_bytes":
+	case "apiVersion", "id", "name", "directions", "input_format", "output_format", "limits", "steps", "input_bytes", "intermediate_bytes", "output_bytes", "duration_millis", "operation", "limit_bytes", "mapping", "validation", "conversion", "when", "mode", "rules", "action", "from", "path", "value", "to", "required", "type", "min", "max", "min_length", "max_length", "enum", "operator", "encoding", "template", "escape":
 		return true
 	}
 	return false
 }
-func checkValue(dec *json.Decoder, depth int) error {
-	if depth > 8 {
+func checkValue(dec *json.Decoder, depth int, literal bool) error {
+	if depth > 12 && !literal || depth > MaxJSONDepth+12 {
 		return ErrDefinition
 	}
 	t, err := dec.Token()
-	if err != nil || t == nil {
+	if err != nil || t == nil && !literal {
 		return ErrDefinition
 	}
 	switch t {
@@ -181,11 +216,11 @@ func checkValue(dec *json.Decoder, depth int) error {
 		for dec.More() {
 			key, err := dec.Token()
 			k, ok := key.(string)
-			if err != nil || !ok || seen[k] || !knownKey(k) {
+			if err != nil || !ok || seen[k] || !literal && !knownKey(k) {
 				return ErrDefinition
 			}
 			seen[k] = true
-			if err = checkValue(dec, depth+1); err != nil {
+			if err = checkValue(dec, depth+1, literal || k == "value" || k == "enum" || k == "min" || k == "max"); err != nil {
 				return err
 			}
 		}
@@ -195,7 +230,7 @@ func checkValue(dec *json.Decoder, depth int) error {
 		}
 	case json.Delim('['):
 		for dec.More() {
-			if err := checkValue(dec, depth+1); err != nil {
+			if err := checkValue(dec, depth+1, literal); err != nil {
 				return err
 			}
 		}
@@ -208,11 +243,14 @@ func checkValue(dec *json.Decoder, depth int) error {
 }
 
 type Plan struct {
-	id         string
-	directions map[Direction]bool
-	format     Format
-	limits     Limits
-	steps      []Step
+	id           string
+	directions   map[Direction]bool
+	format       Format
+	outputFormat Format
+	advanced     bool
+	structured   bool
+	limits       Limits
+	steps        []Step
 }
 
 // Compile copies all caller-owned mutable data. A Plan can be shared by
@@ -225,11 +263,36 @@ func Compile(d Definition) (*Plan, error) {
 	for _, dir := range d.Directions {
 		dirs[dir] = true
 	}
-	return &Plan{id: d.ID, directions: dirs, format: d.InputFormat, limits: d.Limits, steps: append([]Step(nil), d.Steps...)}, nil
+	raw, err := json.Marshal(d)
+	if err != nil {
+		return nil, ErrDefinition
+	}
+	var detached Definition
+	if err = json.Unmarshal(raw, &detached); err != nil {
+		return nil, ErrDefinition
+	}
+	advanced, structured := false, false
+	format := d.InputFormat
+	for _, step := range detached.Steps {
+		if step.Mapping != nil || step.Validation != nil || step.When != nil {
+			advanced = true
+			structured = true
+		}
+		if step.Conversion != nil {
+			advanced = true
+			next, _ := step.Conversion.formats(format)
+			if format == JSON || next == JSON {
+				structured = true
+			}
+			format = next
+		}
+	}
+	return &Plan{id: d.ID, directions: dirs, format: d.InputFormat, outputFormat: d.OutputFormat, limits: d.Limits, steps: detached.Steps, advanced: advanced, structured: structured}, nil
 }
 func (p *Plan) ID() string              { return p.id }
 func (p *Plan) Allows(d Direction) bool { return p != nil && p.directions[d] }
 func (p *Plan) Format() Format          { return p.format }
+func (p *Plan) OutputFormat() Format    { return p.outputFormat }
 func (p *Plan) Duration() time.Duration {
 	return time.Duration(p.limits.DurationMillis) * time.Millisecond
 }

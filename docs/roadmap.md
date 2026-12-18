@@ -49,3 +49,5 @@ Stage 5J–5L: [HTTP streaming, resource limits, timeouts and cancellation](stag
 Stage 5M–5O: [revision-scoped HTTP activity, typed management console and acceptance gates](stage-5-console.md). Stage 5 implementation is complete; final CI and actual LXC acceptance remain verification gates before deployment.
 
 Stage 6A–6C: [pipeline contracts, schema-12 registry and bounded execution engine](stage-6-foundation.md). No new data-plane capability is enabled. Stage 6D–6F adds mapping and validation; 6G–6I HTTP and direct processing; 6J–6L cryptographic foundation; 6M–6O crypto integration and management contracts; 6P–6R console and acceptance.
+
+Stage 6D–6F: [structured mapping, validation, conditional steps, content conversion](stage-6-mapping.md) on schema 12. The internal library is available for testing; production pipeline traffic and direct processing remain 6G–6I.
