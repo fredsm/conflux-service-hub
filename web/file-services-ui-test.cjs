@@ -1,0 +1,28 @@
+// File-service metadata is serialized without granting runtime access.
+const assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
+const ctx=vm.createContext({TextEncoder,React:{createElement(){},useState(){},useEffect(){},useRef(){}},ReactDOM:{createRoot(){return {render(){}}}},document:{getElementById(){}}});
+for(const f of ["connectivity.js","file-services.js","app.js"])vm.runInContext(fs.readFileSync(path.join(__dirname,"../internal/management/web",f),"utf8"),ctx);
+const {fileDraftFields,fileDraftDefinition,fileShareFields,fileShareConfig,fileSSHEnrollment,filePath}=vm.runInContext("({fileDraftFields,fileDraftDefinition,fileShareFields,fileShareConfig,fileSSHEnrollment,filePath})",ctx);
+const plain=x=>JSON.parse(JSON.stringify(x));
+const values=fields=>Object.fromEntries(fields.map(f=>[f.name,f.value??""]));
+const registry={items:[{definition:{id:"files",name:"Files",kind:"storage",storage:{writable:true}}},{definition:{id:"share",name:"Share",kind:"file-share"}}]};
+const s={storage_id:"files",prefix:"regional maps",writable:true,quota:{max_bytes:1000,max_files:10,max_pending_bytes:500,max_client_bytes:100},grants:[{client_id:"watch",prefix:"subfolder",effect:"allow",operations:["read","create"]},{client_id:"watch",prefix:"private",effect:"deny",operations:["read"]}]};
+const sv=values(fileShareFields(s,registry));assert.deepEqual(plain(fileShareConfig(sv)),s);
+assert.throws(()=>fileShareConfig({...sv,file_prefix:"../escape"}));
+assert.throws(()=>fileShareConfig({...sv,file_writable:false}));
+assert.throws(()=>fileShareConfig({...sv,file_max_pending_bytes:1001}));
+assert.throws(()=>fileShareConfig({...sv,file_grants:[s.grants[0],s.grants[0]]}));
+assert.deepEqual(plain(fileShareConfig({...sv,file_writable:false,file_grants:[s.grants[1]]})).quota,{max_bytes:0,max_files:0,max_pending_bytes:0,max_client_bytes:0});
+for(const p of ["a/.conflux-staging/b","a/%2e","a//b","a/..","a\\b","a/ x","a/x.","a/\u202e"])assert.throws(()=>filePath(p));
+assert.equal(filePath("a/日本 maps"),"a/日本 maps");
+let v={...values(fileDraftFields({type:"sftp",settings:{share_id:"share",operations:["read","create"],bind:"127.0.0.1:2222",host_key_ref:"vault://host",host_key_version:3}},registry.items,true)),type:"sftp"};
+let d=plain(fileDraftDefinition(v));assert.deepEqual(d.resourceRefs,["share"]);assert.deepEqual(d.secretRefs,["vault://host"]);assert.equal(d.settings.host_key_version,3);assert.equal(d.settings.resume_retention_seconds,0);assert.deepEqual(d.settings.operations,["read","create"]);
+assert.throws(()=>fileDraftDefinition({...v,file_host_key_ref:"secret"}));assert.throws(()=>fileDraftDefinition({...v,file_bind:"127.0.0.1:22"}));assert.throws(()=>fileDraftDefinition({...v,file_idle_seconds:61,file_max_duration_seconds:60}));
+assert.throws(()=>fileDraftDefinition({...v,file_max_file_bytes:""}));assert.throws(()=>fileDraftDefinition({...v,file_op_copy:true}));
+d=plain(fileDraftDefinition({...v,type:"file-service",file_resume_retention_seconds:3600}));assert.deepEqual(d.secretRefs,[]);assert.ok(!("bind" in d.settings));assert.equal(d.settings.resume_retention_seconds,3600);
+assert.equal(fileDraftDefinition({...v,type:"webdav",file_resume_retention_seconds:3600}).settings.resume_retention_seconds,0);
+assert.equal(fileDraftDefinition({...v,type:"file-service",file_op_create:false,file_resume_retention_seconds:3600}).settings.resume_retention_seconds,0);
+const enrollment={label:"Watch",public_key:"ssh-ed25519 AAAA fixture",fluxes:"sftp-files, other",read:true,write:true,days:30};
+assert.deepEqual(plain(fileSSHEnrollment(enrollment)).scopes,[{resource:"flux:sftp-files",action:"read"},{resource:"flux:sftp-files",action:"write"},{resource:"flux:other",action:"read"},{resource:"flux:other",action:"write"}]);
+assert.throws(()=>fileSSHEnrollment({...enrollment,public_key:"-----BEGIN OPENSSH PRIVATE KEY-----"}));assert.throws(()=>fileSSHEnrollment({...enrollment,read:false,write:false}));
+console.log("File share grants, quotas, paths, protocol settings and SSH scope serialization passed.");

@@ -95,3 +95,8 @@ Stage 7P–7R adds [shared read-scoped storage, admitted-path fencing and bounde
 Stage 8A–8C adds [shared file-service contracts, typed file shares and schema 15](docs/stage-8-foundation.md). HTTPS File Service, SFTP and WebDAV are configuration-only; no file-service runtime, listing or write access is enabled. Existing CDN delivery remains read-only.
 
 Stage 8D–8F adds [secure directory scopes, controlled mutations and anonymous atomic writes](docs/stage-8-storage-engine.md) on schema 15. File service protocols remain unavailable until their respective implementation phases; the CDN reader remains read-only.
+
+
+Stage 8G–8I implements the [shared transfer manager and durable quota/recovery engine](docs/stage-8-transfer-manager.md). Stage 8J–8L enables [HTTPS file services](docs/stage-8-https.md), 8M–8O [SFTP](docs/stage-8-sftp.md), and 8P–8R [bounded WebDAV](docs/stage-8-webdav.md). Stage 8S–8U adds [CDN publication coherence and diagnostics](docs/stage-8-coherence.md).
+
+Stage 8V–8X completes the [typed File Services console and deployment acceptance checklist](docs/stage-8-console.md) on schema **15**. File services require explicit deployment opt-in and approved roots; the existing CDN remains read-only. Both CI workflows and actual LXC acceptance are separate verification gates.

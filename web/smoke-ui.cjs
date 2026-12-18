@@ -11,14 +11,14 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
  try {
   const page = await browser.newPage({viewport:{width:1250,height:850}});
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
-  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,cdnDraft=null,cdnActive=null,purges=0,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[];
+  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,cdnDraft=null,cdnActive=null,purges=0,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[],fileDraft=null,sshKeys=[];
   const registry=new Map([
    ["draft-root",{revision:1,definition:{id:"draft-root",name:"Unapproved root",kind:"storage",storage:{root:"/srv/draft",backend:"local"}}}],
    ["private-trust",{revision:1,definition:{id:"private-trust",name:"Private trust",kind:"trust",trust:{mode:"custom",authorities:[{ref:"vault://ca",version:1}]}}}],
    ["edge-cert",{revision:1,definition:{id:"edge-cert",name:"Edge certificate",kind:"certificate-profile",certificate:{material:{ref:"vault://pair",version:1},trust_profile_id:"private-trust",usage:"server",names:["maps.home"]}}}]
   ]);
   let updateChecks=0,updateJob={},pipelineDraft=null,pipelinePublished=null;
-  const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:true},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true}];
+  const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:true},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true},{id:"file-service",name:"HTTPS File Service",available:true},{id:"sftp",name:"SFTP",available:true},{id:"webdav",name:"WebDAV",available:true}];
   const session={id:"mock-session",expires_at:Math.floor(Date.now()/1000)+3600};
   await page.route("https://conflux.test/**",async route=>{
    const u=new URL(route.request().url()),method=route.request().method();
@@ -44,7 +44,12 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/pipelines/smoke-hash/revisions/1/consumers")return respond({items:[],possibly_truncated:false});
    if(p==="/fluxes")return respond([httpActive,cdnActive].filter(Boolean));
    if(p==="/events")return respond([]);
-   if(p==="/flux-drafts")return respond({items:[draft,httpDraft,cdnDraft].filter(Boolean),next_cursor:""});
+   if(p==="/flux-drafts")return respond({items:[draft,httpDraft,cdnDraft,fileDraft].filter(Boolean),next_cursor:""});
+   if(p==="/flux-drafts/ui-sftp"&&method==="PUT"){const b=route.request().postDataJSON(),d=b.definition;assert.equal(d.type,"sftp");assert.deepEqual(d.resourceRefs,["ui-share"]);assert.deepEqual(d.secretRefs,["vault://host"]);assert.equal(d.settings.host_key_version,1);assert.ok(!d.requestPipeline);fileDraft={definition:d,base_revision:0,token:"s".repeat(64)};return respond(fileDraft)}
+   if(p==="/file-services/status")return respond({runtime:{enabled:true,active_operations:0,active_limit:64,protocols:[{protocol:"sftp",uploads_committed:1}]},ledger:{pending_uploads:0,dirty_shares:0}});
+   if(p==="/connectivity/ui-share/file-status")return respond({code:"ready",share_revision:1,storage_revision:1,initialized:true,limits:{max_bytes:1000,max_files:10,max_pending_bytes:500},committed_bytes:10,committed_files:1,pending_bytes:0,pending_files:0});
+   if(p==="/clients/watch/ssh-keys"){if(method==="GET")return respond({items:sshKeys});const b=route.request().postDataJSON();assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(b.scopes,[{resource:"flux:ui-sftp",action:"read"}]);sshKeys=[{...b,fingerprint:"c".repeat(64),expires_at:Math.floor(Date.now()/1000)+3600}];return respond(sshKeys[0],201)}
+   if(p.startsWith("/clients/watch/ssh-keys/")&&method==="DELETE"){sshKeys=sshKeys.map(x=>({...x,revoked_at:Math.floor(Date.now()/1000)}));return route.fulfill({status:204})}
    if(p==="/flux-drafts/test-draft"&&method==="PUT"){
     assert.equal(route.request().headers()["x-csrf-token"],"mock");
     const body=route.request().postDataJSON();assert.equal(body.definition.id,"test-draft");assert.equal(body.base_revision,0);
@@ -78,7 +83,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p.endsWith("/tls-status"))return respond({revision:1,valid:true,code:"valid",certificate:{sha256:"a".repeat(64),not_before:Math.floor(Date.now()/1000)-10,not_after:Math.floor(Date.now()/1000)+86400,chain_length:1}});
    if(p.endsWith("/transport-status"))return respond({revision:1,valid:true,network_tested:false,code:"configuration_valid",checked_at:new Date().toISOString()});
    if(p.startsWith("/connectivity/")&&method==="PUT"){
-    assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON(),id=p.split("/")[2],old=registry.get(id);assert.equal(b.definition.id,id);assert.equal(b.expected_revision,old?.revision||0);if(id==="routing")assert.deepEqual(b.definition.upstream.allowed_cidrs,["192.168.20.15/32"]);if(id==="ui-cache")assert.deepEqual(b.definition.cache_policy,{mode:"disk",max_bytes:67108864,max_object_bytes:16777216,default_ttl_seconds:60,max_ttl_seconds:3600,cache_ranges:true,segment_bytes:1048576});if(id==="ui-maps")assert.deepEqual(b.definition.storage,{root:"/srv/conflux/maps",backend:"local",writable:false});if(id==="maps-edge"&&!old)assert.equal(b.definition.listener.enabled,false);const rec={definition:b.definition,revision:(old?.revision||0)+1};registry.set(id,rec);return respond(rec)
+    assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON(),id=p.split("/")[2],old=registry.get(id);assert.equal(b.definition.id,id);assert.equal(b.expected_revision,old?.revision||0);if(id==="ui-share"){assert.equal(b.definition.file_share.storage_id,"ui-maps");assert.deepEqual(b.definition.file_share.grants,[{client_id:"watch",prefix:"",effect:"allow",operations:["read","stat","list"]}])}if(id==="routing")assert.deepEqual(b.definition.upstream.allowed_cidrs,["192.168.20.15/32"]);if(id==="ui-cache")assert.deepEqual(b.definition.cache_policy,{mode:"disk",max_bytes:67108864,max_object_bytes:16777216,default_ttl_seconds:60,max_ttl_seconds:3600,cache_ranges:true,segment_bytes:1048576});if(id==="ui-maps")assert.deepEqual(b.definition.storage,{root:"/srv/conflux/maps",backend:"local",writable:false});if(id==="maps-edge"&&!old)assert.equal(b.definition.listener.enabled,false);const rec={definition:b.definition,revision:(old?.revision||0)+1};registry.set(id,rec);return respond(rec)
    }
    if(p==="/vault"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();if(b.type==="encryption-key"){assert.equal(b.value,Buffer.alloc(32,7).toString("base64"));cryptoRecord={id:b.id,name:b.name,type:b.type,version:1,revision:1,enabled:true};return respond(cryptoRecord,201)}assert.equal(b.type,"tls-keypair");assert.equal(b.value.private_key_pem,"fixture private key");assert.equal(b.value.certificate_pem,"fixture chain");importedPair=true;return respond({id:b.id,version:1},201)}
    if(p==="/clients")return respond({items:[{id:"watch",name:"Watch",enabled:true}],next_cursor:""});
@@ -141,7 +146,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   const mapsRow=page.getByRole("row").filter({hasText:"UI maps"});
   await mapsRow.getByRole("button",{name:"Check storage",exact:true}).click();
   await page.getByRole("dialog",{name:"Storage status · ui-maps"}).waitFor();
-  await page.getByText("Not enabled in Stage 7",{exact:true}).waitFor();
+  await page.getByText("Separate file-share and deployment approval required",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Close",exact:true}).click();
   await page.getByRole("button",{name:"New cache policy",exact:true}).click();
   await page.getByLabel("Cache policy ID",{exact:true}).fill("ui-cache");
@@ -314,6 +319,39 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByLabel("Flux ID",{exact:true}).fill("processor");
   await page.getByRole("button",{name:"Save",exact:true}).click();
   await page.getByRole("cell",{name:"encrypt",exact:true}).waitFor();
+  // Stage 8: typed share, protocol draft and public-key enrollment.
+  await page.getByRole("button",{name:"File services",exact:true}).click();
+  await page.getByRole("heading",{name:"Transfer runtime",exact:true}).waitFor();
+  await page.getByRole("button",{name:"New file share",exact:true}).click();
+  await page.getByLabel("File share ID",{exact:true}).fill("ui-share");
+  await page.getByLabel("Name",{exact:true}).fill("UI share");
+  await page.getByLabel("Storage root",{exact:true}).selectOption("ui-maps");
+  await page.getByRole("button",{name:"Add grant",exact:true}).click();
+  await page.getByLabel("Grant 1 client ID",{exact:true}).fill("watch");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByText("UI share",{exact:true}).waitFor();
+  await page.getByRole("row").filter({hasText:"UI share"}).getByRole("button",{name:"Status",exact:true}).click();
+  await page.getByText("Ledger initialized",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("button",{name:"New SFTP draft",exact:true}).click();
+  await page.getByLabel("Flux ID",{exact:true}).fill("ui-sftp");
+  await page.getByLabel("Name",{exact:true}).fill("UI SFTP");
+  await page.getByLabel("File share",{exact:true}).selectOption("ui-share");
+  await page.getByLabel("Vault SSH host key reference",{exact:true}).fill("vault://host");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  assert.equal(fileDraft.definition.id,"ui-sftp");
+  await page.getByRole("button",{name:"Clients",exact:true}).click();
+  await page.getByRole("button",{name:"SSH keys",exact:true}).click();
+  await page.getByRole("button",{name:"Enroll SSH key",exact:true}).click();
+  await page.getByLabel("Label",{exact:true}).fill("Watch SSH");
+  await page.getByLabel("Ed25519 public key",{exact:true}).fill("ssh-ed25519 AAAA fixture");
+  await page.getByLabel("SFTP Flux IDs (comma-separated)",{exact:true}).fill("ui-sftp");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByRole("cell",{name:"Watch SSH",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Revoke",exact:true}).click();
+  await page.getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.getByText("Revoked",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Overview",exact:true}).click();
   if(process.env.UI_SCREENSHOT)await page.screenshot({path:process.env.UI_SCREENSHOT});
   await page.getByRole("button",{name:"Sign out",exact:true}).click();
@@ -326,6 +364,11 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByText("Maps edge",{exact:true}).waitFor();
   assert.equal(await page.getByRole("button",{name:"New listener",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"Disable",exact:true}).count(),0);
+  await page.getByRole("button",{name:"File services",exact:true}).click();
+  await page.getByText("UI share",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"New file share",exact:true}).count(),0);
+  assert.equal(await page.getByRole("button",{name:"Check inventory",exact:true}).count(),0);
+  assert.equal(await page.getByRole("button",{name:"New SFTP draft",exact:true}).count(),1);
   await page.getByRole("button",{name:"Sign out",exact:true}).click();
   await page.getByRole("heading",{name:"Sign in",exact:true}).waitFor();
   role="security-administrator";
@@ -345,6 +388,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   assert.equal(await page.getByRole("button",{name:"Vault",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"Update Manager",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"Listeners",exact:true}).count(),0);
+  assert.equal(await page.getByRole("button",{name:"File services",exact:true}).count(),0);
   await page.getByRole("button",{name:"Fluxes",exact:true}).click();
   assert.equal(await page.getByRole("button",{name:"New draft",exact:true}).count(),0);
   await page.getByRole("row").filter({hasText:"Map CDN"}).getByRole("button",{name:"HTTP activity",exact:true}).click();

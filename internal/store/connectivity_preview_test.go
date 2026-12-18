@@ -35,6 +35,12 @@ func TestRoutePreviewAndOfflineUpstreamStatus(t *testing.T){
 	preview("other.home","/maps/tile","POST","wild",false)
 	if r:=preview("maps.home","/internal/ready","GET","",false);r.Code!="reserved_path"||r.Matched{t.Fatal(r)}
 	if _,err=s.PreviewRoute(ctx,RoutePreviewRequest{ListenerID:"edge",Host:"maps.home",Path:"/maps%2ftile",Method:"GET"});err==nil{t.Fatal("ambiguous preview path")}
+	put(connectivity.Definition{ID:"dav",Name:"DAV",Kind:connectivity.RouteKind,Configuration:connectivity.Configuration{Route:&connectivity.Route{ListenerID:"edge",Host:"maps.home",PathPrefix:"/dav",FluxID:"dav-files",Action:"webdav"}}})
+	for _,tc:=range []struct{method,action string}{{"PROPFIND","read"},{"MKCOL","write"},{"MOVE","write"}}{
+		r:=preview("maps.home","/dav/interior space",tc.method,"dav",true)
+		if r.RequiredScope==nil||r.RequiredScope.Action!=tc.action||r.RequiredScope.Resource!="flux:dav-files"{t.Fatal(r)}
+	}
+	if r:=preview("maps.home","/dav","PATCH","dav",false);r.RequiredScope!=nil{t.Fatal(r)}
 	protected:=[]netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:9445")}
 	up:=func(id,origin string,cidrs []string,loop bool){put(connectivity.Definition{ID:id,Name:id,Kind:connectivity.UpstreamKind,Configuration:connectivity.Configuration{Upstream:&connectivity.Upstream{Origin:origin,AllowPlainHTTP:true,AllowedCIDRs:cidrs,AllowLoopback:loop}}})}
 	up("missing-cidrs","http://origin.invalid",nil,false)

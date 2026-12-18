@@ -87,3 +87,6 @@ Stage 8M–8O: [SFTP public-key authentication, Vault host identity and bounded 
 Stage 8P–8R: [bounded WebDAV discovery, shared atomic transfers and directory operations](stage-8-webdav.md) on schema 15. Full DAV locking, recursive mutations, COPY and dead properties are not advertised; cross-protocol coordination is required before enabling them. 8S–8U addresses CDN coherence, security and observability.
 
 Stage 8S–8U: [shared publication cache fences, transactional scope checks, recovery and redacted diagnostics](stage-8-coherence.md) on schema 15. Full typed console and native deployment acceptance follow in 8V–8X.
+
+
+Stage 8V–8X: [typed File Services console, SSH key management, quota/transfer diagnostics and native acceptance checklist](stage-8-console.md) on schema 15. Stage 8 implementation is complete pending both CI workflows and target LXC acceptance. File services remain deployment opt-in; Stage 7 CDN remains read-only.
