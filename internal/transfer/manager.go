@@ -5,6 +5,9 @@ package transfer
 import (
 	"context"
 	"crypto/rand"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/json"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -60,12 +63,14 @@ type Manager struct{
 	done chan struct{}
 	closeErr error
 	now func()time.Time
+	cursorKey [32]byte
 }
 
 func New(ctx context.Context,db *store.Store,service *storage.Service,spoolPath string)(*Manager,error){
 	abs,e:=filepath.Abs(spoolPath);if e!=nil||db==nil||service==nil||!service.ProtectsTransferSpool(filepath.ToSlash(abs)){return nil,storage.ErrDenied}
 	disk,e:=openSpool(abs);if e!=nil{return nil,e}
 	m:=&Manager{db:db,storage:service,spool:disk,active:map[string]string{},perFlux:map[string]int{},done:make(chan struct{}),now:time.Now}
+	if _,e=rand.Read(m.cursorKey[:]);e!=nil{disk.close();return nil,storage.ErrUnavailable}
 	if e=m.recover(ctx);e!=nil{disk.close();return nil,e}
 	return m,nil
 }
@@ -109,7 +114,9 @@ func(m *Manager) scope(a Admission,p store.FileTransferPlan,identity string,rese
 	guard:=func(ctx context.Context,op storage.FileOperation)error{_,e:=m.admit(ctx,a,op);if errors.Is(e,store.ErrDenied)||errors.Is(e,store.ErrNotFound){return storage.ErrDenied};return e}
 	if reserve==nil{reserve=func(context.Context,storage.ReservationRequest)(func(storage.MutationOutcome)error,error){return nil,storage.ErrDenied}}
 	if identity!=""{return m.storage.PrepareFilesPinned(p.Storage,p.Share,guard,reserve,identity)}
-	return m.storage.PrepareFiles(p.Storage,p.Share,guard,reserve)
+	encoded,e:=json.Marshal(a.Actor);if e!=nil{return nil,storage.ErrUnavailable}
+	mac:=hmac.New(sha256.New,m.cursorKey[:]);mac.Write(encoded)
+	return m.storage.PrepareFilesWithCursor(p.Storage,p.Share,guard,reserve,mac.Sum(nil))
 }
 
 func(m *Manager) capacity(ctx context.Context,p store.FileTransferPlan,expected string)(storage.Accounting,store.FileCapacity,error){

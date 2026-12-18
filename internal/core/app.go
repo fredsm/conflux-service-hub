@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/cdncache"
@@ -19,6 +21,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/storage"
 	"github.com/fredsm/conflux-service-hub/internal/store"
+	"github.com/fredsm/conflux-service-hub/internal/transfer"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
 )
 
@@ -30,6 +33,9 @@ type App struct {
 	Plane        *dataplane.Manager
 	Processing   *processing.Engine
 	CheckStorage func(context.Context, string) (storage.Status, error)
+	Transfers *transfer.Manager
+	stopTransfers context.CancelFunc
+	transferDone chan struct{}
 }
 
 func Open(ctx context.Context, databasePath string) (*App, error) {
@@ -47,6 +53,13 @@ func OpenWithVaultAndProtected(ctx context.Context, databasePath, keyDir string,
 // OpenWithStorageRoots accepts only deployment-provisioned exact roots.
 // Managed resource registration cannot grant filesystem access.
 func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, protected []netip.AddrPort, approved, extraProtected []string) (*App, error) {
+	return OpenWithFileServices(ctx,databasePath,keyDir,protected,approved,extraProtected,false,nil)
+}
+
+// OpenWithFileServices is a deployment-only opt-in. Existing read-only
+// constructors and services do not acquire a spool or write capability.
+func OpenWithFileServices(ctx context.Context,databasePath,keyDir string,protected []netip.AddrPort,approved,extraProtected []string,enabled bool,writable []string)(*App,error){
+	if !enabled&&len(writable)>0{return nil,storage.ErrDenied}
 	approved = append([]string(nil), approved...)
 	excluded := append([]string(nil), extraProtected...)
 	for _, p := range []string{filepath.Dir(databasePath), keyDir} {
@@ -56,7 +69,7 @@ func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, prot
 		}
 		excluded = append(excluded, absolute)
 	}
-	storageService, err := storage.NewService(approved, excluded)
+	storageService, err := storage.NewServiceWithWritableRoots(approved,writable,excluded)
 	if err != nil {
 		return nil, err
 	}
@@ -201,6 +214,40 @@ func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, prot
 		return storageService.Probe(ctx, storage.Resource{ID: id, Revision: rec.Revision, Definition: *rec.Definition.Storage}), nil
 	}
 	a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane, Processing: engine, CheckStorage: checkStorage}
+	if enabled {
+		if len(approved)==0{_ = a.Close();return nil,storage.ErrDenied}
+		tr,e:=transfer.New(ctx,s,storageService,filepath.Join(filepath.Dir(databasePath),"file-transfers"))
+		if e!=nil{_ = a.Close();return nil,e}
+		a.Transfers=tr
+		e=l.RegisterFile(func(ctx context.Context,d flux.Definition)(runtime.FilePins,error){
+			settings,e:=flux.FileSettingsFor(d);if e!=nil{return runtime.FilePins{},e}
+			if slices.Contains(settings.Operations,connectivity.FileCopy){return runtime.FilePins{},storage.ErrUnsupported}
+			pins,e:=s.ValidateFileConfiguration(ctx,d);if e!=nil{return runtime.FilePins{},e}
+			root,e:=s.Connectivity(ctx,pins.StorageID);if e!=nil{return runtime.FilePins{},e}
+			share,e:=s.Connectivity(ctx,pins.ShareID);if e!=nil{return runtime.FilePins{},e}
+			if root.Revision!=pins.StorageRevision||share.Revision!=pins.ShareRevision||root.Definition.Storage==nil||share.Definition.FileShare==nil{return runtime.FilePins{},storage.ErrConflict}
+			e=storageService.ValidateFilePreparation(storage.Resource{ID:root.Definition.ID,Revision:root.Revision,Definition:*root.Definition.Storage},storage.ShareResource{ID:share.Definition.ID,Revision:share.Revision,Definition:*share.Definition.FileShare})
+			if e!=nil{return runtime.FilePins{},e}
+			return runtime.FilePins{ShareID:pins.ShareID,ShareRevision:pins.ShareRevision,StorageID:pins.StorageID,StorageRevision:pins.StorageRevision},nil
+		},func(d flux.Definition,p runtime.PreparedFile)(runtime.Instance,error){return httpflux.NewFileService(d.ID,p,tr)})
+		if e!=nil{_ = a.Close();return nil,e}
+		s.EnableHTTPSFileServices()
+		sweepCtx,stop:=context.WithCancel(context.Background())
+		a.stopTransfers=stop;a.transferDone=make(chan struct{})
+		go func(){
+			defer close(a.transferDone)
+			ticker:=time.NewTicker(time.Minute);defer ticker.Stop()
+			for{
+				select{
+				case <-sweepCtx.Done():return
+				case <-ticker.C:
+					call,cancel:=context.WithTimeout(sweepCtx,30*time.Second)
+					e:=tr.Sweep(call);cancel()
+					if e!=nil&&sweepCtx.Err()==nil{slog.Warn("file transfer cleanup requires attention")}
+				}
+			}
+		}()
+	}
 	if err := m.Restore(ctx); err != nil {
 		_ = a.Close()
 		return nil, err
@@ -219,5 +266,8 @@ func (a *App) Health(ctx context.Context) error {
 func (a *App) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return errors.Join(a.Plane.Close(ctx), a.Orchestrator.Close(ctx), a.Store.Close())
+	if a.stopTransfers!=nil{a.stopTransfers();<-a.transferDone}
+	result:=errors.Join(a.Plane.Close(ctx),a.Orchestrator.Close(ctx))
+	if a.Transfers!=nil{result=errors.Join(result,a.Transfers.Close(ctx))}
+	return errors.Join(result,a.Store.Close())
 }

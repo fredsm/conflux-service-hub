@@ -263,8 +263,16 @@ func (h *HumanAuth) draftValidate(w http.ResponseWriter, r *http.Request) {
 	if flux.IsFileServiceType(d.Definition.Type) {
 		p, err := h.db.ValidateFileConfiguration(r.Context(), d.Definition)
 		code := "invalid_flux_definition"
-		if err == nil { code = "capability_unavailable" }
-		writeJSON(w, map[string]any{"valid": false, "configuration_valid": err == nil, "activatable": false, "code": code, "storage_tested": false, "network_tested": false, "share_revision": p.ShareRevision, "storage_revision": p.StorageRevision})
+		available:=false
+		if err==nil {
+			code="capability_unavailable"
+			if d.Definition.Type==flux.FileServiceType {
+				candidate:=d.Definition;candidate.Enabled=true
+				available=h.orchestrator.ValidateManaged(r.Context(),candidate)==nil
+				if available{code="configuration_valid"}
+			}
+		}
+		writeJSON(w, map[string]any{"valid": available, "configuration_valid": err == nil, "activatable": available, "code": code, "storage_tested": false, "network_tested": false, "share_revision": p.ShareRevision, "storage_revision": p.StorageRevision})
 		return
 	}
 	if d.Definition.Type == flux.CDNType {

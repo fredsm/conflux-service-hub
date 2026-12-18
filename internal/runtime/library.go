@@ -32,6 +32,8 @@ type Library struct {
 	directFactories  map[string]DirectFactory
 	cdnResolver      CDNResolver
 	cdnFactory       CDNFactory
+	fileResolver FileResolver
+	fileFactory FileFactory
 }
 
 func NewLibrary() *Library {
@@ -84,7 +86,11 @@ func (l *Library) PrepareContext(ctx context.Context, d flux.Definition) (Instan
 		return nil, fmt.Errorf("runtime not implemented: %s", d.Runtime)
 	}
 	if flux.IsFileServiceType(d.Type) {
-		return nil, fmt.Errorf("capability unavailable: %s", d.Type)
+		if d.Type!=flux.FileServiceType{return nil,fmt.Errorf("capability unavailable: %s",d.Type)}
+		l.mu.RLock();factory:=l.fileFactory;l.mu.RUnlock()
+		if factory==nil{return nil,fmt.Errorf("capability unavailable: %s",d.Type)}
+		p,err:=l.PrepareFile(ctx,d);if err!=nil{return nil,err}
+		i,err:=factory(d,p);if i==nil&&err==nil{return nil,fmt.Errorf("factory returned nil")};return i,err
 	}
 	if flux.IsHTTPType(d.Type) {
 		l.mu.RLock()

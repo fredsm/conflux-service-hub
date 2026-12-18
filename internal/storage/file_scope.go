@@ -45,17 +45,17 @@ type fileScope struct {
 // from operator root approval and the registry writable flag; neither grants
 // writes alone. Stage 8D–8F intentionally does not wire any client adapter.
 func (s *Service) PrepareFiles(resource Resource, share ShareResource, authorize FileAuthorizer, reserve FileReservation) (FileScope, error) {
-	return s.prepareFiles(resource,share,authorize,reserve,"")
+	return s.prepareFiles(resource,share,authorize,reserve,"",nil)
 }
 
 // PrepareFilesPinned additionally requires the measured physical share identity
 // for a durable transfer. Every acquisition checks that same identity.
 func (s *Service) PrepareFilesPinned(resource Resource,share ShareResource,authorize FileAuthorizer,reserve FileReservation,expectedIdentity string)(FileScope,error) {
 	if expectedIdentity=="" {return nil,ErrDenied}
-	return s.prepareFiles(resource,share,authorize,reserve,expectedIdentity)
+	return s.prepareFiles(resource,share,authorize,reserve,expectedIdentity,nil)
 }
 
-func (s *Service) prepareFiles(resource Resource, share ShareResource, authorize FileAuthorizer, reserve FileReservation, expectedIdentity string) (FileScope, error) {
+func (s *Service) prepareFiles(resource Resource, share ShareResource, authorize FileAuthorizer, reserve FileReservation, expectedIdentity string, stableKey []byte) (FileScope, error) {
 	d := share.Definition
 	if s == nil || authorize == nil || !connectivity.ValidID(resource.ID) || resource.Revision < 1 ||
 		!connectivity.ValidID(share.ID) || share.Revision < 1 || !d.Valid() || d.StorageID != resource.ID {
@@ -66,7 +66,7 @@ func (s *Service) prepareFiles(resource Resource, share ShareResource, authorize
 		return nil, ErrDenied
 	}
 	var key [32]byte
-	if _, err := rand.Read(key[:]); err != nil { return nil, ErrUnavailable }
+	if stableKey!=nil {if len(stableKey)!=len(key){return nil,ErrDenied};copy(key[:],stableKey)} else if _, err := rand.Read(key[:]); err != nil { return nil, ErrUnavailable }
 	block, err := aes.NewCipher(key[:])
 	clear(key[:])
 	if err != nil { return nil, ErrUnavailable }
@@ -105,4 +105,11 @@ func (s *Service) releaseFile(id string, writer bool) {
 	(*active)--
 	counts[id]--
 	if counts[id] == 0 { delete(counts,id) }
+}
+
+// PrepareFilesWithCursor allows the trusted manager to derive a stable cursor
+// key for one exact principal and revision tuple across requests.
+func(s *Service) PrepareFilesWithCursor(r Resource,sh ShareResource,authorize FileAuthorizer,reserve FileReservation,key []byte)(FileScope,error){
+	if len(key)!=32{return nil,ErrDenied}
+	return s.prepareFiles(r,sh,authorize,reserve,"",key)
 }

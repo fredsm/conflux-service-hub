@@ -59,3 +59,7 @@ func (s *Store) ValidateFileConfiguration(ctx context.Context, d flux.Definition
 	if err != nil { return FileConfiguration{}, err }
 	return p, tx.Commit()
 }
+
+// EnableHTTPSFileServices is called by core only after installing the shared
+// transfer manager and typed runtime factory. No management endpoint can set it.
+func(s *Store) EnableHTTPSFileServices(){s.httpsFiles.Store(true)}

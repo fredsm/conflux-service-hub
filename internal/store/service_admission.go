@@ -114,6 +114,9 @@ type ServiceAdmission struct {
 	Principal security.Principal
 	FluxRevision uint64
 	Code string
+	CredentialKind string `json:"-"`
+	CredentialID string `json:"-"`
+	FileService bool `json:"-"`
 }
 
 // AdmitService binds routing, live listener/TLS state, client authorization,
@@ -155,7 +158,20 @@ func(v *Vault) AdmitService(ctx context.Context,id,generation,host,path,method s
 		if err==nil{
 			var d flux.Definition
 			if json.Unmarshal(raw,&d)!=nil||d.Validate()!=nil||d.ID!=route.FluxID||revision==0{return out,connectivity.ErrInvalid}
-			if d.Enabled{out=ServiceAdmission{Route:route,Principal:p,FluxRevision:revision,Code:"allowed"}}
+			if d.Enabled{
+				out=ServiceAdmission{Route:route,Principal:p,FluxRevision:revision,Code:"allowed"}
+				if d.Type==flux.FileServiceType{
+					// Credential identity is resolved in the same admission transaction.
+					out.FileService=true
+					if l.ClientTrustProfileID!=""{
+						fp:=sha256.Sum256(state.PeerCertificates[0].Raw)
+						out.CredentialKind="mtls";out.CredentialID=hex.EncodeToString(fp[:])
+					}else{
+						out.CredentialKind="bearer"
+						if err=tx.QueryRowContext(ctx,"SELECT id FROM client_credentials WHERE token_hash=? AND client_id=?",hash,p.ID).Scan(&out.CredentialID);err!=nil{return ServiceAdmission{Code:"unavailable"},err}
+					}
+				}
+			}
 		}
 	}
 	if err=tx.Commit();err!=nil{return ServiceAdmission{Code:"unavailable"},err}

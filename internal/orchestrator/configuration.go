@@ -43,7 +43,7 @@ func (m *Manager) validate(ctx context.Context, d flux.Definition) error {
 	}
 	// A typed disabled HTTP Flux acquires no runtime capabilities. Permit
 	// stopping it even if a grant has been revoked; re-enable revalidates.
-	if _, err := flux.HTTPSettingsFor(d); d.Enabled || err != nil && !flux.IsDirectType(d.Type) && d.Type != flux.CDNType {
+	if _, err := flux.HTTPSettingsFor(d); !flux.IsFileServiceType(d.Type) && (d.Enabled || err != nil && !flux.IsDirectType(d.Type) && d.Type != flux.CDNType) {
 		if err := m.ValidateReferences(ctx, d); err != nil {
 			return err
 		}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"sync/atomic"
 
 	"github.com/fredsm/conflux-service-hub/internal/schema"
 
@@ -20,6 +21,7 @@ const SchemaVersion = schema.Current
 
 type Store struct {
 	db *sql.DB
+	httpsFiles atomic.Bool
 }
 
 // Open initializes a local database. The parent directory must be trusted and

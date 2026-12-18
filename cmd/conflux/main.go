@@ -56,6 +56,8 @@ func run() error {
 	cert:=flag.String("tls-cert",os.Getenv("CONFLUX_TLS_CERT"),"management TLS certificate")
 	key:=flag.String("tls-key",os.Getenv("CONFLUX_TLS_KEY"),"management TLS private key")
 	database:=flag.String("database",startup.Env(startup.DatabaseEnv,"data/conflux.db"),"local SQLite database path")
+ fileServices:=flag.Bool("enable-file-services",os.Getenv("CONFLUX_ENABLE_FILE_SERVICES")=="true","enable HTTPS File Service runtime (default false)")
+ writableRoots:=flag.String("writable-storage-roots",os.Getenv("CONFLUX_WRITABLE_STORAGE_ROOTS"),"comma-separated explicitly writable subset of storage roots")
  storageRoots:=flag.String("storage-roots",os.Getenv("CONFLUX_STORAGE_ROOTS"),"comma-separated exact operator-approved CDN storage roots (default: none)")
  keyDir:=flag.String("vault-key-dir",os.Getenv("CONFLUX_VAULT_KEY_DIR"),"private Vault key directory (default: database path + .vault-keys)")
  rotateVault:=flag.Bool("vault-rotate-key",false,"rotate Vault master key locally with service stopped")
@@ -94,10 +96,11 @@ func run() error {
 	protected:=[]netip.AddrPort{l.Addr().(*net.TCPAddr).AddrPort(),pl.Addr().(*net.TCPAddr).AddrPort()}
 	for i,a:=range protected{protected[i]=netip.AddrPortFrom(a.Addr().Unmap(),a.Port())}
 	startup,cancelStartup:=context.WithTimeout(context.Background(),15*time.Second)
-	var approved,excluded []string
+	var approved,excluded,writable []string
  if *storageRoots!=""{for _,root:=range strings.Split(*storageRoots,","){approved=append(approved,strings.TrimSpace(root))}}
+ if *writableRoots!=""{for _,root:=range strings.Split(*writableRoots,","){writable=append(writable,strings.TrimSpace(root))}}
  for _,p:=range []string{*cert,*key}{if p!=""{absolute,e:=filepath.Abs(p);if e!=nil{cancelStartup();return e};excluded=append(excluded,absolute)}}
- app,err:=core.OpenWithStorageRoots(startup,*database,*keyDir,protected,approved,excluded);cancelStartup();if err!=nil{return err}
+ app,err:=core.OpenWithFileServices(startup,*database,*keyDir,protected,approved,excluded,*fileServices,writable);cancelStartup();if err!=nil{return err}
 	defer app.Close()
 	human,err:=management.NewHumanAuth(app.Store,*minimum);if err!=nil{return err}
 	human.AttachVault(app.Vault)

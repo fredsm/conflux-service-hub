@@ -181,3 +181,10 @@ func (s *Service) Probe(ctx context.Context, resource Resource) Status {
 	}
 	return status
 }
+
+// ValidateFilePreparation checks the deployment boundary without opening a
+// filesystem or granting an operation capability.
+func(s *Service) ValidateFilePreparation(r Resource,sh ShareResource)error{
+	_,e:=s.PrepareFiles(r,sh,func(context.Context,FileOperation)error{return ErrDenied},func(context.Context,ReservationRequest)(func(MutationOutcome)error,error){return nil,ErrDenied})
+	return e
+}

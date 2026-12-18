@@ -42,3 +42,22 @@ func MatchesCDNObject(ctx context.Context, prefix, name string) bool {
 	expected, err := (flux.CDNSource{Prefix: prefix}).ObjectPath(route.PathPrefix, requestPath)
 	return err == nil && expected == name
 }
+
+// FileHTTPAdmission is attached only by the trusted service plane after
+// successful credential and route admission. Recheck must repeat admission
+// against live route, listener, TLS and credential policy.
+type FileHTTPAdmission struct {
+	CredentialKind, CredentialID string
+	Recheck func(context.Context) error
+}
+type fileAdmissionKey struct{}
+func WithFileHTTPAdmission(ctx context.Context,a FileHTTPAdmission) context.Context {
+	return context.WithValue(ctx,fileAdmissionKey{},a)
+}
+func AdmittedFileHTTP(ctx context.Context)(FileHTTPAdmission,bool){
+	a,ok:=ctx.Value(fileAdmissionKey{}).(FileHTTPAdmission)
+	return a,ok&&a.CredentialID!=""&&a.Recheck!=nil&&(a.CredentialKind=="bearer"||a.CredentialKind=="mtls")
+}
+func BoundHTTPPath(ctx context.Context)(string,bool){
+	p,ok:=ctx.Value(requestPathKey{}).(string);return p,ok&&p!=""
+}

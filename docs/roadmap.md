@@ -77,3 +77,7 @@ Stage 8A–8C: [file-share, operation-grant and transfer contracts, schema 15, t
 
 
 Stage 8D–8F: [descriptor-scoped directories, secure mutations and anonymous atomic writer](stage-8-storage-engine.md), on unchanged schema 15. Internal file scopes require deployment write approval, live operation guards and reservation callbacks. Core remains read-only; file-service protocols are unavailable. 8G–8I adds shared transfer management, durable quotas and recovery.
+
+Stage 8G–8I: [shared transfer manager, durable quota and recovery](stage-8-transfer-manager.md) on schema 15.
+
+Stage 8J–8L: [opt-in HTTPS File Service, scoped downloads, atomic uploads and resumable sessions](stage-8-https.md). SFTP, WebDAV, cache coherence and typed management editing remain later checkpoints.

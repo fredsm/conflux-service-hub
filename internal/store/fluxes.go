@@ -50,8 +50,11 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 			return FluxRecord{}, err
 		}
 	}
-	// Stage 8A–8C has no file-service execution, even through direct store callers.
-	if flux.IsFileServiceType(d.Type) && d.Enabled { return FluxRecord{}, flux.ErrFileSettings }
+	// Only a trusted runtime owner can enable the HTTPS implementation.
+	if flux.IsFileServiceType(d.Type) && d.Enabled {
+		if d.Type!=flux.FileServiceType||!s.httpsFiles.Load(){return FluxRecord{},flux.ErrFileSettings}
+		if _,e:=flux.FileSettingsFor(d);e!=nil{return FluxRecord{},e}
+	}
 	if _, err := validateFileDraft(ctx, tx, d); err != nil { return FluxRecord{}, err }
 	if err := validateCDNDraft(ctx, tx, d, now); err != nil {
 		settings, typed := flux.CDNSettingsFor(d)

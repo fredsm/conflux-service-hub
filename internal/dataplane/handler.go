@@ -15,6 +15,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/security"
+	"github.com/fredsm/conflux-service-hub/internal/storage"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 )
 
@@ -123,7 +124,7 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		admission, err := m.vault.AdmitService(ctx, p.ID, p.Generation, host, r.URL.Path, r.Method, r.TLS, hash, time.Now())
 		cancel()
-		clear(hash)
+		defer clear(hash)
 		if err != nil {
 			fail(503, "unavailable")
 			return
@@ -156,7 +157,22 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 		// Give the handler only server-established identity, not the gateway
 		// credential or attacker-controlled forwarded identity headers.
 		original := r
-		r = r.Clone(runtime.WithAdmittedRoute(security.WithPrincipal(r.Context(), admission.Principal), admission.Route))
+		admittedCtx:=runtime.WithAdmittedRoute(security.WithPrincipal(r.Context(),admission.Principal),admission.Route)
+		if admission.FileService {
+			// The hash never enters the context as data and is cleared when
+			// dispatch returns. Rechecks are synchronous and request-bound.
+			admittedCtx=runtime.WithFileHTTPAdmission(admittedCtx,runtime.FileHTTPAdmission{
+				CredentialKind:admission.CredentialKind,CredentialID:admission.CredentialID,
+				Recheck:func(call context.Context)error{
+					check,cancel:=context.WithTimeout(call,5*time.Second);defer cancel()
+					current,e:=m.vault.AdmitService(check,p.ID,p.Generation,host,original.URL.Path,original.Method,original.TLS,hash,time.Now())
+					if e!=nil{return storage.ErrUnavailable}
+					if current!=admission{return storage.ErrDenied}
+					return nil
+				},
+			})
+		}else{clear(hash)}
+		r = r.Clone(admittedCtx)
 		for name := range r.Header {
 			n := strings.ToLower(name)
 			if n == "authorization" || n == "cookie" || n == "forwarded" || n == "x-real-ip" || n == "x-client-cert" || n == "proxy-authorization" || strings.HasPrefix(n, "x-forwarded-") || strings.HasPrefix(n, "x-conflux-") {
