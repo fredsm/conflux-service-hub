@@ -15,8 +15,9 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 )
 
-// Direct executes only compiled in-process operations. It holds no store,
-// network, credential or outbound transport handle.
+// Direct executes compiled in-process operations. It holds no store, network,
+// raw credential or outbound transport handle; keyed plans use a scoped
+// operation-only capability checked against the admitted runtime lease.
 type Direct struct {
 	id        string
 	settings  flux.DirectSettings
@@ -154,7 +155,7 @@ func (d *Direct) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rejectBody(400, "invalid_body")
 			return
 		}
-		result, err = d.engine.Execute(ctx, plan, d.pipelines.RequestDirection, raw)
+		result, err = d.pipelines.Execute(ctx, d.engine, plan, d.pipelines.RequestDirection, raw)
 		clear(raw)
 		if err != nil {
 			n, code := pipelineError(err, false)
@@ -165,7 +166,7 @@ func (d *Direct) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { clear(result) }()
 	if d.pipelines.Response != nil {
-		next, e := d.engine.Execute(ctx, d.pipelines.Response, processing.Response, result)
+		next, e := d.pipelines.Execute(ctx, d.engine, d.pipelines.Response, processing.Response, result)
 		if e != nil {
 			n, code := pipelineError(e, false)
 			reject(n, code)

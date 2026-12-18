@@ -70,6 +70,10 @@ func OpenWithVaultAndProtected(ctx context.Context, databasePath, keyDir string,
 		_ = s.Close()
 		return nil, err
 	}
+	if err = l.RegisterCryptoPreparation(v.PreparePipelineCrypto, v.RunPipelineCrypto); err != nil {
+		_ = s.Close()
+		return nil, err
+	}
 	m := orchestrator.New(s, l)
 	plane, err := dataplane.New(v, m, m.Events, binds)
 	if err != nil {

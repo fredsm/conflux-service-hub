@@ -9,10 +9,51 @@ import (
 )
 
 type PipelineResolver func(context.Context, string, uint64) (*processing.Plan, error)
+type CryptoPreparation func(context.Context, flux.Definition) error
+type CryptoRunner func(context.Context, string, uint64, processing.Direction, string, uint64, string, []byte, int) ([]byte, error)
 type PreparedPipelines struct {
 	Request          *processing.Plan
 	Response         *processing.Plan
 	RequestDirection processing.Direction
+	crypto           CryptoRunner
+	fluxID           string
+	requestRevision  uint64
+	responseRevision uint64
+}
+
+func (l *Library) RegisterCryptoPreparation(prepare CryptoPreparation, run CryptoRunner) error {
+	if prepare == nil || run == nil {
+		return processing.ErrDefinition
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cryptoPrepare != nil {
+		return processing.ErrDefinition
+	}
+	l.cryptoPrepare, l.cryptoRun = prepare, run
+	return nil
+}
+
+func (p PreparedPipelines) Execute(ctx context.Context, e *processing.Engine, plan *processing.Plan, dir processing.Direction, input []byte) ([]byte, error) {
+	if len(plan.CryptoUses()) == 0 {
+		return e.Execute(ctx, plan, dir, input)
+	}
+	lease, ok := ActiveHTTPLease(ctx)
+	if !ok || lease.FluxID != p.fluxID || lease.Revision == 0 || p.crypto == nil {
+		return nil, processing.ErrDefinition
+	}
+	rev := p.requestRevision
+	if dir == processing.Response {
+		if plan != p.Response {
+			return nil, processing.ErrDefinition
+		}
+		rev = p.responseRevision
+	} else if plan != p.Request || dir != p.RequestDirection {
+		return nil, processing.ErrDefinition
+	}
+	return e.ExecuteScoped(ctx, plan, dir, input, func(c context.Context, step string, data []byte, limit int) ([]byte, error) {
+		return p.crypto(c, lease.FluxID, lease.Revision, dir, plan.ID(), rev, step, data, limit)
+	})
 }
 
 func (l *Library) RegisterPipelinePreparation(r PipelineResolver) error {
@@ -37,6 +78,7 @@ func (l *Library) preparePipelines(ctx context.Context, d flux.Definition) (Prep
 	}
 	l.mu.RLock()
 	resolve := l.pipelineResolver
+	prepare, run := l.cryptoPrepare, l.cryptoRun
 	l.mu.RUnlock()
 	if resolve == nil {
 		return p, processing.ErrDefinition
@@ -66,6 +108,20 @@ func (l *Library) preparePipelines(ctx context.Context, d flux.Definition) (Prep
 			return p, processing.ErrDefinition
 		}
 		p.Response = plan
+	}
+	if err := flux.ValidatePipelineSecrets(d, p.Request, p.Response); err != nil {
+		return p, err
+	}
+	if len(p.Request.CryptoUses())+len(p.Response.CryptoUses()) > 0 {
+		if prepare == nil || run == nil {
+			return p, processing.ErrDefinition
+		}
+		if d.Enabled {
+			if err := prepare(ctx, d); err != nil {
+				return p, err
+			}
+		}
+		p.crypto, p.fluxID, p.requestRevision, p.responseRevision = run, d.ID, d.RequestPipelineRevision, d.ResponsePipelineRevision
 	}
 	return p, nil
 }

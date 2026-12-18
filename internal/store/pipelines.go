@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/processing"
+	"github.com/fredsm/conflux-service-hub/internal/security"
 )
 
 type PipelineRecord struct {
@@ -20,8 +22,8 @@ type PipelineDraft struct {
 	Token        string                `json:"token"`
 }
 
-// Pipeline registry mutations are trusted internal methods only at 6C;
-// management routes and actor-authorized wrappers are a later checkpoint.
+// Registry mutations have trusted internal and transactional human-authorized
+// entry points. Management must use the authorized variants.
 func pipelineHead(ctx context.Context, tx *sql.Tx, id string) (uint64, error) {
 	var n uint64
 	err := tx.QueryRowContext(ctx, "SELECT latest_revision FROM pipeline_heads WHERE id=?", id).Scan(&n)
@@ -50,7 +52,56 @@ func scanPipelineDraft(row interface{ Scan(...any) error }, id string) (Pipeline
 func (s *Store) PipelineDraft(ctx context.Context, id string) (PipelineDraft, error) {
 	return scanPipelineDraft(s.db.QueryRowContext(ctx, "SELECT base_revision,definition FROM pipeline_drafts WHERE id=?", id), id)
 }
+func (s *Store) ListPipelineDrafts(ctx context.Context, after string, limit int) ([]PipelineDraft, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id,base_revision,definition FROM pipeline_drafts WHERE id>? ORDER BY id LIMIT ?", after, boundedLimit(limit))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []PipelineDraft{}
+	for rows.Next() {
+		var id string
+		var base uint64
+		var raw []byte
+		if err = rows.Scan(&id, &base, &raw); err != nil {
+			return nil, err
+		}
+		d, err := processing.Decode(raw)
+		if err != nil || d.ID != id {
+			return nil, processing.ErrDefinition
+		}
+		out = append(out, PipelineDraft{Definition: d, BaseRevision: base, Token: draftToken(base, raw)})
+	}
+	return out, rows.Err()
+}
+func (s *Store) ValidatePipelineDraftAuthorized(ctx context.Context, a SessionActor, id, token string, now time.Time) (PipelineDraft, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return PipelineDraft{}, err
+	}
+	defer tx.Rollback()
+	if _, err = requireActor(ctx, tx, a, security.FluxWrite, true, now); err != nil {
+		return PipelineDraft{}, err
+	}
+	d, err := scanPipelineDraft(tx.QueryRowContext(ctx, "SELECT base_revision,definition FROM pipeline_drafts WHERE id=?", id), id)
+	if err != nil {
+		return d, err
+	}
+	if d.Token != token {
+		return d, ErrConflict
+	}
+	if err = validatePipelineKeyMetadata(ctx, tx, d.Definition); err != nil {
+		return d, err
+	}
+	return d, tx.Commit()
+}
 func (s *Store) SavePipelineDraft(ctx context.Context, d processing.Definition, base uint64, token string) (PipelineDraft, error) {
+	return s.savePipelineDraft(ctx, d, base, token, nil, time.Now())
+}
+func (s *Store) SavePipelineDraftAuthorized(ctx context.Context, a SessionActor, d processing.Definition, base uint64, token string, now time.Time) (PipelineDraft, error) {
+	return s.savePipelineDraft(ctx, d, base, token, &a, now)
+}
+func (s *Store) savePipelineDraft(ctx context.Context, d processing.Definition, base uint64, token string, a *SessionActor, now time.Time) (PipelineDraft, error) {
 	if _, err := processing.Compile(d); err != nil {
 		return PipelineDraft{}, err
 	}
@@ -66,6 +117,14 @@ func (s *Store) SavePipelineDraft(ctx context.Context, d processing.Definition, 
 		return PipelineDraft{}, err
 	}
 	defer tx.Rollback()
+	if a != nil {
+		if _, err = requireActor(ctx, tx, *a, security.FluxWrite, true, now); err != nil {
+			return PipelineDraft{}, err
+		}
+	}
+	if err = validatePipelineKeyMetadata(ctx, tx, d); err != nil {
+		return PipelineDraft{}, err
+	}
 	actual, err := pipelineHead(ctx, tx, d.ID)
 	if err != nil {
 		return PipelineDraft{}, err
@@ -86,6 +145,11 @@ func (s *Store) SavePipelineDraft(ctx context.Context, d processing.Definition, 
 	if _, err = tx.ExecContext(ctx, "INSERT INTO pipeline_drafts(id,base_revision,definition) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET base_revision=excluded.base_revision,definition=excluded.definition", d.ID, base, raw); err != nil {
 		return PipelineDraft{}, err
 	}
+	if a != nil {
+		if err = audit(ctx, tx, now, "human", a.UserID, "pipeline.draft.save", d.ID, "success"); err != nil {
+			return PipelineDraft{}, err
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return PipelineDraft{}, err
 	}
@@ -95,11 +159,22 @@ func (s *Store) SavePipelineDraft(ctx context.Context, d processing.Definition, 
 }
 
 func (s *Store) DeletePipelineDraft(ctx context.Context, id, token string) error {
+	return s.deletePipelineDraft(ctx, id, token, nil, time.Now())
+}
+func (s *Store) DeletePipelineDraftAuthorized(ctx context.Context, a SessionActor, id, token string, now time.Time) error {
+	return s.deletePipelineDraft(ctx, id, token, &a, now)
+}
+func (s *Store) deletePipelineDraft(ctx context.Context, id, token string, a *SessionActor, now time.Time) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if a != nil {
+		if _, err = requireActor(ctx, tx, *a, security.FluxWrite, true, now); err != nil {
+			return err
+		}
+	}
 	d, err := scanPipelineDraft(tx.QueryRowContext(ctx, "SELECT base_revision,definition FROM pipeline_drafts WHERE id=?", id), id)
 	if err != nil {
 		return err
@@ -110,17 +185,33 @@ func (s *Store) DeletePipelineDraft(ctx context.Context, id, token string) error
 	if _, err = tx.ExecContext(ctx, "DELETE FROM pipeline_drafts WHERE id=?", id); err != nil {
 		return err
 	}
+	if a != nil {
+		if err = audit(ctx, tx, now, "human", a.UserID, "pipeline.draft.delete", id, "success"); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
 }
 
 // Publish creates an immutable revision. There is deliberately no update or
 // deletion of published revisions, even if currently unreferenced.
 func (s *Store) PublishPipeline(ctx context.Context, id, token string) (PipelineRecord, error) {
+	return s.publishPipeline(ctx, id, token, nil, time.Now())
+}
+func (s *Store) PublishPipelineAuthorized(ctx context.Context, a SessionActor, id, token string, now time.Time) (PipelineRecord, error) {
+	return s.publishPipeline(ctx, id, token, &a, now)
+}
+func (s *Store) publishPipeline(ctx context.Context, id, token string, a *SessionActor, now time.Time) (PipelineRecord, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return PipelineRecord{}, err
 	}
 	defer tx.Rollback()
+	if a != nil {
+		if _, err = requireActor(ctx, tx, *a, security.FluxWrite, true, now); err != nil {
+			return PipelineRecord{}, err
+		}
+	}
 	d, err := scanPipelineDraft(tx.QueryRowContext(ctx, "SELECT base_revision,definition FROM pipeline_drafts WHERE id=?", id), id)
 	if err != nil {
 		return PipelineRecord{}, err
@@ -138,6 +229,9 @@ func (s *Store) PublishPipeline(ctx context.Context, id, token string) (Pipeline
 	if _, err = processing.Compile(d.Definition); err != nil {
 		return PipelineRecord{}, err
 	}
+	if err = validatePipelineKeyMetadata(ctx, tx, d.Definition); err != nil {
+		return PipelineRecord{}, err
+	}
 	raw, err := json.Marshal(d.Definition)
 	if err != nil {
 		return PipelineRecord{}, err
@@ -151,6 +245,11 @@ func (s *Store) PublishPipeline(ctx context.Context, id, token string) (Pipeline
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM pipeline_drafts WHERE id=?", id); err != nil {
 		return PipelineRecord{}, err
+	}
+	if a != nil {
+		if err = audit(ctx, tx, now, "human", a.UserID, "pipeline.publish", id, "success"); err != nil {
+			return PipelineRecord{}, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return PipelineRecord{}, err
@@ -218,6 +317,7 @@ func (s *Store) ListPipelines(ctx context.Context, after string, limit int) ([]P
 // Validate only explicit revision pins. Legacy unversioned references remain
 // readable, but executable adapters require exact published revision pins.
 func validatePipelineBindings(ctx context.Context, q queryer, d flux.Definition) error {
+	var plans []*processing.Plan
 	for _, b := range []struct {
 		id  string
 		rev uint64
@@ -237,6 +337,10 @@ func validatePipelineBindings(ctx context.Context, q queryer, d flux.Definition)
 		if err != nil || (!p.Allows(b.dir) && !(flux.IsDirectType(d.Type) && b.dir == processing.Request && p.Allows(processing.Direct))) {
 			return processing.ErrDefinition
 		}
+		plans = append(plans, p)
+	}
+	if d.RequestPipelineRevision != 0 || d.ResponsePipelineRevision != 0 {
+		return flux.ValidatePipelineSecrets(d, plans...)
 	}
 	return nil
 }

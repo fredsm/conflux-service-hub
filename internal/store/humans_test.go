@@ -62,7 +62,9 @@ func TestSchema4HumanMigrationPreservesAdmin(t *testing.T){
 	// Reconstruct the Stage 3C schema exactly where it differs.
 	for _,stmt:=range []string{
 		"DROP TABLE sessions",
-		 "DROP TABLE pipeline_drafts",
+		 "DROP TABLE payload_crypto_grants",
+  "DROP TABLE payload_crypto_usage",
+  "DROP TABLE pipeline_drafts",
   "DROP TABLE pipeline_revisions",
   "DROP TABLE pipeline_heads",
   "DROP TABLE client_certificates",

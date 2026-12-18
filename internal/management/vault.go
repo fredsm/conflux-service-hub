@@ -23,8 +23,22 @@ func(h *HumanAuth) registerVault(m *http.ServeMux,protect func(security.Permissi
  "GET /management/v1/vault/{id}/grants":h.vaultGrants,
  "PUT /management/v1/vault/{id}/grants/{flux}":h.vaultGrant,
  "DELETE /management/v1/vault/{id}/grants/{flux}":h.vaultGrant,
+ "GET /management/v1/vault/{id}/crypto-grants":h.vaultCryptoGrants,
+ "PUT /management/v1/vault/{id}/crypto-grants/{flux}/{operation}":h.vaultCryptoGrant,
+ "DELETE /management/v1/vault/{id}/crypto-grants/{flux}/{operation}":h.vaultCryptoGrant,
  "DELETE /management/v1/vault/{id}":h.vaultDelete,
  }{m.HandleFunc(pattern,protect(security.VaultWrite,fn))}
+}
+func(h *HumanAuth) vaultCryptoGrants(w http.ResponseWriter,r *http.Request){
+ limit,after,ok:=page(w,r);if !ok{return}
+ out,e:=h.vault.CryptoGrants(r.Context(),r.PathValue("id"),after,limit);next:=""
+ if len(out)==limit{g:=out[len(out)-1];next=g.FluxID+"/"+g.Operation}
+ h.vaultResult(w,r,map[string]any{"items":out,"next_cursor":next},e,"vault.crypto-grants")
+}
+func(h *HumanAuth) vaultCryptoGrant(w http.ResponseWriter,r *http.Request){
+ if !csrf(w,r){return}
+ if e:=h.vault.SetCryptoGrant(r.Context(),actor(r),r.PathValue("id"),r.PathValue("flux"),r.PathValue("operation"),r.Method==http.MethodPut,h.now());e!=nil{h.storeError(w,r,e,"vault.crypto-grant",actor(r).UserID);return}
+ w.WriteHeader(204)
 }
 func(h *HumanAuth) vaultResult(w http.ResponseWriter,r *http.Request,out any,e error,action string){
  if e!=nil{h.storeError(w,r,e,action,actor(r).UserID);return};writeJSON(w,out)

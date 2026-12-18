@@ -27,6 +27,8 @@ type Library struct {
 	httpResolver     HTTPDependencyResolver
 	httpFactories    map[string]HTTPFactory
 	pipelineResolver PipelineResolver
+	cryptoPrepare    CryptoPreparation
+	cryptoRun        CryptoRunner
 	directFactories  map[string]DirectFactory
 }
 

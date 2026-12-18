@@ -102,6 +102,24 @@ func TestFluxManagementDraftLifecycle(t *testing.T) {
 		return string(b)
 	}
 	path := "/flux-drafts/demo"
+	pipelinePath := "/pipeline-drafts/digest"
+	pipelineBody := `{"definition":{"apiVersion":"conflux/pipeline/v1alpha1","id":"digest","name":"Digest","directions":["direct"],"input_format":"bytes","output_format":"text","limits":{"input_bytes":1024,"intermediate_bytes":1024,"output_bytes":128,"duration_millis":1000},"steps":[{"id":"sha","operation":"hash","hash":{"algorithm":"sha256","encoding":"hex"}}]},"base_revision":0,"expected_token":""}`
+	call("GET", "/pipeline-operations", "", "", false, "", 401)
+	call("GET", "/pipeline-operations", "", viewerRaw, false, "", 200)
+	call("PUT", pipelinePath, pipelineBody, viewerRaw, true, "", 403)
+	call("PUT", pipelinePath, pipelineBody, raw, false, "", 403)
+	pw := call("PUT", pipelinePath, pipelineBody, raw, true, "", 200)
+	var pd store.PipelineDraft
+	if e = json.Unmarshal(pw.Body.Bytes(), &pd); e != nil || pd.Token == "" {
+		t.Fatal("pipeline token")
+	}
+	call("PUT", pipelinePath, pipelineBody, raw, true, "", 409)
+	pt, _ := json.Marshal(map[string]string{"token": pd.Token})
+	call("POST", pipelinePath+"/validate", string(pt), raw, true, "", 200)
+	call("POST", pipelinePath+"/publish", string(pt), raw, true, "", 200)
+	call("GET", "/pipelines/digest/revisions/1", "", viewerRaw, false, "", 200)
+	call("GET", "/pipelines/digest/history", "", viewerRaw, false, "", 200)
+	call("GET", "/pipelines/digest/revisions/1/consumers", "", viewerRaw, false, "", 200)
 	call("PUT", path, draftBody("", 0), "", false, "", 401)
 	call("PUT", path, draftBody("", 0), viewerRaw, true, "", 403)
 	call("PUT", path, draftBody("", 0), raw, false, "", 403)

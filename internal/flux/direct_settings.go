@@ -33,7 +33,7 @@ type DirectSettings struct {
 
 func DirectSettingsFor(d Definition) (DirectSettings, error) {
 	s := DirectSettings{Mode: "process", Methods: []string{"POST"}, MaxRequestBytes: 1 << 20, MaxResponseBytes: 1 << 20, MaxDurationSeconds: 30, RequestIdleSeconds: 15, ResponseIdleSeconds: 15, MaxConcurrentRequests: 8}
-	if !IsDirectType(d.Type) || d.Validate() != nil || d.Runtime != Embedded || d.PolicyRef != "" || len(d.ResourceRefs) != 0 || len(d.SecretRefs) != 0 || !PinnedPipelines(d) || len(d.Settings) == 0 || len(d.Settings) > 16<<10 {
+	if !IsDirectType(d.Type) || d.Validate() != nil || d.Runtime != Embedded || d.PolicyRef != "" || len(d.ResourceRefs) != 0 || (len(d.SecretRefs) != 0 && d.RequestPipeline == "" && d.ResponsePipeline == "") || !PinnedPipelines(d) || len(d.Settings) == 0 || len(d.Settings) > 16<<10 {
 		return s, ErrHTTPSettings
 	}
 	fields := map[string]any{"mode": &s.Mode, "methods": &s.Methods, "static_format": &s.StaticFormat, "static_body": &s.StaticBody, "max_request_bytes": &s.MaxRequestBytes, "max_response_bytes": &s.MaxResponseBytes, "max_duration_seconds": &s.MaxDurationSeconds, "request_idle_seconds": &s.RequestIdleSeconds, "response_idle_seconds": &s.ResponseIdleSeconds, "max_concurrent_requests": &s.MaxConcurrentRequests}

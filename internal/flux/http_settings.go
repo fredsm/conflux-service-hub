@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
@@ -148,11 +149,11 @@ func HTTPSettingsFor(d Definition) (HTTPSettings, error) {
 	}
 	switch s.AuthMode {
 	case "none":
-		if s.AuthRef != "" || s.AuthHeader != "" || len(d.SecretRefs) != 0 {
+		if s.AuthRef != "" || s.AuthHeader != "" || (len(d.SecretRefs) != 0 && d.RequestPipeline == "" && d.ResponsePipeline == "") {
 			return s, ErrHTTPSettings
 		}
 	case "basic", "bearer", "api-key":
-		if len(d.SecretRefs) != 1 || s.AuthRef != d.SecretRefs[0] {
+		if !slices.Contains(d.SecretRefs, s.AuthRef) || ((d.RequestPipeline == "" && d.ResponsePipeline == "") && len(d.SecretRefs) != 1) {
 			return s, ErrHTTPSettings
 		}
 		if s.AuthMode == "api-key" {

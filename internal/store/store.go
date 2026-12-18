@@ -171,6 +171,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current < 12 {
 		if err := migratePipelines(ctx, tx); err != nil { return fmt.Errorf("migration 12: %w", err) }
 	}
+	if current < 13 {
+		if err := migratePayloadCrypto(ctx, tx); err != nil { return fmt.Errorf("migration 13: %w", err) }
+	}
 	return tx.Commit()
 }
 

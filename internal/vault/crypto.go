@@ -55,7 +55,7 @@ func Open(key []byte,id,kind string,version,keyVersion int64,nonce,ciphertext []
 }
 func ValidType(kind string)bool{
 	switch kind{
-	case "password","api-key","api-token","username-password","private-key","certificate","tls-keypair","encryption-key","generic","secret-json":return true
+	case "password","api-key","api-token","username-password","private-key","certificate","tls-keypair","encryption-key","mac-key","signing-key","verification-key","generic","secret-json":return true
 	};return false
 }
 func ValidateValue(kind string,b []byte)error{
@@ -73,10 +73,21 @@ func ValidateValue(kind string,b []byte)error{
 	default:
 		var s string
 		if json.Unmarshal(b,&s)!=nil||s==""{return ErrValue}
-		if kind=="encryption-key"{
+		if IsPayloadKeyType(kind){
 			raw,e:=base64.StdEncoding.Strict().DecodeString(s);defer clear(raw)
-			if e!=nil||len(raw)!=32{return ErrValue}
+			if e!=nil|| (kind!="encryption-key" && base64.StdEncoding.EncodeToString(raw)!=s)||!validPayloadKeyLength(kind,len(raw)){return ErrValue}
 		}
 	}
 	return nil
+}
+
+func IsPayloadKeyType(kind string) bool {
+	switch kind {
+	case "encryption-key","mac-key","signing-key","verification-key":return true
+	}
+	return false
+}
+func validPayloadKeyLength(kind string,n int)bool{
+	if kind=="mac-key"{return n>=32&&n<=64}
+	return n==32
 }

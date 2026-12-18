@@ -171,6 +171,7 @@ func(v *Vault) SetGrant(ctx context.Context,a SessionActor,id,fluxID string,allo
  action:="vault.grant.revoke"
  if allow{action="vault.grant.add";_,e=tx.ExecContext(ctx,"INSERT INTO vault_grants VALUES(?,?,?) ON CONFLICT DO NOTHING",id,fluxID,now.Unix())}else{_,e=tx.ExecContext(ctx,"DELETE FROM vault_grants WHERE record_id=? AND flux_id=?",id,fluxID)}
  if e!=nil{return e}
+ if !allow{if _,e=tx.ExecContext(ctx,"DELETE FROM payload_crypto_grants WHERE record_id=? AND flux_id=?",id,fluxID);e!=nil{return e}}
  if e=audit(ctx,tx,now,"human",a.UserID,action,id+"/"+fluxID,"success");e!=nil{return e};return tx.Commit()
 }
 func(v *Vault) Delete(ctx context.Context,a SessionActor,id string,expected int64,now time.Time)error{
@@ -180,6 +181,7 @@ func(v *Vault) Delete(ctx context.Context,a SessionActor,id string,expected int6
  referenced,e:=connectivityVaultReferenced(ctx,tx,id);if e!=nil{return e};if referenced{return ErrVaultConflict}
  var n int
  if e=tx.QueryRowContext(ctx,"SELECT count(*) FROM vault_grants WHERE record_id=?",id).Scan(&n);e!=nil{return e};if n!=0{return ErrVaultConflict}
+ if e=tx.QueryRowContext(ctx,`SELECT count(*) FROM (SELECT definition FROM pipeline_drafts UNION ALL SELECT definition FROM pipeline_revisions),json_each(CAST(definition AS TEXT),'$.steps') WHERE json_extract(json_each.value,'$.crypto.key_ref')=?`,"vault://"+id).Scan(&n);e!=nil{return e};if n!=0{return ErrVaultConflict}
  rows,e:=tx.QueryContext(ctx,"SELECT definition FROM fluxes UNION ALL SELECT definition FROM flux_drafts UNION ALL SELECT definition FROM flux_revisions");if e!=nil{return e};defer rows.Close()
  for rows.Next(){var b []byte;var d flux.Definition;if e=rows.Scan(&b);e!=nil{return e};if e=json.Unmarshal(b,&d);e!=nil{return e};if slices.Contains(d.SecretRefs,"vault://"+id){return ErrVaultConflict}}
  if e=rows.Err();e!=nil{return e};if e=rows.Close();e!=nil{return e}
@@ -205,6 +207,7 @@ func(v *Vault) Resolve(ctx context.Context,p security.Principal,ref string,now t
  if p.Kind!=security.Flux||!vault.ValidID(p.ID){return nil,ErrDenied}
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return nil,e};defer tx.Rollback()
  r,e:=validateVaultReference(ctx,tx,p.ID,ref,now);if e!=nil{return nil,e}
+ if vault.IsPayloadKeyType(r.Type){return nil,ErrDenied}
  var body []byte;var d flux.Definition
  if e=tx.QueryRowContext(ctx,"SELECT definition FROM fluxes WHERE id=?",p.ID).Scan(&body);e!=nil{return nil,ErrDenied}
  if json.Unmarshal(body,&d)!=nil||d.ID!=p.ID||!d.Enabled||!slices.Contains(d.SecretRefs,ref){return nil,ErrDenied}

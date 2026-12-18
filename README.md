@@ -79,3 +79,5 @@ Stage 6D–6F adds [bounded JSON mapping, validation, conditions and content con
 Stage 6G–6I adds [pinned HTTP processing and direct/transform Fluxes](docs/stage-6-http-processing.md) on schema 12. Streaming remains unchanged without pipelines; cryptographic capabilities are not yet enabled.
 
 Stage 6J-6L adds [bounded cryptographic primitives and pipeline hashing](docs/stage-6-cryptography.md) on schema 12. Keyed encryption, MAC and signatures remain internal-only until Vault-backed execution is authorized.
+
+Stage 6M-6O adds [Vault-backed keyed pipelines and protected pipeline management](docs/stage-6-vault-processing.md) on schema 13. Typed operation grants and the durable AES-GCM usage ledger protect runtime key use.

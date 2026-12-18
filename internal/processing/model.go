@@ -26,6 +26,7 @@ var (
 	ErrRejected   = errors.New("processing_rejected")
 	ErrCanceled   = errors.New("processing_canceled")
 	ErrTimeout    = errors.New("processing_timeout")
+	ErrDependency = errors.New("processing_dependency_unavailable")
 	identifier    = regexp.MustCompile("^[a-z][a-z0-9-]{0,62}$")
 )
 
@@ -60,6 +61,7 @@ type Step struct {
 	Validation *ValidationConfig `json:"validation,omitempty"`
 	Conversion *ConversionConfig `json:"conversion,omitempty"`
 	Hash       *HashConfig       `json:"hash,omitempty"`
+	Crypto     *CryptoConfig     `json:"crypto,omitempty"`
 	When       *Condition        `json:"when,omitempty"`
 }
 
@@ -76,7 +78,7 @@ type Definition struct {
 
 // Descriptor advertises the actual compiled operations, not future roadmap
 // entries. Current steps require buffering; conversion may change format.
-// No current operation accepts dependency references or secrets.
+// Keyed operations require typed dependencies, never inline key material.
 type Descriptor struct {
 	ID                   string `json:"id"`
 	Buffering            bool   `json:"buffering"`
@@ -93,6 +95,12 @@ func Catalog() []Descriptor {
 		{ID: "json-validate", Buffering: true, PreservesFormat: true},
 		{ID: "convert", Buffering: true},
 		{ID: "hash", Buffering: true},
+		{ID: "encrypt", Buffering: true, RequiresDependencies: true},
+		{ID: "decrypt", Buffering: true, RequiresDependencies: true},
+		{ID: "mac", Buffering: true, RequiresDependencies: true},
+		{ID: "verify-mac", Buffering: true, RequiresDependencies: true},
+		{ID: "sign", Buffering: true, RequiresDependencies: true},
+		{ID: "verify-signature", Buffering: true, RequiresDependencies: true},
 	}
 }
 func ValidID(id string) bool { return identifier.MatchString(id) }
@@ -139,6 +147,9 @@ func (d Definition) Validate() error {
 		if step.Operation != "hash" && step.Hash != nil {
 			return ErrDefinition
 		}
+		if !isCrypto(step.Operation) && step.Crypto != nil {
+			return ErrDefinition
+		}
 		switch step.Operation {
 		case "identity", "require-nonempty":
 			if step.LimitBytes != 0 || step.Mapping != nil || step.Validation != nil || step.Conversion != nil {
@@ -174,6 +185,11 @@ func (d Definition) Validate() error {
 				return ErrDefinition
 			}
 			format = next
+		case "encrypt", "decrypt", "mac", "verify-mac", "sign", "verify-signature":
+			if step.LimitBytes != 0 || step.Mapping != nil || step.Validation != nil || step.Conversion != nil || step.Hash != nil || step.When != nil || !step.Crypto.valid(step.Operation, format) {
+				return ErrDefinition
+			}
+			format = Bytes
 		default:
 			return ErrDefinition
 		}
@@ -211,7 +227,7 @@ func Decode(raw []byte) (Definition, error) {
 }
 func knownKey(s string) bool {
 	switch s {
-	case "apiVersion", "id", "name", "directions", "input_format", "output_format", "limits", "steps", "input_bytes", "intermediate_bytes", "output_bytes", "duration_millis", "operation", "limit_bytes", "mapping", "validation", "conversion", "hash", "algorithm", "when", "mode", "rules", "action", "from", "path", "value", "to", "required", "type", "min", "max", "min_length", "max_length", "enum", "operator", "encoding", "template", "escape":
+	case "apiVersion", "id", "name", "directions", "input_format", "output_format", "limits", "steps", "input_bytes", "intermediate_bytes", "output_bytes", "duration_millis", "operation", "limit_bytes", "mapping", "validation", "conversion", "hash", "algorithm", "crypto", "key_ref", "key_version", "aad", "when", "mode", "rules", "action", "from", "path", "value", "to", "required", "type", "min", "max", "min_length", "max_length", "enum", "operator", "encoding", "template", "escape":
 		return true
 	}
 	return false
@@ -304,6 +320,10 @@ func Compile(d Definition) (*Plan, error) {
 			advanced = true
 			format, _ = step.Hash.format()
 		}
+		if step.Crypto != nil {
+			advanced = true
+			format = Bytes
+		}
 	}
 	return &Plan{id: d.ID, directions: dirs, format: d.InputFormat, outputFormat: d.OutputFormat, limits: d.Limits, steps: detached.Steps, advanced: advanced, structured: structured}, nil
 }
@@ -326,7 +346,7 @@ func (p *Plan) OutputMediaType() string {
 		media = "text/plain; charset=utf-8"
 	}
 	for i := len(p.steps) - 1; i >= 0; i-- {
-		if p.steps[i].Hash != nil {
+		if p.steps[i].Hash != nil || p.steps[i].Crypto != nil {
 			break
 		}
 		if c := p.steps[i].Conversion; c != nil {

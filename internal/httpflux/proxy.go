@@ -253,7 +253,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rejectBody(415, "unsupported_processing_media")
 			return
 		}
-		transformed, e := p.engine.Execute(ctx, p.pipelines.Request, processing.Request, buffered)
+		transformed, e := p.pipelines.Execute(ctx, p.engine, p.pipelines.Request, processing.Request, buffered)
 		if e != nil {
 			status, code := pipelineError(e, false)
 			rejectBody(status, code)
@@ -386,7 +386,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				reject(502, "invalid_upstream_response")
 				return
 			}
-			processed, e = p.engine.Execute(ctx, p.pipelines.Response, processing.Response, raw)
+			processed, e = p.pipelines.Execute(ctx, p.engine, p.pipelines.Response, processing.Response, raw)
 			clear(raw)
 			if e != nil {
 				status, code := pipelineError(e, true)

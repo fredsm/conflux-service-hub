@@ -48,6 +48,9 @@ func clearRepresentation(h http.Header) {
 	}
 }
 func pipelineError(err error, response bool) (int, string) {
+	if errors.Is(err, processing.ErrDependency) {
+		return 503, "processing_dependency_unavailable"
+	}
 	if errors.Is(err, processing.ErrBusy) {
 		return 429, "flux_busy"
 	}

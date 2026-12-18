@@ -125,7 +125,7 @@ func TestSchema11PipelineMigration(t *testing.T) {
 	if _, err = s.SaveFlux(ctx, d, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec("DROP TABLE pipeline_drafts; DROP TABLE pipeline_revisions; DROP TABLE pipeline_heads; DELETE FROM schema_migrations WHERE version=12; PRAGMA user_version=11"); err != nil {
+	if _, err = s.db.Exec("DROP TABLE payload_crypto_grants; DROP TABLE payload_crypto_usage; DROP TABLE pipeline_drafts; DROP TABLE pipeline_revisions; DROP TABLE pipeline_heads; DELETE FROM schema_migrations WHERE version>=12; PRAGMA user_version=11"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {

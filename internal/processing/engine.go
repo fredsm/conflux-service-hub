@@ -59,9 +59,18 @@ func checkContext(ctx context.Context) error {
 
 // Execute runs a compiled plan against a caller-owned, bounded byte slice.
 // It never mutates input. All steps are built-in and bounded;
-// no network, Vault, interpreter, callbacks or goroutines are available.
+// no network, interpreter or unrestricted Vault access is available.
+// Execute rejects keyed plans; only ExecuteScoped accepts the operation-only
+// capability supplied by the admitted runtime adapter.
 func (e *Engine) Execute(ctx context.Context, p *Plan, direction Direction, input []byte) ([]byte, error) {
+	return e.ExecuteScoped(ctx, p, direction, input, nil)
+}
+
+func (e *Engine) ExecuteScoped(ctx context.Context, p *Plan, direction Direction, input []byte, crypto CryptoExecutor) ([]byte, error) {
 	if p == nil || !p.Allows(direction) {
+		return nil, ErrDefinition
+	}
+	if len(p.CryptoUses()) != 0 && crypto == nil {
 		return nil, ErrDefinition
 	}
 	ctx, cancel := context.WithTimeout(ctx, p.Duration())
@@ -137,11 +146,17 @@ func (e *Engine) Execute(ctx context.Context, p *Plan, direction Direction, inpu
 		case "hash":
 			next, err = hashData(data, step.Hash, l.IntermediateBytes)
 			replace = true
+		case "encrypt", "decrypt", "mac", "verify-mac", "sign", "verify-signature":
+			next, err = crypto(ctx, step.ID, data, l.IntermediateBytes)
+			replace = true
 		default:
 			return nil, ErrDefinition
 		}
 		if err != nil {
 			clear(next)
+			if err := checkContext(ctx); err != nil {
+				return nil, err
+			}
 			return nil, err
 		}
 		if replace {

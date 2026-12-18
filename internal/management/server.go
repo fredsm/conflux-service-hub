@@ -66,7 +66,7 @@ func managementHandler(version string, health func(context.Context)error, catalo
 			fn(w,r.WithContext(security.WithPrincipal(r.Context(),p)))
 		}
 	}
-	if h!=nil{h.register(mux,protect);h.registerUpdates(mux,protect);h.registerClients(mux,protect);h.registerVault(mux,protect);h.registerFlux(mux,protect);h.registerConnectivity(mux,protect)}
+	if h!=nil{h.register(mux,protect);h.registerUpdates(mux,protect);h.registerClients(mux,protect);h.registerVault(mux,protect);h.registerFlux(mux,protect);h.registerConnectivity(mux,protect);h.registerPipelines(mux,protect)}
 	read:=func(resource string,permission security.Permission,fn http.HandlerFunc)http.HandlerFunc{
 		human:=protect(permission,fn)
 		if h==nil{return human}
