@@ -180,3 +180,36 @@ func TestDirectAndTransform(t *testing.T) {
 		t.Fatal("stopped Flux dispatched")
 	}
 }
+
+func TestDirectHashPipeline(t *testing.T) {
+	ctx := context.Background()
+	plan, err := processing.Compile(processing.Definition{
+		APIVersion: processing.APIVersion, ID: "digest", Name: "Digest",
+		Directions: []processing.Direction{processing.Direct}, InputFormat: processing.Bytes, OutputFormat: processing.Text,
+		Limits: processing.Limits{InputBytes: 1024, IntermediateBytes: 1024, OutputBytes: 128, DurationMillis: 1000},
+		Steps:  []processing.Step{{ID: "sha", Operation: "hash", Hash: &processing.HashConfig{Algorithm: "sha256", Encoding: "hex"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := pipelineLibrary(t, map[string]*processing.Plan{"digest": plan})
+	engine, _ := processing.NewEngine(processing.DefaultMemoryBudget)
+	if err := l.RegisterDirect(flux.TransformType, func(d flux.Definition, p runtime.PreparedDirect) (runtime.Instance, error) {
+		return NewDirect(d.ID, p, engine)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ex := runtime.NewEmbedded(l)
+	defer ex.Close(ctx)
+	d := flux.Definition{APIVersion: "conflux/v1alpha1", ID: "hash-service", Name: "Hash", Type: flux.TransformType, Runtime: flux.Embedded, Enabled: true, RequestPipeline: "digest", RequestPipelineRevision: 1, Settings: json.RawMessage(`{"mode":"process","methods":["POST"]}`)}
+	if err := ex.Apply(ctx, d, 1); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("POST", "/digest", strings.NewReader("abc"))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req = req.WithContext(runtime.WithAdmittedRoute(req.Context(), connectivity.Route{FluxID: d.ID, PathPrefix: "/digest", Action: "invoke"}))
+	w := httptest.NewRecorder()
+	if !ex.DispatchHTTP(d.ID, 1, w, req) || w.Code != 200 || w.Body.String() != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" || w.Header().Get("Content-Type") != "text/plain; charset=utf-8" || w.Header().Get("Content-Length") != "64" {
+		t.Fatalf("digest response: %d %s %v", w.Code, w.Body.String(), w.Header())
+	}
+}

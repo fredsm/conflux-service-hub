@@ -134,6 +134,9 @@ func (e *Engine) Execute(ctx context.Context, p *Plan, direction Direction, inpu
 		case "convert":
 			next, err = convertData(ctx, data, step.Conversion, l.IntermediateBytes)
 			replace = true
+		case "hash":
+			next, err = hashData(data, step.Hash, l.IntermediateBytes)
+			replace = true
 		default:
 			return nil, ErrDefinition
 		}

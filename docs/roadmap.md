@@ -53,3 +53,5 @@ Stage 6A–6C: [pipeline contracts, schema-12 registry and bounded execution eng
 Stage 6D–6F: [structured mapping, validation, conditional steps, content conversion](stage-6-mapping.md) on schema 12. The internal library is available for testing; production pipeline traffic and direct processing remain 6G–6I.
 
 Stage 6G–6I: [HTTP request/response pipeline execution and local direct/transform Fluxes](stage-6-http-processing.md) on schema 12. Cryptography remains Stage 6J–6M; full pipeline management follows 6O–6P.
+
+Stage 6J-6L: [bounded payload cryptography and executable unkeyed hashing](stage-6-cryptography.md) on schema 12. AES-GCM, HMAC and Ed25519 primitives are internal-only pending scoped Vault authorization and integration in 6M-6O.

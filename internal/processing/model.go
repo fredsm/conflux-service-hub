@@ -59,6 +59,7 @@ type Step struct {
 	Mapping    *MappingConfig    `json:"mapping,omitempty"`
 	Validation *ValidationConfig `json:"validation,omitempty"`
 	Conversion *ConversionConfig `json:"conversion,omitempty"`
+	Hash       *HashConfig       `json:"hash,omitempty"`
 	When       *Condition        `json:"when,omitempty"`
 }
 
@@ -91,6 +92,7 @@ func Catalog() []Descriptor {
 		{ID: "json-map", Buffering: true, PreservesFormat: true},
 		{ID: "json-validate", Buffering: true, PreservesFormat: true},
 		{ID: "convert", Buffering: true},
+		{ID: "hash", Buffering: true},
 	}
 }
 func ValidID(id string) bool { return identifier.MatchString(id) }
@@ -134,6 +136,9 @@ func (d Definition) Validate() error {
 		if step.When != nil && (format != JSON || !step.When.valid()) {
 			return ErrDefinition
 		}
+		if step.Operation != "hash" && step.Hash != nil {
+			return ErrDefinition
+		}
 		switch step.Operation {
 		case "identity", "require-nonempty":
 			if step.LimitBytes != 0 || step.Mapping != nil || step.Validation != nil || step.Conversion != nil {
@@ -157,6 +162,15 @@ func (d Definition) Validate() error {
 			}
 			next, ok := step.Conversion.formats(format)
 			if !ok || step.When != nil && next != format {
+				return ErrDefinition
+			}
+			format = next
+		case "hash":
+			if step.LimitBytes != 0 || step.Mapping != nil || step.Validation != nil || step.Conversion != nil || step.When != nil {
+				return ErrDefinition
+			}
+			next, ok := step.Hash.format()
+			if !ok {
 				return ErrDefinition
 			}
 			format = next
@@ -197,7 +211,7 @@ func Decode(raw []byte) (Definition, error) {
 }
 func knownKey(s string) bool {
 	switch s {
-	case "apiVersion", "id", "name", "directions", "input_format", "output_format", "limits", "steps", "input_bytes", "intermediate_bytes", "output_bytes", "duration_millis", "operation", "limit_bytes", "mapping", "validation", "conversion", "when", "mode", "rules", "action", "from", "path", "value", "to", "required", "type", "min", "max", "min_length", "max_length", "enum", "operator", "encoding", "template", "escape":
+	case "apiVersion", "id", "name", "directions", "input_format", "output_format", "limits", "steps", "input_bytes", "intermediate_bytes", "output_bytes", "duration_millis", "operation", "limit_bytes", "mapping", "validation", "conversion", "hash", "algorithm", "when", "mode", "rules", "action", "from", "path", "value", "to", "required", "type", "min", "max", "min_length", "max_length", "enum", "operator", "encoding", "template", "escape":
 		return true
 	}
 	return false
@@ -286,6 +300,10 @@ func Compile(d Definition) (*Plan, error) {
 			}
 			format = next
 		}
+		if step.Hash != nil {
+			advanced = true
+			format, _ = step.Hash.format()
+		}
 	}
 	return &Plan{id: d.ID, directions: dirs, format: d.InputFormat, outputFormat: d.OutputFormat, limits: d.Limits, steps: detached.Steps, advanced: advanced, structured: structured}, nil
 }
@@ -308,6 +326,9 @@ func (p *Plan) OutputMediaType() string {
 		media = "text/plain; charset=utf-8"
 	}
 	for i := len(p.steps) - 1; i >= 0; i-- {
+		if p.steps[i].Hash != nil {
+			break
+		}
 		if c := p.steps[i].Conversion; c != nil {
 			if c.Encoding == "json-to-form" {
 				return "application/x-www-form-urlencoded"

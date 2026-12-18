@@ -77,3 +77,5 @@ Stage 6A–6C adds [typed processing contracts, immutable pipeline revisions and
 Stage 6D–6F adds [bounded JSON mapping, validation, conditions and content conversion](docs/stage-6-mapping.md) on schema 12. HTTP integration remains disabled until the next checkpoint.
 
 Stage 6G–6I adds [pinned HTTP processing and direct/transform Fluxes](docs/stage-6-http-processing.md) on schema 12. Streaming remains unchanged without pipelines; cryptographic capabilities are not yet enabled.
+
+Stage 6J-6L adds [bounded cryptographic primitives and pipeline hashing](docs/stage-6-cryptography.md) on schema 12. Keyed encryption, MAC and signatures remain internal-only until Vault-backed execution is authorized.
