@@ -27,14 +27,16 @@ type Manager struct {
 }
 
 type View struct {
-	ID              string         `json:"id"`
-	Name            string         `json:"name"`
-	Type            string         `json:"type"`
-	Enabled         bool           `json:"enabled"`
-	Runtime         flux.Runtime   `json:"runtime"`
-	DesiredRevision uint64         `json:"desiredRevision"`
-	Observed        runtime.Status `json:"observed"`
-	ReconcileFailed bool           `json:"reconcileFailed"`
+	ID                  string         `json:"id"`
+	Name                string         `json:"name"`
+	Type                string         `json:"type"`
+	Enabled             bool           `json:"enabled"`
+	Runtime             flux.Runtime   `json:"runtime"`
+	WorkerGroup         string         `json:"workerGroup,omitempty"`
+	WorkerGroupRevision uint64         `json:"workerGroupRevision,omitempty"`
+	DesiredRevision     uint64         `json:"desiredRevision"`
+	Observed            runtime.Status `json:"observed"`
+	ReconcileFailed     bool           `json:"reconcileFailed"`
 }
 
 func New(s *store.Store, l *runtime.Library) *Manager {
@@ -116,7 +118,7 @@ func (m *Manager) List(ctx context.Context) ([]View, error) {
 				st.Detail = "activation failed"
 			}
 		}
-		out = append(out, View{ID: d.ID, Name: d.Name, Type: d.Type, Enabled: d.Enabled, Runtime: d.Runtime, DesiredRevision: rec.Revision, Observed: st, ReconcileFailed: m.failures[d.ID] || flux.IsWorkerRuntime(d.Runtime) && d.Enabled && st.State != flux.Running})
+		out = append(out, View{ID: d.ID, Name: d.Name, Type: d.Type, Enabled: d.Enabled, Runtime: d.Runtime, WorkerGroup: d.WorkerGroup, WorkerGroupRevision: d.WorkerGroupRevision, DesiredRevision: rec.Revision, Observed: st, ReconcileFailed: m.failures[d.ID] || flux.IsWorkerRuntime(d.Runtime) && d.Enabled && st.State != flux.Running})
 	}
 	return out, nil
 }

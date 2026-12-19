@@ -17,8 +17,9 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    ["private-trust",{revision:1,definition:{id:"private-trust",name:"Private trust",kind:"trust",trust:{mode:"custom",authorities:[{ref:"vault://ca",version:1}]}}}],
    ["edge-cert",{revision:1,definition:{id:"edge-cert",name:"Edge certificate",kind:"certificate-profile",certificate:{material:{ref:"vault://pair",version:1},trust_profile_id:"private-trust",usage:"server",names:["maps.home"]}}}]
   ]);
+  let workerGroup=null,workerDraft=null;const workerHistory=new Map();
   let updateChecks=0,updateJob={},pipelineDraft=null,pipelinePublished=null;
-  const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:true},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true},{id:"file-service",name:"HTTPS File Service",available:true},{id:"sftp",name:"SFTP",available:true},{id:"webdav",name:"WebDAV",available:true}];
+  const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:true},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true},{id:"file-service",name:"HTTPS File Service",available:true},{id:"sftp",name:"SFTP",available:true},{id:"webdav",name:"WebDAV",available:true},{id:"direct-handler",name:"Direct Handler",available:true}];
   const session={id:"mock-session",expires_at:Math.floor(Date.now()/1000)+3600};
   await page.route("https://conflux.test/**",async route=>{
    const u=new URL(route.request().url()),method=route.request().method();
@@ -44,7 +45,13 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/pipelines/smoke-hash/revisions/1/consumers")return respond({items:[],possibly_truncated:false});
    if(p==="/fluxes")return respond([httpActive,cdnActive].filter(Boolean));
    if(p==="/events")return respond([]);
-   if(p==="/flux-drafts")return respond({items:[draft,httpDraft,cdnDraft,fileDraft].filter(Boolean),next_cursor:""});
+   if(p==="/worker-groups")return respond({items:workerGroup?[workerGroup]:[],next_cursor:"",execution_available:false});
+   if(p==="/worker-diagnostics")return respond({sampled_at:new Date().toISOString(),supervisor_configured:false,execution_available:false,reconcile_busy:false,reconcile_attempts:0,reconcile_errors:0,max_processes:64,resource_limits_enforced:false,workers:[],retries:[],dispatch:{attempts:0,active:0,completed:0,failed:0,aborted:0}});
+   if(p==="/worker-groups/api"&&method==="PUT"){assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.expected_revision,workerGroup?.revision||0);assert.equal(b.definition.id,"api");assert.equal(b.definition.memory_bytes,0);workerGroup={definition:b.definition,revision:b.expected_revision+1};workerHistory.set(workerGroup.revision,workerGroup);return respond(workerGroup)}
+   if(p.startsWith("/worker-groups/api/revisions/"))return respond(workerHistory.get(Number(p.split("/").at(-1))));
+   if(p==="/flux-drafts/worker-smoke"&&method==="PUT"){const b=route.request().postDataJSON(),d=b.definition;assert.equal(d.runtime,"shared-worker");assert.equal(d.workerGroup,"api");assert.equal(d.workerGroupRevision,workerGroup.revision);assert.equal(d.type,"direct-handler");assert.equal(d.settings.mode,"static");assert.equal(b.expected_token,workerDraft?.token||"");workerDraft={definition:d,base_revision:0,token:String(workerGroup.revision).repeat(64)};return respond(workerDraft)}
+   if(p==="/flux-drafts/worker-smoke/validate"){assert.equal(route.request().postDataJSON().token,workerDraft.token);return respond({valid:false,configuration_valid:true,activatable:false,execution_available:false,supported_execution:true,code:"runtime_unavailable"})}
+   if(p==="/flux-drafts")return respond({items:[draft,httpDraft,cdnDraft,fileDraft,workerDraft].filter(Boolean),next_cursor:""});
    if(p==="/flux-drafts/ui-sftp"&&method==="PUT"){const b=route.request().postDataJSON(),d=b.definition;assert.equal(d.type,"sftp");assert.deepEqual(d.resourceRefs,["ui-share"]);assert.deepEqual(d.secretRefs,["vault://host"]);assert.equal(d.settings.host_key_version,1);assert.ok(!d.requestPipeline);fileDraft={definition:d,base_revision:0,token:"s".repeat(64)};return respond(fileDraft)}
    if(p==="/file-services/status")return respond({runtime:{enabled:true,active_operations:0,active_limit:64,protocols:[{protocol:"sftp",uploads_committed:1}]},ledger:{pending_uploads:0,dirty_shares:0}});
    if(p==="/connectivity/ui-share/file-status")return respond({code:"ready",share_revision:1,storage_revision:1,initialized:true,limits:{max_bytes:1000,max_files:10,max_pending_bytes:500},committed_bytes:10,committed_files:1,pending_bytes:0,pending_files:0});
@@ -353,6 +360,49 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"Confirm",exact:true}).click();
   await page.getByText("Revoked",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Overview",exact:true}).click();
+  // Stage 9: typed group revision, placement draft, validation and repinning.
+  await page.getByRole("button",{name:"Worker groups",exact:true}).click();
+  await page.getByText("Worker execution unavailable",{exact:true}).waitFor();
+  await page.getByRole("heading",{name:"Worker processes",exact:true}).waitFor();
+  await page.getByRole("button",{name:"New worker group",exact:true}).click();
+  await page.getByLabel("Worker group ID",{exact:true}).fill("api");
+  await page.getByLabel("Group name",{exact:true}).fill("API group");
+  await page.getByLabel("Enable group",{exact:true}).check();
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByText("API group",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"New Direct Handler draft",exact:true}).click();
+  await page.getByLabel("Flux ID",{exact:true}).fill("worker-smoke");
+  await page.getByLabel("Name",{exact:true}).fill("Worker smoke");
+  await page.getByLabel("Runtime",{exact:true}).selectOption("shared-worker");
+  await page.getByLabel("Worker group revision",{exact:true}).selectOption("api@1");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  await page.getByRole("button",{name:"Fluxes",exact:true}).click();
+  const workerRow=page.getByRole("row").filter({hasText:"Worker smoke"});
+  await workerRow.waitFor();
+  assert.equal(await workerRow.getByRole("button",{name:"Activate",exact:true}).isDisabled(),true);
+  await workerRow.getByRole("button",{name:"Validate",exact:true}).click();
+  await page.getByRole("dialog",{name:"Worker validation · worker-smoke"}).waitFor();
+  await page.getByText("Runtime activation unavailable",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("button",{name:"Worker groups",exact:true}).click();
+  await page.getByRole("row").filter({hasText:"API group"}).getByRole("button",{name:"Edit",exact:true}).click();
+  await page.getByLabel("Maximum Fluxes",{exact:true}).fill("12");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByRole("cell",{name:"r2",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Revision lookup",exact:true}).click();
+  await page.getByLabel("Revision",{exact:true}).fill("1");
+  await page.getByRole("button",{name:"View revision",exact:true}).click();
+  await page.getByRole("dialog",{name:"Worker group · r1"}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("button",{name:"Fluxes",exact:true}).click();
+  await workerRow.getByRole("button",{name:"Edit",exact:true}).click();
+  assert.equal(await page.getByLabel("Runtime",{exact:true}).inputValue(),"shared-worker");
+  assert.equal(await page.getByLabel("Worker group revision",{exact:true}).inputValue(),"api@1");
+  await page.getByLabel("Worker group revision",{exact:true}).selectOption("api@2");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await workerRow.getByText(/Shared · api @r2/).waitFor();
+  await page.getByRole("button",{name:"Overview",exact:true}).click();
   if(process.env.UI_SCREENSHOT)await page.screenshot({path:process.env.UI_SCREENSHOT});
   await page.getByRole("button",{name:"Sign out",exact:true}).click();
   await page.getByRole("heading",{name:"Sign in",exact:true}).waitFor();
@@ -369,6 +419,9 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   assert.equal(await page.getByRole("button",{name:"New file share",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"Check inventory",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"New SFTP draft",exact:true}).count(),1);
+  await page.getByRole("button",{name:"Worker groups",exact:true}).click();
+  await page.getByText("API group",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"New worker group",exact:true}).count(),0);
   await page.getByRole("button",{name:"Sign out",exact:true}).click();
   await page.getByRole("heading",{name:"Sign in",exact:true}).waitFor();
   role="security-administrator";

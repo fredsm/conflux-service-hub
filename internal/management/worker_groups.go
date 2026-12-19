@@ -10,6 +10,7 @@ import (
 )
 
 func (h *HumanAuth) registerWorkerGroups(mux *http.ServeMux, protect protectFunc) {
+	mux.HandleFunc("GET /management/v1/worker-diagnostics", protect(security.FluxRead, h.workerDiagnostics))
 	mux.HandleFunc("GET /management/v1/worker-groups", protect(security.FluxRead, h.workerGroupList))
 	mux.HandleFunc("GET /management/v1/worker-groups/{id}", protect(security.FluxRead, h.workerGroupGet))
 	mux.HandleFunc("GET /management/v1/worker-groups/{id}/revisions/{revision}", protect(security.FluxRead, h.workerGroupRevision))
@@ -29,7 +30,7 @@ func (h *HumanAuth) workerGroupList(w http.ResponseWriter, r *http.Request) {
 	if len(rows) == limit {
 		next = rows[len(rows)-1].Definition.ID
 	}
-	writeJSON(w, map[string]any{"items": rows, "next_cursor": next, "execution_available": h.orchestrator!=nil&&h.orchestrator.WorkerExecutionAvailable()})
+	writeJSON(w, map[string]any{"items": rows, "next_cursor": next, "execution_available": h.orchestrator != nil && h.orchestrator.WorkerExecutionAvailable()})
 }
 func (h *HumanAuth) workerGroupGet(w http.ResponseWriter, r *http.Request) {
 	out, e := h.db.WorkerGroup(r.Context(), r.PathValue("id"))
@@ -74,4 +75,12 @@ func (h *HumanAuth) workerGroupPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, out)
+}
+
+func (h *HumanAuth) workerDiagnostics(w http.ResponseWriter, r *http.Request) {
+	if h.orchestrator == nil {
+		writeError(w, r, 503, "orchestrator_unavailable")
+		return
+	}
+	writeJSON(w, h.orchestrator.WorkerStatus())
 }

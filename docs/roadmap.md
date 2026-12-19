@@ -103,3 +103,5 @@ Stage 9J–9L: [authenticated cross-process dispatch, bounded streaming and plac
 Stage 9M–9O: [process-separated TCP ingress, ownership reconciliation and listener recovery](stage-9-ingress.md). Linux internal opt-in only; Core retains TLS, authorization and dispatch. Default deployment and schema 16 remain unchanged.
 
 Stage 9P–9R: [live worker revocation, Core cache ownership and resource/transfer boundaries](stage-9-boundaries.md). Schema 16 and default deployment are unchanged; only dependency-free static worker execution is supported. 9S–9U adds the typed worker console and diagnostics.
+
+Stage 9S–9U: [typed worker groups, Flux placement and operational diagnostics](stage-9-console.md). Schema 16 and default embedded deployment remain unchanged; 9V–9X completes native integration and acceptance.

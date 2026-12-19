@@ -168,6 +168,10 @@ func TestFluxManagementDraftLifecycle(t *testing.T) {
 	call("GET", "/fluxes/unavailable", "", raw, false, "", 404)
  groupPath:="/worker-groups/api"
  groupBody:=`{"definition":{"id":"api","name":"API","enabled":true,"max_fluxes":4,"memory_bytes":134217728,"cpu_quota_percent":100},"expected_revision":0}`
+ call("GET","/worker-diagnostics","", "",false,"",401)
+ diag:=call("GET","/worker-diagnostics","",viewerRaw,false,"",200)
+ if !strings.Contains(diag.Body.String(),`"execution_available":false`)||!strings.Contains(diag.Body.String(),`"workers":[]`)||strings.Contains(diag.Body.String(),`"socket"`){t.Fatal(diag.Body.String())}
+ call("POST","/worker-diagnostics","{}",raw,true,"",405)
  call("GET","/worker-groups","", "",false,"",401)
  call("GET","/worker-groups","",viewerRaw,false,"",200)
  call("PUT",groupPath,groupBody,viewerRaw,true,"",403)
@@ -179,13 +183,13 @@ func TestFluxManagementDraftLifecycle(t *testing.T) {
  w=call("PUT","/flux-drafts/worker",draftBody("",0),raw,true,"",200)
  if e=json.Unmarshal(w.Body.Bytes(),&draft);e!=nil||draft.Definition.WorkerGroup!="api"||draft.Definition.Runtime!=flux.SharedWorker||len(draft.Definition.Settings)==0{t.Fatal(draft,e)}
  w=call("POST","/flux-drafts/worker/validate",payload(draft.Token),raw,true,"",200)
- if !strings.Contains(w.Body.String(),`"configuration_valid":true`)||!strings.Contains(w.Body.String(),`"activatable":false`){t.Fatal(w.Body.String())}
+ if !strings.Contains(w.Body.String(),`"configuration_valid":true`)||!strings.Contains(w.Body.String(),`"activatable":false`)||!strings.Contains(w.Body.String(),`"supported_execution":true`)||!strings.Contains(w.Body.String(),`"worker_group_revision":1`){t.Fatal(w.Body.String())}
  call("POST","/flux-drafts/worker/activate",payload(draft.Token),raw,true,"",400)
  call("GET","/fluxes/worker","",raw,false,"",404)
 }
 func TestManagementUIAssets(t *testing.T) {
 	handler := Handler("test")
-	for _, p := range []string{"/", "/ui/react.js", "/ui/react-dom.js", "/ui/app.js", "/ui/pipelines.js", "/ui/style.css", "/ui/react.LICENSE.txt"} {
+	for _, p := range []string{"/", "/ui/react.js", "/ui/react-dom.js", "/ui/app.js", "/ui/pipelines.js", "/ui/workers.js", "/ui/style.css", "/ui/react.LICENSE.txt"} {
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, httptest.NewRequest("GET", p, nil))
 		if w.Code != 200 || w.Body.Len() == 0 {

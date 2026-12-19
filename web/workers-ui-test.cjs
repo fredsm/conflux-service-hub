@@ -1,0 +1,28 @@
+const assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
+const ctx=vm.createContext({TextEncoder,React:{createElement(){},useState(){},useEffect(){},useRef(){}},ReactDOM:{createRoot(){return {render(){}}}},document:{getElementById(){}}});
+for(const f of ["connectivity.js","file-services.js","workers.js","app.js"])vm.runInContext(fs.readFileSync(path.join(__dirname,"../internal/management/web",f),"utf8"),ctx);
+const {workerGroupConfig,workerGroupOptions,workerPlacementFields,applyWorkerPlacement,workerActivationReason,placementLabel}=vm.runInContext("({workerGroupConfig,workerGroupOptions,workerPlacementFields,applyWorkerPlacement,workerActivationReason,placementLabel})",ctx);
+const plain=x=>JSON.parse(JSON.stringify(x));
+const g={id:"api",name:"API",enabled:true,max_fluxes:8,memory_bytes:0,cpu_quota_percent:0};
+assert.deepEqual(plain(workerGroupConfig(g)),g);
+for(const v of [{id:"../api"},{max_fluxes:65},{max_fluxes:""},{memory_bytes:1024},{memory_bytes:64*2**30+1},{cpu_quota_percent:6401}])assert.throws(()=>workerGroupConfig({...g,...v}));
+const records=[{definition:g,revision:2}];
+const original={id:"static",type:"direct-handler",runtime:"shared-worker",workerGroup:"api",workerGroupRevision:1,settings:{mode:"static"}};
+assert.equal(workerPlacementFields(original,records).find(f=>f.name==="workerGroupPin").value,"api@1");
+assert.equal(workerGroupOptions(records,"api@1").at(-1).value,"api@1");
+assert.throws(()=>applyWorkerPlacement({...original},{runtime:"shared-worker",workerGroupPin:"api@1"},records,true));
+let d=plain(applyWorkerPlacement({...original},{runtime:"shared-worker",workerGroupPin:"api@2"},records,true));
+assert.equal(d.runtime,"shared-worker");assert.equal(d.workerGroupRevision,2);assert.equal(d.workerGroup,"api");
+assert.equal(placementLabel(d),"Shared · api @r2");
+assert.equal(workerActivationReason(d,{items:records,execution_available:true}),"");
+assert.ok(workerActivationReason(d,{items:records,execution_available:false}));
+assert.match(workerActivationReason({...d,workerGroupRevision:1},{items:records,execution_available:false}),/stale/);
+assert.ok(workerActivationReason({...d,workerGroupRevision:1},{items:records,execution_available:true}));
+assert.ok(workerActivationReason({...d,requestPipeline:"pipe"},{items:records,execution_available:true}));
+assert.ok(workerActivationReason(d,{items:[{definition:{...g,memory_bytes:64*2**20},revision:2}],execution_available:true}));
+assert.throws(()=>applyWorkerPlacement({...d,type:"sftp"},{runtime:"shared-worker",workerGroupPin:"api@2"},records,true));
+assert.throws(()=>applyWorkerPlacement({...d},{runtime:"shared-worker",workerGroupPin:"api@2"},records,false));
+for(const mode of ["dedicated-worker","embedded"]){const x=plain(applyWorkerPlacement({...d},{runtime:mode,workerGroupPin:"api@2"},records,true));assert.equal(x.runtime,mode);assert.ok(!("workerGroup" in x));assert.ok(!("workerGroupRevision" in x))}
+assert.equal(applyWorkerPlacement({type:"cdn"},{runtime:"dedicated-worker"},records,true).runtime,"dedicated-worker");
+assert.ok(workerActivationReason({type:"cdn",runtime:"dedicated-worker"},{items:records,execution_available:true}));
+console.log("Worker group metadata, explicit placement and revision pins passed.");

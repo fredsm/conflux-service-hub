@@ -121,6 +121,13 @@ func TestCoreWorkerDispatchAndPlacement(t *testing.T) {
 	if ok, w := dispatch(d.ID, rec.Revision, "HEAD", true); !ok || w.Code != 200 || w.Body.Len() != 0 {
 		t.Fatal(ok, w.Code, w.Body.String())
 	}
+	diag := app.Orchestrator.WorkerStatus()
+	if !diag.SupervisorConfigured || !diag.ExecutionAvailable || diag.ResourceLimitsEnforced || len(diag.Workers) != 1 || diag.Workers[0].PID <= 0 || diag.Workers[0].State != workerproc.Ready || diag.Dispatch.Completed != 2 || diag.Dispatch.Active != 0 {
+		t.Fatal(diag)
+	}
+	if diag.Workers[0].Plan.Assignments[0].FluxID != d.ID || diag.Workers[0].Plan.Assignments[0].Revision != rec.Revision {
+		t.Fatal(diag.Workers[0])
+	}
 	if ok, _ := dispatch(d.ID, rec.Revision, "GET", false); ok {
 		t.Fatal("unadmitted worker dispatch")
 	}
@@ -197,6 +204,10 @@ func TestCoreWorkerDispatchAndPlacement(t *testing.T) {
 	w := httptest.NewRecorder()
 	if app.Orchestrator.DispatchHTTP(d.ID, rec.Revision, w, req) || checks != 2 || w.Flushed || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
 		t.Fatal("revoked response committed", checks, w.Result().StatusCode, w.Body.String())
+	}
+	diag = app.Orchestrator.WorkerStatus()
+	if diag.Dispatch.Failed < 1 || diag.Dispatch.Active != 0 {
+		t.Fatal(diag.Dispatch)
 	}
 	if w.Header().Get("Cache-Control") != "" {
 		t.Fatal("worker headers leaked")

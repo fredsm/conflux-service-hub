@@ -11,6 +11,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/workerproc"
 	"net/http"
 	"sort"
+	"sync/atomic"
 	"time"
 )
 
@@ -20,8 +21,11 @@ type workerRetry struct {
 	delay time.Duration
 }
 type workerCoordinator struct {
-	supervisor *workerproc.Supervisor
-	retry      map[string]workerRetry
+	supervisor                                                                           *workerproc.Supervisor
+	retry                                                                                map[string]workerRetry
+	attempts, errors                                                                     uint64
+	lastAttempt, lastSuccess                                                             time.Time
+	dispatchAttempts, dispatchActive, dispatchCompleted, dispatchFailed, dispatchAborted atomic.Uint64
 }
 
 func workerID(kind, id string) string {
@@ -100,11 +104,20 @@ func (m *Manager) ReconcileWorkers(ctx context.Context) error {
 	}
 	return m.reconcileWorkers(ctx)
 }
-func (m *Manager) reconcileWorkers(ctx context.Context) error {
+func (m *Manager) reconcileWorkers(ctx context.Context) (result error) {
 	c := m.workers.Load()
 	if c == nil {
 		return nil
 	}
+	c.attempts++
+	c.lastAttempt = time.Now().UTC()
+	defer func() {
+		if result != nil {
+			c.errors++
+		} else {
+			c.lastSuccess = time.Now().UTC()
+		}
+	}()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	records, e := m.store.ListFluxes(ctx)
@@ -311,7 +324,18 @@ func (m *Manager) dispatchWorker(c *workerCoordinator, id string, rev uint64, w 
 	q := workeripc.DispatchRequest{Version: workeripc.Version, Assignment: workeripc.Assignment{FluxID: id, Revision: rev}, Method: r.Method, Path: r.URL.Path, Prefix: route.PathPrefix, Action: route.Action, Range: len(r.Header.Values("Range")) != 0 || len(r.Header.Values("If-Range")) != 0}
 	// The gateway's live route, TLS, credential, policy and placement
 	// check runs synchronously before IPC and before each response write.
+	c.dispatchAttempts.Add(1)
+	c.dispatchActive.Add(1)
+	defer c.dispatchActive.Add(^uint64(0))
 	committed, e := c.supervisor.Dispatch(ctx, q, w, max(settings.MaxResponseBytes, 4096), admission.Recheck)
+	if e == nil {
+		c.dispatchCompleted.Add(1)
+	} else {
+		c.dispatchFailed.Add(1)
+		if committed {
+			c.dispatchAborted.Add(1)
+		}
+	}
 	if e != nil {
 		m.Events.Record("orchestrator", id, "worker.dispatch", false)
 	}
