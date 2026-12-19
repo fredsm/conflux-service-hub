@@ -43,3 +43,7 @@ See [human identity and security](stage-3-human-security.md) for schema 5, HTTPS
 [Client security](stage-3-client-security.md) provides schema 6, distinct machine principals, scoped expiring bearer credentials, rotation/revocation and live default-deny policy enforcement. Service listener enforcement and mTLS remain Stage 4.
 
 [Vault foundation](stage-3-vault.md) provides AES-GCM encrypted records and separately persisted master keys on schema 7, metadata-only management endpoints, explicit Flux grants and an internal resolver. Service-specific injection remains a later stage.
+
+## Stage 10A–10C checkpoint
+
+[Software Management foundation](stage-10-foundation.md) adds revisioned registry and software definitions, schema 17 and scoped metadata-only Vault grants. No provider or deployment operation is active. Future external deployment is a distinct opt-in agent, never the independent CONFLUX updater or same-UID Core worker.

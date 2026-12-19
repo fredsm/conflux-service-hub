@@ -116,3 +116,5 @@ Stage 9P–9R: [live worker revocation, Core cache ownership and resource/transf
 
 Stage 9S–9U: [typed worker groups, Flux placement and operational diagnostics](docs/stage-9-console.md). Schema 16 and default embedded deployment remain unchanged; 9V–9X completes native integration and acceptance.
 Stage 9V–9X: [native process placement opt-in, coordinated shutdown/update and deployment acceptance](docs/stage-9-deployment.md). Stage 9 implementation is complete on schema 16; final CI and real LXC verification remain separate gates. Existing installations stay embedded unless the operator enables independent placement.
+
+Stage 10A–10C: [software registry metadata, schema 17, scoped authorization and configuration contracts](docs/stage-10-foundation.md). No acquisition, publication, deployment or external execution is enabled; existing CONFLUX self-update control remains separate.

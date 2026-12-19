@@ -107,3 +107,5 @@ Stage 9P–9R: [live worker revocation, Core cache ownership and resource/transf
 Stage 9S–9U: [typed worker groups, Flux placement and operational diagnostics](stage-9-console.md). Schema 16 and default embedded deployment remain unchanged; 9V–9X completes native integration and acceptance.
 
 Stage 9V–9X: [native process placement opt-in, coordinated updates and acceptance](stage-9-deployment.md). Core owns the same-binary worker and TCP acceptor children; deployment defaults stay embedded. Schema 16 is unchanged. OS sandboxing, enforceable per-group resource limits, delegated network/Vault/storage and broader worker execution remain future work.
+
+Stage 10A–10C: [software registry foundation](stage-10-foundation.md) on schema 17. 10D–10F release providers and discovery; 10G–10I secure acquisition and verification; 10J–10L artifact repository/distribution; 10M–10O deployment targets/install adapters; 10P–10R lifecycle, health and rollback; 10S–10U automation, security and observability; 10V–10X typed console, deployment integration and acceptance. Metadata only at 10C; no external acquisition or execution.

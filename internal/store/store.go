@@ -191,6 +191,9 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current < 16 {
  if err := migrateWorkerGroups(ctx,tx);err!=nil{return fmt.Errorf("migration 16: %w",err)}
  }
+ if current < 17 {
+  if err := migrateSoftware(ctx,tx);err!=nil{return fmt.Errorf("migration 17: %w",err)}
+ }
  return tx.Commit()
 }
 

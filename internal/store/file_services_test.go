@@ -27,6 +27,7 @@ func TestSchema15FileServiceFoundation(t *testing.T) {
 	if _,err = s.PutConnectivity(ctx,a,root,0,now); err != nil { t.Fatal(err) }
 	if _,err = s.CreateClient(ctx,a,"watch","Watch","",now); err != nil { t.Fatal(err) }
 	// Reconstruct schema 14, including its existing resource and identity data.
+	dropSchema17ForTest(t,s)
 	if _,err = s.db.Exec(`DROP TABLE worker_group_revisions; DROP TABLE worker_groups; DROP TABLE webdav_locks; DROP TABLE webdav_properties; DROP TABLE client_ssh_keys;
 		DROP TABLE file_mutation_journal; DROP TABLE file_transfer_reservations; DROP TABLE file_client_quota_usage;
 		DROP TABLE file_quota_usage; DROP TABLE file_upload_sessions;
@@ -81,6 +82,7 @@ func TestSchema15MigrationRollsBackOnConflict(t *testing.T) {
 	s,err := Open(ctx,filepath.Join(t.TempDir(),"db"))
 	if err != nil { t.Fatal(err) }
 	defer s.Close()
+	dropSchema17ForTest(t,s)
 	if _,err = s.db.Exec(`DROP TABLE worker_group_revisions; DROP TABLE worker_groups; DROP TABLE file_mutation_journal; DROP TABLE file_transfer_reservations; DROP TABLE file_client_quota_usage;
 		DROP TABLE file_quota_usage; DROP TABLE file_upload_sessions; DELETE FROM schema_migrations WHERE version>=15; PRAGMA user_version=14`); err != nil { t.Fatal(err) }
 	// The pre-existing SSH table makes the migration fail after earlier DDL.

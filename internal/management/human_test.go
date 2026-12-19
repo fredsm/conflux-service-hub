@@ -60,6 +60,15 @@ func TestHumanHTTPSBoundaryAndRBAC(t *testing.T){
 	vc:=w.Result().Cookies()[0]
 	if w=req("GET","/system","",vc,"","",true);w.Code!=200{t.Fatal("viewer cannot view system")}
 	if w=req("GET","/updates","",vc,"","",true);w.Code!=403{t.Fatal("viewer accessed update manager")}
+ softwareBody:=`{"definition":{"id":"test-registry","name":"Test","provider":"manual","enabled":true},"expected_revision":0}`
+ if w=req("GET","/software/registries","",nil,"","",true);w.Code!=401{t.Fatal("anonymous software access",w.Code)}
+ if w=req("PUT","/software/registries/test-registry",softwareBody,vc,proof,"",true);w.Code!=403{t.Fatal("viewer wrote registry",w.Code)}
+ if w=req("PUT","/software/registries/test-registry",softwareBody,c,"","",true);w.Code!=403{t.Fatal("missing CSRF",w.Code)}
+ if w=req("PUT","/software/registries/test-registry",softwareBody,c,proof,"",true);w.Code!=200{t.Fatal("registry create",w.Code,w.Body.String())}
+ if w=req("GET","/software/registries","",vc,"","",true);w.Code!=200||!strings.Contains(w.Body.String(),`"execution_available":false`){t.Fatal("metadata read",w.Code,w.Body.String())}
+ if w=req("PUT","/software/registries/test-registry",softwareBody,c,proof,"",true);w.Code!=409{t.Fatal("stale software update",w.Code)}
+ if w=req("GET","/software/registries/test-registry/revisions/1","",c,"","",true);w.Code!=200{t.Fatal("history",w.Code)}
+
  if w=req("POST","/updates",`{"action":"check"}`,c,"","",true);w.Code!=403{t.Fatal("update accepted without CSRF")}
  if w=req("GET","/users","",vc,"","",true);w.Code!=403{t.Fatal("viewer listed users")}
 	if w=req("GET","/audit","",vc,"","",true);w.Code!=403{t.Fatal("viewer read audit")}

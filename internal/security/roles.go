@@ -14,6 +14,14 @@ const (
 	SystemWrite Permission = "management.system.write"
 	ConnectivityRead Permission = "management.connectivity.read"
 	ConnectivityWrite Permission = "management.connectivity.write"
+ SoftwareRead Permission = "management.software.read"
+ SoftwareRegistryWrite Permission = "management.software.registry.write"
+ SoftwareTrustWrite Permission = "management.software.trust.write"
+ // Runtime permissions are reserved; no role receives them until the relevant phase.
+ SoftwareAcquire Permission = "management.software.release.acquire"
+ SoftwarePublish Permission = "management.software.artifact.publish"
+ SoftwareDeploy Permission = "management.software.deployment.execute"
+ SoftwareRollback Permission = "management.software.deployment.rollback"
 )
 
 const (
@@ -32,15 +40,15 @@ type Role struct {
 // Roles are built-in and explicit. No wildcard permission or custom role
 // editing exists; future actions must be assigned deliberately.
 func Roles() []Role {
-	read := []Permission{SystemRead, LibraryRead, FluxRead, EventsRead}
+	read := []Permission{SystemRead, LibraryRead, FluxRead, EventsRead, SoftwareRead}
 	combine := func(extra ...Permission) []Permission {
 		return append(append([]Permission{}, read...), extra...)
 	}
 	return []Role{
-		{Administrator, "Administrator", combine(UserRead, UserWrite, RoleWrite, SessionRead, SessionRevoke, AuditRead, FluxWrite, ClientWrite, PolicyWrite, VaultWrite, SystemWrite, ConnectivityRead, ConnectivityWrite)},
+		{Administrator, "Administrator", combine(UserRead, UserWrite, RoleWrite, SessionRead, SessionRevoke, AuditRead, FluxWrite, ClientWrite, PolicyWrite, VaultWrite, SystemWrite, ConnectivityRead, ConnectivityWrite, SoftwareRegistryWrite, SoftwareTrustWrite)},
 		{Operator, "Operator", combine(FluxWrite, ConnectivityRead)},
 		{Viewer, "Viewer", combine()},
-		{SecurityAdministrator, "Security Administrator", combine(UserRead, UserWrite, SessionRead, SessionRevoke, AuditRead, ClientWrite, PolicyWrite, VaultWrite, ConnectivityRead)},
+		{SecurityAdministrator, "Security Administrator", combine(UserRead, UserWrite, SessionRead, SessionRevoke, AuditRead, ClientWrite, PolicyWrite, VaultWrite, ConnectivityRead, SoftwareTrustWrite)},
 	}
 }
 

@@ -180,7 +180,7 @@ func(v *Vault) Delete(ctx context.Context,a SessionActor,id string,expected int6
  r,e:=getVault(ctx,tx,id);if e!=nil{return e};if expected!=r.Revision||r.Enabled{return ErrVaultConflict}
  referenced,e:=connectivityVaultReferenced(ctx,tx,id);if e!=nil{return e};if referenced{return ErrVaultConflict}
  var n int
- if e=tx.QueryRowContext(ctx,"SELECT count(*) FROM vault_grants WHERE record_id=?",id).Scan(&n);e!=nil{return e};if n!=0{return ErrVaultConflict}
+ if e=tx.QueryRowContext(ctx,"SELECT (SELECT count(*) FROM vault_grants WHERE record_id=?)+(SELECT count(*) FROM software_vault_grants WHERE record_id=?)+(SELECT count(*) FROM software_registry_revisions WHERE credential_id=?)+(SELECT count(*) FROM software_definition_revisions WHERE key_id=?)",id,id,id,id).Scan(&n);e!=nil{return e};if n!=0{return ErrVaultConflict}
  if e=tx.QueryRowContext(ctx,`SELECT count(*) FROM (SELECT definition FROM pipeline_drafts UNION ALL SELECT definition FROM pipeline_revisions),json_each(CAST(definition AS TEXT),'$.steps') WHERE json_extract(json_each.value,'$.crypto.key_ref')=?`,"vault://"+id).Scan(&n);e!=nil{return e};if n!=0{return ErrVaultConflict}
  rows,e:=tx.QueryContext(ctx,"SELECT definition FROM fluxes UNION ALL SELECT definition FROM flux_drafts UNION ALL SELECT definition FROM flux_revisions");if e!=nil{return e};defer rows.Close()
  for rows.Next(){var b []byte;var d flux.Definition;if e=rows.Scan(&b);e!=nil{return e};if e=json.Unmarshal(b,&d);e!=nil{return e};if slices.Contains(d.SecretRefs,"vault://"+id){return ErrVaultConflict}}
