@@ -70,6 +70,7 @@ func TestSchema5ClientMigrationPreservesHumanSession(t *testing.T){
 	c,e:=s.CredentialByName(ctx,"admin");if e!=nil{t.Fatal(e)}
 	token:=[]byte("human-session")
 	if _,e=s.CompleteLogin(ctx,c,"human-session",token,now);e!=nil{t.Fatal(e)}
+	dropSchema17ForTest(t,s)
 	for _,stmt:=range []string{
 		 "DROP TABLE worker_group_revisions", "DROP TABLE worker_groups", "DROP TABLE webdav_locks",
 		"DROP TABLE webdav_properties",

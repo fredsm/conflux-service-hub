@@ -60,6 +60,7 @@ func TestSchema4HumanMigrationPreservesAdmin(t *testing.T){
 	s,e:=Open(ctx,path);if e!=nil{t.Fatal(e)}
 	if e=s.BootstrapAdmin(ctx,"admin-id","admin","hash");e!=nil{t.Fatal(e)}
 	// Reconstruct the Stage 3C schema exactly where it differs.
+	dropSchema17ForTest(t,s)
 	for _,stmt:=range []string{
 		"DROP TABLE sessions",
 		 "DROP TABLE worker_group_revisions", "DROP TABLE worker_groups", "DROP TABLE webdav_locks",

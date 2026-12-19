@@ -23,6 +23,7 @@ func TestConnectivitySchema7Migration(t *testing.T) {
 	if _,err=s.CompleteLogin(ctx,c,"session",[]byte("session-hash"),now);err!=nil{t.Fatal(err)}
 	legacy:=Resource{ID:"legacy",Name:"Legacy",Kind:"upstream",Settings:json.RawMessage(`{"opaque":"preserve-only"}`)}
 	if err=s.PutResource(ctx,legacy);err!=nil{t.Fatal(err)}
+	dropSchema17ForTest(t,s)
 	for _,stmt:=range []string{
 		"DROP TABLE worker_group_revisions", "DROP TABLE worker_groups", "DROP TABLE webdav_locks",
 		"DROP TABLE webdav_properties",

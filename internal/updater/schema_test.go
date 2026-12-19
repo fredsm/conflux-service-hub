@@ -41,13 +41,20 @@ func TestSchemaUpgradePreservesBackupAndDoesNotDowngrade(t *testing.T) {
 			}
 			if e:=switchRelease(root,"v1.0.0");e!=nil{t.Fatal(e)}
 			path:=filepath.Join(state,"live.db")
-			db,e:=store.Open(ctx,path);if e!=nil{t.Fatal(e)};if e=db.Close();e!=nil{t.Fatal(e)}
-			// Reconstruct the actual pre-migration table set and version.
+			// Construct schema 3 directly, not by downgrading the current schema.
+			// Newer tables and columns must never leak into the legacy backup.
+			if e:=os.WriteFile(path,nil,0600);e!=nil{t.Fatal(e)}
 			legacy,e:=sql.Open("sqlite",path);if e!=nil{t.Fatal(e)}
-			for _,table:=range []string{"worker_group_revisions","worker_groups","webdav_locks","webdav_properties","client_ssh_keys","file_mutation_journal","file_transfer_reservations","file_client_quota_usage","file_quota_usage","file_upload_sessions", "payload_crypto_grants","payload_crypto_usage","pipeline_drafts","pipeline_revisions","pipeline_heads","client_certificates","connectivity_managed","vault_grants","vault_entries","vault_state","vault_keys","sessions","client_credentials","client_identities","user_roles","permissions","roles","users","access_policies","vault_records","audit_events"}{
-				if _,e=legacy.Exec("DROP TABLE "+table);e!=nil{t.Fatal(e)}
-			}
-			if _,e=legacy.Exec("DELETE FROM schema_migrations WHERE version>=4; PRAGMA user_version=3; INSERT INTO platform_settings VALUES ('legacy','retained')");e!=nil{t.Fatal(e)}
+			if _,e=legacy.Exec(`
+CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+INSERT INTO schema_migrations VALUES (1,'legacy'),(2,'legacy'),(3,'legacy');
+CREATE TABLE platform_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO platform_settings VALUES ('legacy','retained');
+CREATE TABLE fluxes (id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK(revision > 0), definition BLOB NOT NULL);
+CREATE TABLE flux_revisions (flux_id TEXT NOT NULL, revision INTEGER NOT NULL, definition BLOB NOT NULL, PRIMARY KEY(flux_id,revision), FOREIGN KEY(flux_id) REFERENCES fluxes(id));
+CREATE TABLE flux_drafts (id TEXT PRIMARY KEY, base_revision INTEGER NOT NULL, definition BLOB NOT NULL);
+CREATE TABLE resources (id TEXT PRIMARY KEY, definition BLOB NOT NULL);
+PRAGMA user_version=3;`);e!=nil{legacy.Close();t.Fatal(e)}
 			if e=legacy.Close();e!=nil{t.Fatal(e)}
 			svc:=&migratingService{database:path,running:true,fail:fail}
 			e=ActivateSchema(ctx,root,state,path,"v1.1.0",schema.Current,svc)
@@ -56,6 +63,14 @@ func TestSchemaUpgradePreservesBackupAndDoesNotDowngrade(t *testing.T) {
 			if h.Pending.PreviousSchema!=schema.Legacy||h.Pending.NextSchema!=schema.Current{t.Fatalf("missing schema journal: %+v",h.Pending)}
 			old,e:=inspect(ctx,h.Pending.Backup);if e!=nil||old!=schema.Legacy{t.Fatalf("backup schema: %d %v",old,e)}
 			current,e:=inspect(ctx,path);if e!=nil||current!=schema.Current{t.Fatalf("live schema: %d %v",current,e)}
+			// Both the pre-migration snapshot and migrated live database retain data.
+			for _,p:=range []string{h.Pending.Backup,path}{
+				check,e:=sql.Open("sqlite",p);if e!=nil{t.Fatal(e)}
+				var value string
+				e=check.QueryRow("SELECT value FROM platform_settings WHERE key='legacy'").Scan(&value)
+				closeErr:=check.Close()
+				if e!=nil||closeErr!=nil||value!="retained"{t.Fatalf("legacy configuration in %s: %q %v %v",p,value,e,closeErr)}
+			}
 			if fail {
 				if svc.running||h.Current!="v1.1.0"{t.Fatal("unsafe rollback after migration")}
 				if e=Recover(ctx,root,state,path,svc);e==nil||svc.running{t.Fatal("unsafe recovery")}
