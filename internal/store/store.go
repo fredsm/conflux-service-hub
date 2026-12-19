@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 	"sync/atomic"
+ "sync"
 
 	"github.com/fredsm/conflux-service-hub/internal/schema"
 
@@ -20,6 +21,8 @@ import (
 const SchemaVersion = schema.Current
 
 type Store struct {
+ discoveryMu sync.Mutex
+ discoveryActive map[string]bool
 	db *sql.DB
 	httpsFiles atomic.Bool
  workerExecution atomic.Bool

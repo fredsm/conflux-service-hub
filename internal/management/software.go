@@ -30,6 +30,14 @@ func (h *HumanAuth) softwareError(w http.ResponseWriter, r *http.Request, e erro
 	switch {
 	case errors.Is(e, software.ErrInvalid):
 		writeError(w, r, 400, "invalid_software_configuration")
+	case errors.Is(e, software.ErrBusy):
+		writeError(w, r, 429, "software_discovery_busy")
+	case errors.Is(e, software.ErrNoRelease):
+		writeError(w, r, 404, "software_release_not_found")
+	case errors.Is(e, software.ErrLimit):
+		writeError(w, r, 409, "software_discovery_limit")
+	case errors.Is(e, software.ErrProvider), errors.Is(e, context.DeadlineExceeded):
+		writeError(w, r, 502, "software_provider_unavailable")
 	case errors.Is(e, store.ErrConflict):
 		writeError(w, r, 409, "revision_conflict")
 	default:
@@ -103,6 +111,7 @@ func (h *HumanAuth) registerSoftware(mux *http.ServeMux, protect protectFunc) {
 	const root = "/management/v1/software"
 	registerSoftwareMetadata(h, mux, protect, root+"/registries", h.db.ListSoftwareRegistries, h.db.SoftwareRegistry, h.db.PutSoftwareRegistry)
 	registerSoftwareMetadata(h, mux, protect, root+"/definitions", h.db.ListSoftwareDefinitions, h.db.SoftwareDefinition, h.db.PutSoftwareDefinition)
+	h.registerSoftwareDiscovery(mux, protect, root+"/definitions/{id}")
 	mux.HandleFunc("PUT "+root+"/registries/{id}/credential-grant", protect(security.SoftwareTrustWrite, func(w http.ResponseWriter, r *http.Request) {
 		if !csrf(w, r) {
 			return

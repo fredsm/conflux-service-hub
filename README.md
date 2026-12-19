@@ -118,3 +118,5 @@ Stage 9S–9U: [typed worker groups, Flux placement and operational diagnostics]
 Stage 9V–9X: [native process placement opt-in, coordinated shutdown/update and deployment acceptance](docs/stage-9-deployment.md). Stage 9 implementation is complete on schema 16; final CI and real LXC verification remain separate gates. Existing installations stay embedded unless the operator enables independent placement.
 
 Stage 10A–10C: [software registry metadata, schema 17, scoped authorization and configuration contracts](docs/stage-10-foundation.md). No acquisition, publication, deployment or external execution is enabled; existing CONFLUX self-update control remains separate.
+
+Stage 10D–10F: [bounded release discovery and immutable release observations](docs/stage-10-discovery.md). GitHub, generic manifest, explicit HTTPS and manual metadata are supported on schema 17; no artifact acquisition or application execution.

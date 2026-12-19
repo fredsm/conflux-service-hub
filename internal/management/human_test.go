@@ -68,6 +68,15 @@ func TestHumanHTTPSBoundaryAndRBAC(t *testing.T){
  if w=req("GET","/software/registries","",vc,"","",true);w.Code!=200||!strings.Contains(w.Body.String(),`"execution_available":false`){t.Fatal("metadata read",w.Code,w.Body.String())}
  if w=req("PUT","/software/registries/test-registry",softwareBody,c,proof,"",true);w.Code!=409{t.Fatal("stale software update",w.Code)}
  if w=req("GET","/software/registries/test-registry/revisions/1","",c,"","",true);w.Code!=200{t.Fatal("history",w.Code)}
+ defBody:=`{"definition":{"id":"test-app","name":"App","registry_id":"test-registry","registry_revision":1,"enabled":true,"channel":"exact","version":"v1","trust":{"mode":"retain-only"}},"expected_revision":0}`
+ if w=req("PUT","/software/definitions/test-app",defBody,c,proof,"",true);w.Code!=200{t.Fatal("definition",w.Code,w.Body.String())}
+ releaseBody:=`{"expected_revision":1,"release":{"source_id":"v1","version":"v1","published_at":1,"prerelease":false,"assets":[{"id":"linux","name":"app-linux-amd64","platform":{"os":"linux","arch":"amd64"},"size":123}]}}`
+ if w=req("POST","/software/definitions/test-app/releases",releaseBody,vc,proof,"",true);w.Code!=403{t.Fatal("viewer wrote release",w.Code)}
+ if w=req("POST","/software/definitions/test-app/releases",releaseBody,c,"","",true);w.Code!=403{t.Fatal("release CSRF",w.Code)}
+ if w=req("POST","/software/definitions/test-app/releases",releaseBody,c,proof,"",true);w.Code!=200||!strings.Contains(w.Body.String(),"selected_release_id"){t.Fatal("manual registration",w.Code,w.Body.String())}
+ if w=req("GET","/software/definitions/test-app/releases","",vc,"","",true);w.Code!=200||!strings.Contains(w.Body.String(),`"acquisition_available":false`){t.Fatal("release history",w.Code,w.Body.String())}
+ if w=req("POST","/software/definitions/test-app/discover",`{"expected_revision":1}`,c,proof,"",true);w.Code!=400{t.Fatal("manual discovery admitted",w.Code)}
+
 
  if w=req("POST","/updates",`{"action":"check"}`,c,"","",true);w.Code!=403{t.Fatal("update accepted without CSRF")}
  if w=req("GET","/users","",vc,"","",true);w.Code!=403{t.Fatal("viewer listed users")}

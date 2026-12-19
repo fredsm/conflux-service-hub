@@ -45,8 +45,8 @@ type CredentialPin struct {
 
 func (p CredentialPin) Valid() bool { return ValidID(p.RecordID) && validRevision(p.Version) }
 
-// Registry is configuration only. Enabled denotes desired availability for a
-// future provider; it does not start any job.
+// Registry is configuration only. Enabled permits explicitly requested discovery;
+// it does not start any background job.
 type Registry struct {
 	ID         string         `json:"id"`
 	Name       string         `json:"name"`
@@ -147,7 +147,7 @@ func (d Definition) Validate() error {
 			return ErrInvalid
 		}
 	case Exact:
-		if !validText(d.Version, 128) || strings.ContainsAny(d.Version, "/\\?#") {
+		if !validVersion(d.Version) {
 			return ErrInvalid
 		}
 	default:
