@@ -1,0 +1,136 @@
+//go:build linux
+
+package workeripc
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+func socketPeer(conn *net.UnixConn) (Peer, error) {
+	raw, e := conn.SyscallConn()
+	if e != nil {
+		return Peer{}, ErrDenied
+	}
+	var cred *syscall.Ucred
+	var inner error
+	if e = raw.Control(func(fd uintptr) {
+		cred, inner = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	}); e != nil || inner != nil || cred == nil {
+		return Peer{}, ErrDenied
+	}
+	return Peer{UID: cred.Uid, GID: cred.Gid, PID: cred.Pid}, nil
+}
+
+func socketPath(path string) bool {
+	return filepath.IsAbs(path) && filepath.Clean(path) == path && len(path) < 108 && filepath.Base(path) != "." && filepath.Base(path) != "/"
+}
+
+// checkDirectory accepts a private 0700 directory or a group-traversable
+// 0750 directory owned by the Core service user. No symlink or writable
+// ancestor (except root-owned sticky directories such as /tmp) is allowed.
+func checkDirectory(path string) (os.FileInfo, error) {
+	dir := filepath.Dir(path)
+	info, e := os.Lstat(dir)
+	if e != nil {
+		return nil, ErrDenied
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || st.Uid != uint32(os.Geteuid()) || (info.Mode().Perm() != 0700 && info.Mode().Perm() != 0750) {
+		return nil, ErrDenied
+	}
+	for p := filepath.Dir(dir); ; p = filepath.Dir(p) {
+		i, e := os.Lstat(p)
+		if e != nil || !i.IsDir() {
+			return nil, ErrDenied
+		}
+		stat, ok := i.Sys().(*syscall.Stat_t)
+		if !ok || (stat.Uid != 0 && stat.Uid != uint32(os.Geteuid())) {
+			return nil, ErrDenied
+		}
+		if i.Mode().Perm()&0022 != 0 && !(stat.Uid == 0 && i.Mode()&os.ModeSticky != 0) {
+			return nil, ErrDenied
+		}
+		if p == "/" {
+			break
+		}
+	}
+	return info, nil
+}
+
+// Serve owns one explicitly provisioned socket until context cancellation.
+// Never removes an existing or stale socket. The supervisor provisions the
+// directory and manages restart cleanup; no privileged filesystem changes.
+func Serve(ctx context.Context, path string, b *Broker) error {
+	if b == nil || !socketPath(path) || os.Geteuid() == 0 {
+		return ErrDenied
+	}
+	dir, e := checkDirectory(path)
+	if e != nil {
+		return e
+	}
+	if _, e = os.Lstat(path); !errors.Is(e, os.ErrNotExist) {
+		return ErrDenied
+	}
+	l, e := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if e != nil {
+		return ErrUnavailable
+	}
+	l.SetUnlinkOnClose(false)
+	defer l.Close()
+	created, e := os.Lstat(path)
+	if e != nil || created.Mode()&os.ModeSocket == 0 {
+		return ErrUnavailable
+	}
+	defer func() {
+		if i, e := os.Lstat(path); e == nil && os.SameFile(i, created) {
+			_ = os.Remove(path)
+		}
+	}()
+	mode := os.FileMode(0600)
+	if dir.Mode().Perm() == 0750 {
+		mode = 0660
+		ds := dir.Sys().(*syscall.Stat_t)
+		ss, ok := created.Sys().(*syscall.Stat_t)
+		if !ok || ds.Gid != ss.Gid {
+			return ErrDenied
+		}
+	}
+	if os.Chmod(path, mode) != nil {
+		return ErrDenied
+	}
+	return serve(ctx, l, b)
+}
+
+func dialPeer(ctx context.Context, path string, expected Peer) (net.Conn, error) {
+	if !socketPath(path) || !expected.valid() {
+		return nil, ErrDenied
+	}
+	i, e := os.Lstat(path)
+	if e != nil || i.Mode()&os.ModeSocket == 0 || i.Mode().Perm()&0007 != 0 {
+		return nil, ErrDenied
+	}
+	st, ok := i.Sys().(*syscall.Stat_t)
+	if !ok || st.Uid != expected.UID {
+		return nil, ErrDenied
+	}
+	conn, e := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	if e != nil {
+		return nil, ErrUnavailable
+	}
+	unix, ok := conn.(*net.UnixConn)
+	if !ok {
+		conn.Close()
+		return nil, ErrDenied
+	}
+	peer, e := socketPeer(unix)
+	if e != nil || peer != expected {
+		conn.Close()
+		return nil, ErrDenied
+	}
+	return conn, nil
+}

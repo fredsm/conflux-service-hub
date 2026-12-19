@@ -93,3 +93,5 @@ Stage 8V–8X: [typed File Services console, SSH key management, quota/transfer 
 
 
 Stage 9A–9C: [execution placement contracts, revisioned worker-group configuration, schema 16 and common executor interface](stage-9-foundation.md). All existing execution remains embedded; worker metadata and drafts are configuration-only until later checkpoints. Stage 8 passed both CI workflows at `85acf5f`.
+
+Stage 9D–9F: [bounded Linux IPC, process-bound launch registration and scoped revision snapshots](stage-9-ipc.md) on schema 16. Worker execution and socket activation remain unavailable; 9G–9I addresses worker runtime and supervision.

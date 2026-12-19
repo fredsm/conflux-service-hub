@@ -24,6 +24,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/transfer"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
+	"github.com/fredsm/conflux-service-hub/internal/workeripc"
 )
 
 type App struct {
@@ -35,6 +36,7 @@ type App struct {
 	Processing   *processing.Engine
 	CheckStorage func(context.Context, string) (storage.Status, error)
 	Transfers *transfer.Manager
+	Workers *workeripc.Broker
 	stopTransfers context.CancelFunc
 	transferDone chan struct{}
 }
@@ -244,7 +246,7 @@ func OpenWithSFTP(ctx context.Context,databasePath,keyDir string,protected []net
 		}
 		return storageService.Probe(ctx, storage.Resource{ID: id, Revision: rec.Revision, Definition: *rec.Definition.Storage}), nil
 	}
-	a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane, Processing: engine, CheckStorage: checkStorage}
+	a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane, Processing: engine, CheckStorage: checkStorage, Workers: workeripc.NewBroker(s.WorkerSnapshot)}
 	if enabled {
 		if len(approved)==0{_ = a.Close();return nil,storage.ErrDenied}
 		tr,e:=transfer.NewWithPublicationHook(ctx,s,storageService,filepath.Join(filepath.Dir(databasePath),"file-transfers"),cacheBudget.InvalidateLocal)
@@ -309,6 +311,7 @@ func (a *App) Health(ctx context.Context) error {
 func (a *App) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if a.Workers!=nil{a.Workers.Close()}
 	if a.stopTransfers!=nil{a.stopTransfers();<-a.transferDone}
 	result:=errors.Join(a.Plane.Close(ctx),a.Orchestrator.Close(ctx))
 	if a.Transfers!=nil{result=errors.Join(result,a.Transfers.Close(ctx))}
