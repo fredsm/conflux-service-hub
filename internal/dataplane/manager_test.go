@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+ "os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -64,7 +65,8 @@ func checkClosed(t *testing.T, address string) {
 	}
 }
 
-func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T) {
+func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T){testLiveListenerRoutingAuthorizationAndRecovery(t,false)}
+func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T,independent bool) {
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
 	path := filepath.Join(t.TempDir(), "db")
@@ -126,7 +128,8 @@ func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer func() { bounded, cancel := context.WithTimeout(ctx, 3*time.Second); defer cancel(); m.Close(bounded) }()
+	defer func() { bounded, cancel := context.WithTimeout(ctx, 5*time.Second); defer cancel(); m.Close(bounded) }()
+
 	reconcile := func() {
 		t.Helper()
 		if e := m.Reconcile(ctx); e != nil {
@@ -153,6 +156,7 @@ func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T) {
 	put(l, 1)
 	reconcile()
 	status("edge", "running", "ready")
+ if independent{before,_:=m.Status("edge");if before.Ownership!="embedded"||before.OwnerPID!=0{t.Fatal(before)};if e=m.EnableIndependentIngress();e!=nil{t.Fatal(e)};reconcile();status("edge","running","ready");after,_:=m.Status("edge");if after.Ownership!="independent"||after.OwnerPID<=0{t.Fatal(after)}}
 	// Reserved and externally occupied binds fail independently.
 	blocked := connectivity.Definition{ID: "blocked", Name: "Blocked", Kind: connectivity.ListenerKind, Configuration: connectivity.Configuration{Listener: &connectivity.Listener{Address: p1.Addr().String(), Protocol: "http", Enabled: true}}}
 	put(blocked, 0)
@@ -164,8 +168,9 @@ func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T) {
 	status("retry", "failed", "bind_failed")
 	status("edge", "running", "ready")
 	busy.Close()
-	reconcile()
-	status("retry", "running", "ready")
+ if independent{st,_:=m.Status("retry");if st.RetryAt==nil||st.OwnerPID!=0{t.Fatal("missing retry fence",st)};time.Sleep(time.Until(*st.RetryAt)+50*time.Millisecond)}
+ reconcile()
+ status("retry", "running", "ready")
 	resp, e := http.Get("http://" + retry.Listener.Address + "/")
 	if e != nil {
 		t.Fatal(e)
@@ -248,7 +253,15 @@ func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T) {
 		t.Fatal(e)
 	}
 	check(client, "GET", "/maps", issued.Token, "", 200)
-	check(client, "POST", "/maps", issued.Token, "", 405)
+ if independent{
+  st,_:=m.Status("edge");if st.Ownership!="independent"||st.OwnerPID<=0||st.OwnerPID==os.Getpid(){t.Fatal(st)}
+  proc,e:=os.FindProcess(st.OwnerPID);if e!=nil{t.Fatal(e)};if e=proc.Kill();e!=nil{t.Fatal(e)};_=proc.Release()
+  deadline:=time.Now().Add(12*time.Second);failed:=false
+  for time.Now().Before(deadline){reconcile();next,_:=m.Status("edge");if next.State=="failed"{failed=true};if failed&&next.State=="running"&&next.OwnerPID!=st.OwnerPID{break};time.Sleep(50*time.Millisecond)}
+  next,_:=m.Status("edge");if !failed||next.State!="running"||next.OwnerPID==st.OwnerPID{t.Fatal("owner recovery",next)}
+  check(client,"GET","/maps",issued.Token,"",200)
+ }
+ check(client, "POST", "/maps", issued.Token, "", 405)
 	check(client, "GET", "/maps2", issued.Token, "", 403) // wildcard, not prefix lookalike.
 	r.Route.FluxID = "missing"
 	put(r, 1)
@@ -443,7 +456,8 @@ func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer m2.Close(ctx)
-	if e = m2.Reconcile(ctx); e != nil {
+ if independent{if e=m2.EnableIndependentIngress();e!=nil{t.Fatal(e)}}
+ if e = m2.Reconcile(ctx); e != nil {
 		t.Fatal(e)
 	}
 	if st, _ := m2.Status("edge"); st.State != "running" {

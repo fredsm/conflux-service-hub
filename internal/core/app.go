@@ -330,6 +330,10 @@ func(a *App) OpenWorkerSupervisor(ctx context.Context,path string)(*workerproc.S
  return s,nil
 }
 
+// EnableIndependentIngress is a trusted internal opt-in; no daemon default,
+// management endpoint, TLS identity, or listener configuration is changed.
+func(a *App) EnableIndependentIngress()error{return a.Plane.EnableIndependentIngress()}
+
 func (a *App) Close() error {
 	a.workerMu.Lock();a.workersClosed=true;supervisor:=a.workerSupervisor;workerCancel,workerDone:=a.workerCancel,a.workerDone;a.workerMu.Unlock()
  if workerCancel!=nil{workerCancel();<-workerDone}

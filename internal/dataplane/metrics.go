@@ -92,7 +92,7 @@ func(m *Manager) Diagnostics()Diagnostics{
 	if !m.lastAttempt.IsZero(){t:=m.lastAttempt;d.LastReconcileAttempt=&t}
 	if !m.lastSuccess.IsZero(){t:=m.lastSuccess;d.LastReconcileSuccess=&t}
 	for _,addr:=range m.protected{d.ProtectedAddresses=append(d.ProtectedAddresses,addr.String())}
-	for id,s:=range m.status{d.Listeners=append(d.Listeners,ListenerDiagnostics{Status:s,Counters:m.metrics[id].snapshot()})}
+	for id,s:=range m.status{d.Listeners=append(d.Listeners,ListenerDiagnostics{Status:m.observed(s),Counters:m.metrics[id].snapshot()})}
 	sort.Slice(d.Listeners,func(i,j int)bool{return d.Listeners[i].ID<d.Listeners[j].ID})
 	d.Upstream=UpstreamCounters{Attempts:m.upstream.attempts.Load(),ConfigurationRejected:m.upstream.configRejected.Load(),TransportFailed:m.upstream.transportFailed.Load(),ResponsesOpened:m.upstream.responsesOpened.Load()}
 	return d

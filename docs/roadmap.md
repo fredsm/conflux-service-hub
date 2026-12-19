@@ -99,3 +99,5 @@ Stage 9D–9F: [bounded Linux IPC, process-bound launch registration and scoped 
 Stage 9G–9I: [staged shared/dedicated worker runtime and supervised process lifecycle](stage-9-workers.md) on schema 16. Same-binary private bootstrap, bounded exact catalog, process reservations and cleanup are available to trusted internal callers only. Existing embedded placement remains active; 9J–9L adds dispatch and placement reconciliation.
 
 Stage 9J–9L: [authenticated cross-process dispatch, bounded streaming and placement reconciliation](stage-9-dispatch.md) on schema 16. Explicit internal opt-in enables only dependency-free static Direct Handler worker placement. Default embedded execution remains unchanged; 9M–9O adds independent ingress and listener recovery.
+
+Stage 9M–9O: [process-separated TCP ingress, ownership reconciliation and listener recovery](stage-9-ingress.md). Linux internal opt-in only; Core retains TLS, authorization and dispatch. Default deployment and schema 16 remain unchanged.

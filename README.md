@@ -109,3 +109,5 @@ Stage 9D–9F: [local IPC, worker registration and revision-pinned snapshots](do
 Stage 9G–9I: [shared/dedicated worker process lifecycle](docs/stage-9-workers.md). Schema 16 and default embedded deployment are unchanged; worker catalogs and process supervision remain internal until cross-process execution admission is implemented.
 
 Stage 9J–9L: [authenticated worker dispatch and placement reconciliation](docs/stage-9-dispatch.md). Restricted static Direct Handler execution is internally opt-in; default embedded deployment and schema 16 are unchanged.
+
+Stage 9M–9O: [process-separated TCP ingress, ownership reconciliation and listener recovery](docs/stage-9-ingress.md). Linux internal opt-in only; Core retains TLS, authorization and dispatch. Default deployment and schema 16 remain unchanged.

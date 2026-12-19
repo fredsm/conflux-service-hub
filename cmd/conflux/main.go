@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/core"
+ "github.com/fredsm/conflux-service-hub/internal/ingress"
  "github.com/fredsm/conflux-service-hub/internal/workerproc"
 	"github.com/fredsm/conflux-service-hub/internal/startup"
  "github.com/fredsm/conflux-service-hub/internal/vault"
@@ -33,6 +34,7 @@ var commit = "unknown"
 var buildDate = "unknown"
 
 func main() {
+ if len(os.Args)>1&&os.Args[1]==ingress.ChildArgument{if len(os.Args)!=2||ingress.RunChild()!=nil{os.Exit(1)};return}
  // Worker bootstrap is deliberately dispatched before any Core initialization.
  if len(os.Args)>1&&os.Args[1]==workerproc.ChildArgument{
   if len(os.Args)!=2||workerproc.RunChild()!=nil{os.Exit(1)}
