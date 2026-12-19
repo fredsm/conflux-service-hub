@@ -4,12 +4,12 @@ package core
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"path/filepath"
-	"log/slog"
 	"slices"
- "sync"
+	"sync"
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/cdncache"
@@ -20,32 +20,32 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
 	"github.com/fredsm/conflux-service-hub/internal/processing"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
-	"github.com/fredsm/conflux-service-hub/internal/storage"
 	"github.com/fredsm/conflux-service-hub/internal/sftpflux"
+	"github.com/fredsm/conflux-service-hub/internal/storage"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/transfer"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
 	"github.com/fredsm/conflux-service-hub/internal/workeripc"
- "github.com/fredsm/conflux-service-hub/internal/workerproc"
+	"github.com/fredsm/conflux-service-hub/internal/workerproc"
 )
 
 type App struct {
-	Store        *store.Store
-	Vault        *store.Vault
-	Library      *runtime.Library
-	Orchestrator *orchestrator.Manager
-	Plane        *dataplane.Manager
-	Processing   *processing.Engine
-	CheckStorage func(context.Context, string) (storage.Status, error)
-	Transfers *transfer.Manager
-	Workers *workeripc.Broker
- workerMu sync.Mutex
- workerSupervisor *workerproc.Supervisor
- workersClosed bool
- workerCancel context.CancelFunc
- workerDone chan struct{}
-	stopTransfers context.CancelFunc
-	transferDone chan struct{}
+	Store            *store.Store
+	Vault            *store.Vault
+	Library          *runtime.Library
+	Orchestrator     *orchestrator.Manager
+	Plane            *dataplane.Manager
+	Processing       *processing.Engine
+	CheckStorage     func(context.Context, string) (storage.Status, error)
+	Transfers        *transfer.Manager
+	Workers          *workeripc.Broker
+	workerMu         sync.Mutex
+	workerSupervisor *workerproc.Supervisor
+	workersClosed    bool
+	workerCancel     context.CancelFunc
+	workerDone       chan struct{}
+	stopTransfers    context.CancelFunc
+	transferDone     chan struct{}
 }
 
 func Open(ctx context.Context, databasePath string) (*App, error) {
@@ -63,19 +63,21 @@ func OpenWithVaultAndProtected(ctx context.Context, databasePath, keyDir string,
 // OpenWithStorageRoots accepts only deployment-provisioned exact roots.
 // Managed resource registration cannot grant filesystem access.
 func OpenWithStorageRoots(ctx context.Context, databasePath, keyDir string, protected []netip.AddrPort, approved, extraProtected []string) (*App, error) {
-	return OpenWithFileServices(ctx,databasePath,keyDir,protected,approved,extraProtected,false,nil)
+	return OpenWithFileServices(ctx, databasePath, keyDir, protected, approved, extraProtected, false, nil)
 }
 
 // OpenWithFileServices is a deployment-only opt-in. Existing read-only
 // constructors and services do not acquire a spool or write capability.
-func OpenWithFileServices(ctx context.Context,databasePath,keyDir string,protected []netip.AddrPort,approved,extraProtected []string,enabled bool,writable []string)(*App,error){
-	return OpenWithSFTP(ctx,databasePath,keyDir,protected,approved,extraProtected,enabled,writable,nil)
+func OpenWithFileServices(ctx context.Context, databasePath, keyDir string, protected []netip.AddrPort, approved, extraProtected []string, enabled bool, writable []string) (*App, error) {
+	return OpenWithSFTP(ctx, databasePath, keyDir, protected, approved, extraProtected, enabled, writable, nil)
 }
 
 // SFTP binds are explicit deployment reservations, never provided solely by
 // a management draft. Shared file services must be enabled.
-func OpenWithSFTP(ctx context.Context,databasePath,keyDir string,protected []netip.AddrPort,approved,extraProtected []string,enabled bool,writable []string,sftpBinds []netip.AddrPort)(*App,error){
-	if !enabled&&(len(writable)>0||len(sftpBinds)>0)||len(sftpBinds)>16{return nil,storage.ErrDenied}
+func OpenWithSFTP(ctx context.Context, databasePath, keyDir string, protected []netip.AddrPort, approved, extraProtected []string, enabled bool, writable []string, sftpBinds []netip.AddrPort) (*App, error) {
+	if !enabled && (len(writable) > 0 || len(sftpBinds) > 0) || len(sftpBinds) > 16 {
+		return nil, storage.ErrDenied
+	}
 	approved = append([]string(nil), approved...)
 	excluded := append([]string(nil), extraProtected...)
 	for _, p := range []string{filepath.Dir(databasePath), keyDir} {
@@ -85,7 +87,7 @@ func OpenWithSFTP(ctx context.Context,databasePath,keyDir string,protected []net
 		}
 		excluded = append(excluded, absolute)
 	}
-	storageService, err := storage.NewServiceWithWritableRoots(approved,writable,excluded)
+	storageService, err := storage.NewServiceWithWritableRoots(approved, writable, excluded)
 	if err != nil {
 		return nil, err
 	}
@@ -103,27 +105,43 @@ func OpenWithSFTP(ctx context.Context,databasePath,keyDir string,protected []net
 	if len(binds) == 0 {
 		binds = []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:8443"), netip.MustParseAddrPort("127.0.0.1:8444")}
 	}
-	approvedSFTP:=map[string]bool{}
-	for _,addr:=range sftpBinds{
-		if !addr.IsValid()||addr.Port()<1024||addr.Addr().IsUnspecified()||addr.Addr().IsMulticast()||addr.Addr().Zone()!=""||addr.Addr().Is4In6(){s.Close();return nil,storage.ErrDenied}
-		for _,other:=range binds{
-			if connectivity.BindConflict(connectivity.Listener{Address:addr.String()},connectivity.Listener{Address:other.String()}){s.Close();return nil,storage.ErrConflict}
+	approvedSFTP := map[string]bool{}
+	for _, addr := range sftpBinds {
+		if !addr.IsValid() || addr.Port() < 1024 || addr.Addr().IsUnspecified() || addr.Addr().IsMulticast() || addr.Addr().Zone() != "" || addr.Addr().Is4In6() {
+			s.Close()
+			return nil, storage.ErrDenied
 		}
-		binds=append(binds,addr);approvedSFTP[addr.String()]=true
+		for _, other := range binds {
+			if connectivity.BindConflict(connectivity.Listener{Address: addr.String()}, connectivity.Listener{Address: other.String()}) {
+				s.Close()
+				return nil, storage.ErrConflict
+			}
+		}
+		binds = append(binds, addr)
+		approvedSFTP[addr.String()] = true
 	}
 	// Never silently displace a preexisting HTTP(S) listener.
-	if len(sftpBinds)>0 {
-		after:=""
+	if len(sftpBinds) > 0 {
+		after := ""
 		for {
-			rows,e:=s.ListConnectivity(ctx,after,100);if e!=nil{s.Close();return nil,e}
-			if len(rows)==0{break}
-			for _,row:=range rows{
-				if row.Definition.Listener!=nil {
-					for _,addr:=range sftpBinds{
-						if connectivity.BindConflict(*row.Definition.Listener,connectivity.Listener{Address:addr.String()}){s.Close();return nil,storage.ErrConflict}
+			rows, e := s.ListConnectivity(ctx, after, 100)
+			if e != nil {
+				s.Close()
+				return nil, e
+			}
+			if len(rows) == 0 {
+				break
+			}
+			for _, row := range rows {
+				if row.Definition.Listener != nil {
+					for _, addr := range sftpBinds {
+						if connectivity.BindConflict(*row.Definition.Listener, connectivity.Listener{Address: addr.String()}) {
+							s.Close()
+							return nil, storage.ErrConflict
+						}
 					}
 				}
-				after=row.Definition.ID
+				after = row.Definition.ID
 			}
 		}
 	}
@@ -255,47 +273,95 @@ func OpenWithSFTP(ctx context.Context,databasePath,keyDir string,protected []net
 	}
 	a := &App{Store: s, Vault: v, Library: l, Orchestrator: m, Plane: plane, Processing: engine, CheckStorage: checkStorage, Workers: workeripc.NewBroker(s.WorkerSnapshot)}
 	if enabled {
-		if len(approved)==0{_ = a.Close();return nil,storage.ErrDenied}
-		tr,e:=transfer.NewWithPublicationHook(ctx,s,storageService,filepath.Join(filepath.Dir(databasePath),"file-transfers"),cacheBudget.InvalidateLocal)
-		if e!=nil{_ = a.Close();return nil,e}
-		a.Transfers=tr
-		resolveFiles:=func(ctx context.Context,d flux.Definition)(runtime.FilePins,error){
-			settings,e:=flux.FileSettingsFor(d);if e!=nil{return runtime.FilePins{},e}
-			if slices.Contains(settings.Operations,connectivity.FileCopy){return runtime.FilePins{},storage.ErrUnsupported}
-			pins,e:=s.ValidateFileConfiguration(ctx,d);if e!=nil{return runtime.FilePins{},e}
-			root,e:=s.Connectivity(ctx,pins.StorageID);if e!=nil{return runtime.FilePins{},e}
-			share,e:=s.Connectivity(ctx,pins.ShareID);if e!=nil{return runtime.FilePins{},e}
-			if root.Revision!=pins.StorageRevision||share.Revision!=pins.ShareRevision||root.Definition.Storage==nil||share.Definition.FileShare==nil{return runtime.FilePins{},storage.ErrConflict}
-			e=storageService.ValidateFilePreparation(storage.Resource{ID:root.Definition.ID,Revision:root.Revision,Definition:*root.Definition.Storage},storage.ShareResource{ID:share.Definition.ID,Revision:share.Revision,Definition:*share.Definition.FileShare})
-			if e!=nil{return runtime.FilePins{},e}
-			return runtime.FilePins{ShareID:pins.ShareID,ShareRevision:pins.ShareRevision,StorageID:pins.StorageID,StorageRevision:pins.StorageRevision},nil
+		if len(approved) == 0 {
+			_ = a.Close()
+			return nil, storage.ErrDenied
 		}
-		e=l.RegisterFile(resolveFiles,func(d flux.Definition,p runtime.PreparedFile)(runtime.Instance,error){return httpflux.NewFileService(d.ID,p,tr)})
-		if e!=nil{_ = a.Close();return nil,e}
+		tr, e := transfer.NewWithPublicationHook(ctx, s, storageService, filepath.Join(filepath.Dir(databasePath), "file-transfers"), cacheBudget.InvalidateLocal)
+		if e != nil {
+			_ = a.Close()
+			return nil, e
+		}
+		a.Transfers = tr
+		resolveFiles := func(ctx context.Context, d flux.Definition) (runtime.FilePins, error) {
+			settings, e := flux.FileSettingsFor(d)
+			if e != nil {
+				return runtime.FilePins{}, e
+			}
+			if slices.Contains(settings.Operations, connectivity.FileCopy) {
+				return runtime.FilePins{}, storage.ErrUnsupported
+			}
+			pins, e := s.ValidateFileConfiguration(ctx, d)
+			if e != nil {
+				return runtime.FilePins{}, e
+			}
+			root, e := s.Connectivity(ctx, pins.StorageID)
+			if e != nil {
+				return runtime.FilePins{}, e
+			}
+			share, e := s.Connectivity(ctx, pins.ShareID)
+			if e != nil {
+				return runtime.FilePins{}, e
+			}
+			if root.Revision != pins.StorageRevision || share.Revision != pins.ShareRevision || root.Definition.Storage == nil || share.Definition.FileShare == nil {
+				return runtime.FilePins{}, storage.ErrConflict
+			}
+			e = storageService.ValidateFilePreparation(storage.Resource{ID: root.Definition.ID, Revision: root.Revision, Definition: *root.Definition.Storage}, storage.ShareResource{ID: share.Definition.ID, Revision: share.Revision, Definition: *share.Definition.FileShare})
+			if e != nil {
+				return runtime.FilePins{}, e
+			}
+			return runtime.FilePins{ShareID: pins.ShareID, ShareRevision: pins.ShareRevision, StorageID: pins.StorageID, StorageRevision: pins.StorageRevision}, nil
+		}
+		e = l.RegisterFile(resolveFiles, func(d flux.Definition, p runtime.PreparedFile) (runtime.Instance, error) {
+			return httpflux.NewFileService(d.ID, p, tr)
+		})
+		if e != nil {
+			_ = a.Close()
+			return nil, e
+		}
 		s.EnableHTTPSFileServices()
- e=l.RegisterWebDAV(resolveFiles,func(d flux.Definition,p runtime.PreparedFile)(runtime.Instance,error){return httpflux.NewWebDAV(d.ID,p,tr)})
- if e!=nil{_ = a.Close();return nil,e}
- s.EnableWebDAVFileServices()
-		if len(approvedSFTP)>0{
-			e=l.RegisterSFTP(func(ctx context.Context,d flux.Definition)(runtime.FilePins,error){
-				settings,e:=flux.FileSettingsFor(d);if e!=nil||!approvedSFTP[settings.Bind]{return runtime.FilePins{},storage.ErrDenied}
-				return resolveFiles(ctx,d)
-			},func(d flux.Definition,p runtime.PreparedFile)(runtime.Instance,error){return sftpflux.New(d.ID,p,s,v,tr)})
-			if e!=nil{_ = a.Close();return nil,e}
+		e = l.RegisterWebDAV(resolveFiles, func(d flux.Definition, p runtime.PreparedFile) (runtime.Instance, error) {
+			return httpflux.NewWebDAV(d.ID, p, tr)
+		})
+		if e != nil {
+			_ = a.Close()
+			return nil, e
+		}
+		s.EnableWebDAVFileServices()
+		if len(approvedSFTP) > 0 {
+			e = l.RegisterSFTP(func(ctx context.Context, d flux.Definition) (runtime.FilePins, error) {
+				settings, e := flux.FileSettingsFor(d)
+				if e != nil || !approvedSFTP[settings.Bind] {
+					return runtime.FilePins{}, storage.ErrDenied
+				}
+				return resolveFiles(ctx, d)
+			}, func(d flux.Definition, p runtime.PreparedFile) (runtime.Instance, error) {
+				return sftpflux.New(d.ID, p, s, v, tr)
+			})
+			if e != nil {
+				_ = a.Close()
+				return nil, e
+			}
 			s.EnableSFTPFileServices()
 		}
-		sweepCtx,stop:=context.WithCancel(context.Background())
-		a.stopTransfers=stop;a.transferDone=make(chan struct{})
-		go func(){
+		sweepCtx, stop := context.WithCancel(context.Background())
+		a.stopTransfers = stop
+		a.transferDone = make(chan struct{})
+		go func() {
 			defer close(a.transferDone)
-			ticker:=time.NewTicker(time.Minute);defer ticker.Stop()
-			for{
-				select{
-				case <-sweepCtx.Done():return
+			ticker := time.NewTicker(time.Minute)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-sweepCtx.Done():
+					return
 				case <-ticker.C:
-					call,cancel:=context.WithTimeout(sweepCtx,30*time.Second)
-					e:=tr.Sweep(call);cancel()
-					if e!=nil&&sweepCtx.Err()==nil{slog.Warn("file transfer cleanup requires attention")}
+					call, cancel := context.WithTimeout(sweepCtx, 30*time.Second)
+					e := tr.Sweep(call)
+					cancel()
+					if e != nil && sweepCtx.Err() == nil {
+						slog.Warn("file transfer cleanup requires attention")
+					}
 				}
 			}
 		}()
@@ -315,34 +381,82 @@ func (a *App) Health(ctx context.Context) error {
 	return err
 }
 
-// OpenWorkerSupervisor is an internal deployment-owned opt-in; normal startup
+// OpenWorkerSupervisor is a deployment-owned opt-in; default startup
 // never calls it; management cannot choose an executable or socket path.
-func(a *App) OpenWorkerSupervisor(ctx context.Context,path string)(*workerproc.Supervisor,error){
- a.workerMu.Lock();defer a.workerMu.Unlock()
- if a.workersClosed||a.workerSupervisor!=nil{return nil,workerproc.ErrConflict}
- s,e:=workerproc.Open(ctx,path,a.Workers);if e!=nil{return nil,e}
- if e=a.Orchestrator.AttachWorkers(s);e!=nil{cleanup,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel();_=s.Close(cleanup);return nil,e}
- a.workerSupervisor=s
- life,stop:=context.WithCancel(context.Background());a.workerCancel=stop;a.workerDone=make(chan struct{})
- go func(){defer close(a.workerDone);ticker:=time.NewTicker(5*time.Second);defer ticker.Stop()
-  for{call,cancel:=context.WithTimeout(life,15*time.Second);_=a.Orchestrator.ReconcileWorkers(call);cancel();select{case <-life.Done():return;case <-ticker.C:}}
- }()
- return s,nil
+func (a *App) OpenWorkerSupervisor(ctx context.Context, path string) (*workerproc.Supervisor, error) {
+	a.workerMu.Lock()
+	defer a.workerMu.Unlock()
+	if a.workersClosed || a.workerSupervisor != nil {
+		return nil, workerproc.ErrConflict
+	}
+	s, e := workerproc.Open(ctx, path, a.Workers)
+	if e != nil {
+		return nil, e
+	}
+	if e = a.Orchestrator.AttachWorkers(s); e != nil {
+		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = s.Close(cleanup)
+		return nil, e
+	}
+	a.workerSupervisor = s
+	life, stop := context.WithCancel(context.Background())
+	a.workerCancel = stop
+	a.workerDone = make(chan struct{})
+	go func() {
+		defer close(a.workerDone)
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			call, cancel := context.WithTimeout(life, 15*time.Second)
+			_ = a.Orchestrator.ReconcileWorkers(call)
+			cancel()
+			select {
+			case <-life.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	return s, nil
 }
 
-// EnableIndependentIngress is a trusted internal opt-in; no daemon default,
+// EnableIndependentIngress is a trusted deployment opt-in; no daemon default,
 // management endpoint, TLS identity, or listener configuration is changed.
-func(a *App) EnableIndependentIngress()error{return a.Plane.EnableIndependentIngress()}
+func (a *App) EnableIndependentIngress() error { return a.Plane.EnableIndependentIngress() }
 
 func (a *App) Close() error {
-	a.workerMu.Lock();a.workersClosed=true;supervisor:=a.workerSupervisor;workerCancel,workerDone:=a.workerCancel,a.workerDone;a.workerMu.Unlock()
- if workerCancel!=nil{workerCancel();<-workerDone}
- ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
- var workerErr error
- if supervisor!=nil{workerErr=supervisor.Close(ctx)}
- if a.Workers!=nil{a.Workers.Close()}
-	if a.stopTransfers!=nil{a.stopTransfers();<-a.transferDone}
-	result:=errors.Join(workerErr,a.Plane.Close(ctx),a.Orchestrator.Close(ctx))
-	if a.Transfers!=nil{result=errors.Join(result,a.Transfers.Close(ctx))}
-	return errors.Join(result,a.Store.Close())
+	a.workerMu.Lock()
+	a.workersClosed = true
+	supervisor := a.workerSupervisor
+	workerCancel, workerDone := a.workerCancel, a.workerDone
+	a.workerMu.Unlock()
+	// Keep the supervisor and its broker available until admitted service
+	// requests have drained. The daemon normally closes the plane first;
+	// direct Core callers receive the same ordering.
+	drain, cancelDrain := context.WithTimeout(context.Background(), 10*time.Second)
+	planeErr := a.Plane.Close(drain)
+	cancelDrain()
+	if workerCancel != nil {
+		workerCancel()
+		<-workerDone
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	var workerErr error
+	if supervisor != nil {
+		workerErr = supervisor.Close(ctx)
+	}
+	if a.Workers != nil {
+		a.Workers.Close()
+	}
+	if a.stopTransfers != nil {
+		a.stopTransfers()
+		<-a.transferDone
+	}
+	result := errors.Join(planeErr, workerErr, a.Orchestrator.Close(ctx))
+	if a.Transfers != nil {
+		result = errors.Join(result, a.Transfers.Close(ctx))
+	}
+	return errors.Join(result, a.Store.Close())
 }

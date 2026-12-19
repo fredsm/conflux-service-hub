@@ -9,24 +9,24 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/netip"
- "path/filepath"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
- "strings"
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/core"
- "github.com/fredsm/conflux-service-hub/internal/ingress"
- "github.com/fredsm/conflux-service-hub/internal/workerproc"
-	"github.com/fredsm/conflux-service-hub/internal/startup"
- "github.com/fredsm/conflux-service-hub/internal/vault"
- "github.com/fredsm/conflux-service-hub/internal/store"
+	"github.com/fredsm/conflux-service-hub/internal/ingress"
 	"github.com/fredsm/conflux-service-hub/internal/management"
 	"github.com/fredsm/conflux-service-hub/internal/schema"
+	"github.com/fredsm/conflux-service-hub/internal/startup"
+	"github.com/fredsm/conflux-service-hub/internal/store"
+	"github.com/fredsm/conflux-service-hub/internal/vault"
+	"github.com/fredsm/conflux-service-hub/internal/workerproc"
 )
 
 var version = "0.0.1-dev"
@@ -34,118 +34,296 @@ var commit = "unknown"
 var buildDate = "unknown"
 
 func main() {
- if len(os.Args)>1&&os.Args[1]==ingress.ChildArgument{if len(os.Args)!=2||ingress.RunChild()!=nil{os.Exit(1)};return}
- // Worker bootstrap is deliberately dispatched before any Core initialization.
- if len(os.Args)>1&&os.Args[1]==workerproc.ChildArgument{
-  if len(os.Args)!=2||workerproc.RunChild()!=nil{os.Exit(1)}
-  return
- }
-	if err := run(); err != nil { slog.Error("CONFLUX stopped","error",err);os.Exit(1) }
+	if len(os.Args) > 1 && os.Args[1] == ingress.ChildArgument {
+		if len(os.Args) != 2 || ingress.RunChild() != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	// Worker bootstrap is deliberately dispatched before any Core initialization.
+	if len(os.Args) > 1 && os.Args[1] == workerproc.ChildArgument {
+		if len(os.Args) != 2 || workerproc.RunChild() != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if err := run(); err != nil {
+		slog.Error("CONFLUX stopped", "error", err)
+		os.Exit(1)
+	}
 }
 
 func loopback(address string) error {
-	host,_,err:=net.SplitHostPort(address)
-	if err!=nil{return err}
-	ip:=net.ParseIP(host)
-	if ip==nil||!ip.IsLoopback(){return errors.New("Stage 3 management listeners must bind to a loopback IP")}
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return errors.New("Stage 3 management listeners must bind to a loopback IP")
+	}
 	return nil
 }
 
 func server(handler http.Handler) *http.Server {
-	return &http.Server{Handler:handler,ReadHeaderTimeout:5*time.Second,ReadTimeout:15*time.Second,WriteTimeout:15*time.Second,IdleTimeout:30*time.Second,MaxHeaderBytes:32<<10,TLSConfig:&tls.Config{MinVersion:tls.VersionTLS12}}
+	return &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 }
 
-func run() error {
-	addr:=flag.String("listen",startup.Env("CONFLUX_LISTEN","127.0.0.1:8443"),"management listen IP and port")
-	mode:=flag.String("management-mode",os.Getenv("CONFLUX_MANAGEMENT_MODE"),"local, direct-https, or trusted-proxy")
- trusted:=flag.String("trusted-proxies",os.Getenv("CONFLUX_TRUSTED_PROXIES"),"comma-separated exact trusted proxy IPs")
- proxyHost:=flag.String("proxy-host",os.Getenv("CONFLUX_PROXY_HOST"),"trusted proxy public hostname")
- probe:=flag.String("health-listen",startup.Env(startup.HealthEnv,startup.HealthDefault),"dedicated loopback updater probe address")
-	cert:=flag.String("tls-cert",os.Getenv("CONFLUX_TLS_CERT"),"management TLS certificate")
-	key:=flag.String("tls-key",os.Getenv("CONFLUX_TLS_KEY"),"management TLS private key")
-	database:=flag.String("database",startup.Env(startup.DatabaseEnv,"data/conflux.db"),"local SQLite database path")
- sftpBinds:=flag.String("sftp-binds",os.Getenv("CONFLUX_SFTP_BINDS"),"comma-separated exact deployment-approved SFTP IP:port addresses (default none)")
- fileServices:=flag.Bool("enable-file-services",os.Getenv("CONFLUX_ENABLE_FILE_SERVICES")=="true","enable HTTPS File Service, WebDAV and approved SFTP runtimes (default false)")
- writableRoots:=flag.String("writable-storage-roots",os.Getenv("CONFLUX_WRITABLE_STORAGE_ROOTS"),"comma-separated explicitly writable subset of storage roots")
- storageRoots:=flag.String("storage-roots",os.Getenv("CONFLUX_STORAGE_ROOTS"),"comma-separated exact operator-approved CDN storage roots (default: none)")
- keyDir:=flag.String("vault-key-dir",os.Getenv("CONFLUX_VAULT_KEY_DIR"),"private Vault key directory (default: database path + .vault-keys)")
- rotateVault:=flag.Bool("vault-rotate-key",false,"rotate Vault master key locally with service stopped")
- checkVault:=flag.Bool("vault-check",false,"check Vault keys locally")
- showVersion:=flag.Bool("version",false,"print version")
-	buildInfo:=flag.Bool("build-info",false,"print JSON build metadata")
-	schemaOnly:=flag.Bool("schema-version",false,"print database schema version")
-	bootstrap:=flag.String("bootstrap-admin","","provision first administrator locally")
-	recoverAdmin:=flag.String("recover-admin","","reset an existing administrator locally")
-	stdin:=flag.Bool("password-stdin",false,"read provisioning password from stdin")
-	minimum:=flag.Int("password-min-length",12,"minimum new password length in bytes (12-128)")
+func run() (resultErr error) {
+	addr := flag.String("listen", startup.Env("CONFLUX_LISTEN", "127.0.0.1:8443"), "management listen IP and port")
+	mode := flag.String("management-mode", os.Getenv("CONFLUX_MANAGEMENT_MODE"), "local, direct-https, or trusted-proxy")
+	trusted := flag.String("trusted-proxies", os.Getenv("CONFLUX_TRUSTED_PROXIES"), "comma-separated exact trusted proxy IPs")
+	proxyHost := flag.String("proxy-host", os.Getenv("CONFLUX_PROXY_HOST"), "trusted proxy public hostname")
+	probe := flag.String("health-listen", startup.Env(startup.HealthEnv, startup.HealthDefault), "dedicated loopback updater probe address")
+	cert := flag.String("tls-cert", os.Getenv("CONFLUX_TLS_CERT"), "management TLS certificate")
+	key := flag.String("tls-key", os.Getenv("CONFLUX_TLS_KEY"), "management TLS private key")
+	database := flag.String("database", startup.Env(startup.DatabaseEnv, "data/conflux.db"), "local SQLite database path")
+	sftpBinds := flag.String("sftp-binds", os.Getenv("CONFLUX_SFTP_BINDS"), "comma-separated exact deployment-approved SFTP IP:port addresses (default none)")
+	fileServices := flag.Bool("enable-file-services", os.Getenv("CONFLUX_ENABLE_FILE_SERVICES") == "true", "enable HTTPS File Service, WebDAV and approved SFTP runtimes (default false)")
+	writableRoots := flag.String("writable-storage-roots", os.Getenv("CONFLUX_WRITABLE_STORAGE_ROOTS"), "comma-separated explicitly writable subset of storage roots")
+	storageRoots := flag.String("storage-roots", os.Getenv("CONFLUX_STORAGE_ROOTS"), "comma-separated exact operator-approved CDN storage roots (default: none)")
+	keyDir := flag.String("vault-key-dir", os.Getenv("CONFLUX_VAULT_KEY_DIR"), "private Vault key directory (default: database path + .vault-keys)")
+	rotateVault := flag.Bool("vault-rotate-key", false, "rotate Vault master key locally with service stopped")
+	checkVault := flag.Bool("vault-check", false, "check Vault keys locally")
+	showVersion := flag.Bool("version", false, "print version")
+	buildInfo := flag.Bool("build-info", false, "print JSON build metadata")
+	schemaOnly := flag.Bool("schema-version", false, "print database schema version")
+	bootstrap := flag.String("bootstrap-admin", "", "provision first administrator locally")
+	recoverAdmin := flag.String("recover-admin", "", "reset an existing administrator locally")
+	stdin := flag.Bool("password-stdin", false, "read provisioning password from stdin")
+	minimum := flag.Int("password-min-length", 12, "minimum new password length in bytes (12-128)")
 	flag.Parse()
-	if *minimum<12||*minimum>128{return errors.New("password minimum must be between 12 and 128 bytes")}
-	if flag.NArg()!=0||(*bootstrap!=""&&*recoverAdmin!="")||(*stdin&&*bootstrap==""&&*recoverAdmin==""){return errors.New("conflicting arguments")}
-	if (*rotateVault||*checkVault)&&(*bootstrap!=""||*recoverAdmin!=""||*showVersion||*buildInfo||*schemaOnly||(*rotateVault&&*checkVault)){return errors.New("conflicting vault arguments")}
- if *keyDir==""{*keyDir=vault.DefaultKeyDir(*database)}
- if *rotateVault||*checkVault{if e:=privateVaultDatabase(*database);e!=nil{return e};ctx:=context.Background();s,e:=store.Open(ctx,*database);if e!=nil{return e};defer s.Close();v,e:=store.OpenVault(ctx,s,vault.NewKeyring(*keyDir),time.Now());if e!=nil{return e};if *rotateVault{n,e:=v.RotateKey(ctx,time.Now());if e!=nil{return e};fmt.Printf("Active Vault key version: %d\n",n);return nil};st,e:=v.Status(ctx);if e!=nil{return e};return json.NewEncoder(os.Stdout).Encode(st)}
- if *buildInfo {return json.NewEncoder(os.Stdout).Encode(map[string]any{"version":version,"commit":commit,"build_date":buildDate,"os":runtime.GOOS,"arch":runtime.GOARCH,"database_schema":schema.Current,"release_format":1})}
-	if *showVersion {fmt.Println(version);return nil}
-	if *schemaOnly {fmt.Println(schema.Current);return nil}
-	if *bootstrap!=""||*recoverAdmin!="" {
-		ctx:=context.Background()
-		username:=*bootstrap;if *recoverAdmin!=""{username=*recoverAdmin}
-		if err:=localAdmin(ctx,*database,username,*recoverAdmin!="",*stdin,*minimum);err!=nil{return err}
+	if *minimum < 12 || *minimum > 128 {
+		return errors.New("password minimum must be between 12 and 128 bytes")
+	}
+	if flag.NArg() != 0 || (*bootstrap != "" && *recoverAdmin != "") || (*stdin && *bootstrap == "" && *recoverAdmin == "") {
+		return errors.New("conflicting arguments")
+	}
+	if (*rotateVault || *checkVault) && (*bootstrap != "" || *recoverAdmin != "" || *showVersion || *buildInfo || *schemaOnly || (*rotateVault && *checkVault)) {
+		return errors.New("conflicting vault arguments")
+	}
+	if *keyDir == "" {
+		*keyDir = vault.DefaultKeyDir(*database)
+	}
+	if *rotateVault || *checkVault {
+		if e := privateVaultDatabase(*database); e != nil {
+			return e
+		}
+		ctx := context.Background()
+		s, e := store.Open(ctx, *database)
+		if e != nil {
+			return e
+		}
+		defer s.Close()
+		v, e := store.OpenVault(ctx, s, vault.NewKeyring(*keyDir), time.Now())
+		if e != nil {
+			return e
+		}
+		if *rotateVault {
+			n, e := v.RotateKey(ctx, time.Now())
+			if e != nil {
+				return e
+			}
+			fmt.Printf("Active Vault key version: %d\n", n)
+			return nil
+		}
+		st, e := v.Status(ctx)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(os.Stdout).Encode(st)
+	}
+	if *buildInfo {
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"version": version, "commit": commit, "build_date": buildDate, "os": runtime.GOOS, "arch": runtime.GOARCH, "database_schema": schema.Current, "release_format": 1})
+	}
+	if *showVersion {
+		fmt.Println(version)
+		return nil
+	}
+	if *schemaOnly {
+		fmt.Println(schema.Current)
+		return nil
+	}
+	if *bootstrap != "" || *recoverAdmin != "" {
+		ctx := context.Background()
+		username := *bootstrap
+		if *recoverAdmin != "" {
+			username = *recoverAdmin
+		}
+		if err := localAdmin(ctx, *database, username, *recoverAdmin != "", *stdin, *minimum); err != nil {
+			return err
+		}
 		fmt.Println("Administrator credentials provisioned locally.")
 		return nil
 	}
-	ingress,err:=management.NewIngress(*mode,*addr,*cert,*key,*trusted,*proxyHost);if err!=nil{return err}
-	if err:=loopback(*probe);err!=nil{return err}
-	if (*cert=="")!=(*key==""){return errors.New("TLS certificate and key must be supplied together")}
-	l,err:=net.Listen("tcp",*addr);if err!=nil{return err};defer l.Close()
-	pl,err:=net.Listen("tcp",*probe);if err!=nil{return err};defer pl.Close()
+	placement, err := readDeploymentPlacement(os.Getenv, runtime.GOOS, os.Geteuid())
+	if err != nil {
+		return err
+	}
+	ingress, err := management.NewIngress(*mode, *addr, *cert, *key, *trusted, *proxyHost)
+	if err != nil {
+		return err
+	}
+	if err := loopback(*probe); err != nil {
+		return err
+	}
+	if (*cert == "") != (*key == "") {
+		return errors.New("TLS certificate and key must be supplied together")
+	}
+	l, err := net.Listen("tcp", *addr)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	pl, err := net.Listen("tcp", *probe)
+	if err != nil {
+		return err
+	}
+	defer pl.Close()
 	// Validate TLS before any database migrations.
 	var pair tls.Certificate
-	if *cert!="" {pair,err=tls.LoadX509KeyPair(*cert,*key);if err!=nil{return err}}
-	protected:=[]netip.AddrPort{l.Addr().(*net.TCPAddr).AddrPort(),pl.Addr().(*net.TCPAddr).AddrPort()}
-	for i,a:=range protected{protected[i]=netip.AddrPortFrom(a.Addr().Unmap(),a.Port())}
-	startup,cancelStartup:=context.WithTimeout(context.Background(),15*time.Second)
-	var approved,excluded,writable []string
- if *storageRoots!=""{for _,root:=range strings.Split(*storageRoots,","){approved=append(approved,strings.TrimSpace(root))}}
- if *writableRoots!=""{for _,root:=range strings.Split(*writableRoots,","){writable=append(writable,strings.TrimSpace(root))}}
- for _,p:=range []string{*cert,*key}{if p!=""{absolute,e:=filepath.Abs(p);if e!=nil{cancelStartup();return e};excluded=append(excluded,absolute)}}
- var sshAddresses []netip.AddrPort
- if *sftpBinds!=""{for _,value:=range strings.Split(*sftpBinds,","){addr,e:=netip.ParseAddrPort(strings.TrimSpace(value));if e!=nil{cancelStartup();return errors.New("invalid SFTP bind")};sshAddresses=append(sshAddresses,addr)}}
- app,err:=core.OpenWithSFTP(startup,*database,*keyDir,protected,approved,excluded,*fileServices,writable,sshAddresses);cancelStartup();if err!=nil{return err}
-	defer app.Close()
-	human,err:=management.NewHumanAuth(app.Store,*minimum);if err!=nil{return err}
+	if *cert != "" {
+		pair, err = tls.LoadX509KeyPair(*cert, *key)
+		if err != nil {
+			return err
+		}
+	}
+	protected := []netip.AddrPort{l.Addr().(*net.TCPAddr).AddrPort(), pl.Addr().(*net.TCPAddr).AddrPort()}
+	for i, a := range protected {
+		protected[i] = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
+	}
+	startup, cancelStartup := context.WithTimeout(context.Background(), 15*time.Second)
+	var approved, excluded, writable []string
+	if *storageRoots != "" {
+		for _, root := range strings.Split(*storageRoots, ",") {
+			approved = append(approved, strings.TrimSpace(root))
+		}
+	}
+	if *writableRoots != "" {
+		for _, root := range strings.Split(*writableRoots, ",") {
+			writable = append(writable, strings.TrimSpace(root))
+		}
+	}
+	for _, p := range []string{*cert, *key} {
+		if p != "" {
+			absolute, e := filepath.Abs(p)
+			if e != nil {
+				cancelStartup()
+				return e
+			}
+			excluded = append(excluded, absolute)
+		}
+	}
+	if placement.workers {
+		dir := filepath.Dir(placement.socket)
+		info, e := os.Lstat(dir)
+		if e != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+			cancelStartup()
+			return errors.New("worker runtime directory must exist with mode 0700")
+		}
+		excluded = append(excluded, dir)
+	}
+	var sshAddresses []netip.AddrPort
+	if *sftpBinds != "" {
+		for _, value := range strings.Split(*sftpBinds, ",") {
+			addr, e := netip.ParseAddrPort(strings.TrimSpace(value))
+			if e != nil {
+				cancelStartup()
+				return errors.New("invalid SFTP bind")
+			}
+			sshAddresses = append(sshAddresses, addr)
+		}
+	}
+	app, err := core.OpenWithSFTP(startup, *database, *keyDir, protected, approved, excluded, *fileServices, writable, sshAddresses)
+	cancelStartup()
+	if err != nil {
+		return err
+	}
+	defer func() { resultErr = errors.Join(resultErr, app.Close()) }()
+	if placement.workers {
+		call, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, err = app.OpenWorkerSupervisor(call, placement.socket)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("worker supervisor activation failed: %w", err)
+		}
+	}
+	if placement.ingress {
+		if err = app.EnableIndependentIngress(); err != nil {
+			return fmt.Errorf("independent ingress activation failed: %w", err)
+		}
+	}
+	human, err := management.NewHumanAuth(app.Store, *minimum)
+	if err != nil {
+		return err
+	}
 	human.AttachVault(app.Vault)
- human.AttachOrchestrator(app.Orchestrator)
-	plane:=app.Plane
+	human.AttachOrchestrator(app.Orchestrator)
+	plane := app.Plane
 	human.AttachServicePlane(plane)
- human.AttachStorageCheck(app.CheckStorage)
- human.AttachFileTransfers(app.Transfers)
- managementServer:=server(ingress.Wrap(management.HandlerWithHumanSecurity(version,app.Health,app.Library.Catalog,app.Orchestrator.List,human,app.Orchestrator.Events)))
-	probeServer:=server(management.ProbeHandler(version,app.Health))
-	if *cert!=""{managementServer.TLSConfig.Certificates=[]tls.Certificate{pair}}
-	ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
-	planeCtx,stopPlane:=context.WithCancel(ctx)
-	planeDone:=make(chan struct{})
-	go func(){defer close(planeDone);plane.Run(planeCtx)}()
-	done:=make(chan error,2)
-	go func(){if *cert!=""{done<-managementServer.ServeTLS(l,"","")}else{done<-managementServer.Serve(l)}}()
-	go func(){done<-probeServer.Serve(pl)}()
-	slog.Info("CONFLUX bootstrap ready","address",l.Addr().String(),"health_address",pl.Addr().String(),"version",version)
+	human.AttachStorageCheck(app.CheckStorage)
+	human.AttachFileTransfers(app.Transfers)
+	managementServer := server(ingress.Wrap(management.HandlerWithHumanSecurity(version, app.Health, app.Library.Catalog, app.Orchestrator.List, human, app.Orchestrator.Events)))
+	probeServer := server(management.ProbeHandler(version, app.Health))
+	if *cert != "" {
+		managementServer.TLSConfig.Certificates = []tls.Certificate{pair}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	planeCtx, stopPlane := context.WithCancel(ctx)
+	planeDone := make(chan struct{})
+	go func() { defer close(planeDone); plane.Run(planeCtx) }()
+	done := make(chan error, 2)
+	go func() {
+		if *cert != "" {
+			done <- managementServer.ServeTLS(l, "", "")
+		} else {
+			done <- managementServer.Serve(l)
+		}
+	}()
+	go func() { done <- probeServer.Serve(pl) }()
+	slog.Info("CONFLUX bootstrap ready", "address", l.Addr().String(), "health_address", pl.Addr().String(), "version", version, "worker_supervisor", placement.workers, "independent_ingress", placement.ingress)
 	var result error
-	select{case result=<-done:if errors.Is(result,http.ErrServerClosed){result=nil};case <-ctx.Done():}
-	shutdown,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
+	select {
+	case result = <-done:
+		if errors.Is(result, http.ErrServerClosed) {
+			result = nil
+		}
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	stopPlane()
 	<-planeDone
-	planeErr:=plane.Close(shutdown)
-	return errors.Join(result,planeErr,managementServer.Shutdown(shutdown),probeServer.Shutdown(shutdown))
+	// Close management admission and service listeners in parallel. Keep workers
+	// alive until service requests drain; App.Close then reaps their processes.
+	closed := make(chan error, 2)
+	for _, srv := range []*http.Server{managementServer, probeServer} {
+		go func(srv *http.Server) {
+			e := srv.Shutdown(shutdown)
+			if e != nil {
+				_ = srv.Close()
+			}
+			closed <- e
+		}(srv)
+	}
+	planeErr := plane.Close(shutdown)
+	return errors.Join(result, planeErr, <-closed, <-closed)
 }
 
-func privateVaultDatabase(database string)error{
- for _,path:=range []string{filepath.Dir(database),database}{
-  info,e:=os.Lstat(path);if e!=nil{return e}
-  st,ok:=info.Sys().(*syscall.Stat_t)
-  if !ok||st.Uid!=uint32(os.Geteuid())||info.Mode().Perm()&0077!=0{return errors.New("Vault database and directory must be private and owned by the invoking account")}
-  if path==database&&!info.Mode().IsRegular()||path!=database&&!info.IsDir(){return errors.New("invalid Vault database location")}
- }
- return nil
+func privateVaultDatabase(database string) error {
+	for _, path := range []string{filepath.Dir(database), database} {
+		info, e := os.Lstat(path)
+		if e != nil {
+			return e
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || st.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0077 != 0 {
+			return errors.New("Vault database and directory must be private and owned by the invoking account")
+		}
+		if path == database && !info.Mode().IsRegular() || path != database && !info.IsDir() {
+			return errors.New("invalid Vault database location")
+		}
+	}
+	return nil
 }

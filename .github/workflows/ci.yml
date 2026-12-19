@@ -100,6 +100,7 @@ jobs:
           result=$(curl --fail --silent --show-error --cacert "$cert" -c "$jar" -H 'Content-Type: application/json' -d '{"username":"admin","password":"test bootstrap password"}' "$base/management/v1/auth/login")
           csrf=$(printf '%s' "$result" | python3 -c 'import json,sys; print(json.load(sys.stdin)["csrf_token"])')
           curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/system" | grep '"database":"ready"'
+          curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/worker-diagnostics" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["supervisor_configured"] and not d["execution_available"] and d["workers"]==[], d'
           curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"id":"watch","name":"CALLISTO"}' "$base/management/v1/clients" >/dev/null
           curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PATCH -d '{"enabled":true}' "$base/management/v1/clients/watch" >/dev/null
           vault_result=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"id":"smoke-key","type":"api-key","name":"Smoke key","value":"vault-smoke-secret"}' "$base/management/v1/vault")
@@ -122,6 +123,9 @@ jobs:
           kill -TERM "$pid"
           wait "$pid"
           printf '%s\n' 'test recovery password' | ./dist/conflux-linux-amd64 -database "$RUNNER_TEMP/conflux-admin/db" -recover-admin admin -password-stdin
+      - name: Stage 9 deployment activation and restart smoke
+        shell: bash
+        run: bash deployments/test-stage9.sh ./dist/conflux-linux-amd64
       - uses: actions/upload-artifact@v4
         with:
           name: conflux-foundation-${{ github.sha }}

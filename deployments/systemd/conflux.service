@@ -14,6 +14,9 @@ ExecStart=/opt/conflux/current/conflux
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=30
+# Signal Core first for bounded drain; kill any remaining children at timeout.
+KillMode=mixed
+SendSIGKILL=yes
 NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
@@ -22,6 +25,7 @@ StateDirectory=conflux
 StateDirectoryMode=0700
 RuntimeDirectory=conflux
 RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=no
 UMask=0077
 
 [Install]

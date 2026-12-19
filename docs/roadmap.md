@@ -105,3 +105,5 @@ Stage 9M–9O: [process-separated TCP ingress, ownership reconciliation and list
 Stage 9P–9R: [live worker revocation, Core cache ownership and resource/transfer boundaries](stage-9-boundaries.md). Schema 16 and default deployment are unchanged; only dependency-free static worker execution is supported. 9S–9U adds the typed worker console and diagnostics.
 
 Stage 9S–9U: [typed worker groups, Flux placement and operational diagnostics](stage-9-console.md). Schema 16 and default embedded deployment remain unchanged; 9V–9X completes native integration and acceptance.
+
+Stage 9V–9X: [native process placement opt-in, coordinated updates and acceptance](stage-9-deployment.md). Core owns the same-binary worker and TCP acceptor children; deployment defaults stay embedded. Schema 16 is unchanged. OS sandboxing, enforceable per-group resource limits, delegated network/Vault/storage and broader worker execution remain future work.
