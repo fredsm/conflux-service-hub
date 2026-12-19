@@ -22,6 +22,7 @@ const SchemaVersion = schema.Current
 type Store struct {
 	db *sql.DB
 	httpsFiles atomic.Bool
+ workerExecution atomic.Bool
 	sftpFiles atomic.Bool
  davFiles atomic.Bool
 }

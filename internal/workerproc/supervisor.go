@@ -3,6 +3,7 @@ package workerproc
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sort"
 	"sync"
 	"time"
@@ -42,6 +43,8 @@ type entry struct {
 	status      Status
 	cancel      context.CancelFunc
 	ready, done chan struct{}
+	path        string
+	life        context.Context
 }
 type Supervisor struct {
 	mu               sync.Mutex
@@ -143,7 +146,7 @@ func (s *Supervisor) Start(ctx context.Context, p workeripc.Plan) error {
 		delete(s.entries, victim)
 	}
 	life, cancel := context.WithCancel(s.ctx)
-	r := &entry{status: Status{Plan: p, State: Starting, StartedAt: time.Now().UTC()}, cancel: cancel, ready: make(chan struct{}), done: make(chan struct{})}
+	r := &entry{status: Status{Plan: p, State: Starting, StartedAt: time.Now().UTC()}, cancel: cancel, life: life, ready: make(chan struct{}), done: make(chan struct{})}
 	s.entries[p.WorkerID] = r
 	s.wg.Add(1)
 	s.mu.Unlock()
@@ -176,12 +179,13 @@ func (s *Supervisor) run(ctx context.Context, r *entry) {
 	defer close(r.done)
 	defer r.cancel()
 	p := r.status.Plan
-	detail := runProcess(ctx, s.path, s.broker, p, func(pid int) { s.mu.Lock(); r.status.PID = pid; s.mu.Unlock() }, func() bool {
+	detail := runProcess(ctx, s.path, s.broker, p, func(pid int) { s.mu.Lock(); r.status.PID = pid; s.mu.Unlock() }, func(path string) bool {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if ctx.Err() != nil || r.status.State != Starting {
 			return false
 		}
+		r.path = path
 		r.status.State = Ready
 		close(r.ready)
 		return true
@@ -268,3 +272,38 @@ func (s *Supervisor) Close(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
+
+// Dispatch routes only an exact currently reserved revision to its authenticated
+// process. There is no worker-ID supplied by the client and no fallback.
+func (s *Supervisor) Dispatch(ctx context.Context, q workeripc.DispatchRequest, w http.ResponseWriter, limit int64) (bool, error) {
+	s.mu.Lock()
+	var path string
+	var peer workeripc.Peer
+	var life context.Context
+	for _, r := range s.entries {
+		if r.status.State != Ready || r.life.Err() != nil {
+			continue
+		}
+		for _, a := range r.status.Plan.Assignments {
+			if a == q.Assignment {
+				path = r.path
+				peer = childPeer(r.status.PID)
+				life = r.life
+			}
+		}
+	}
+	s.mu.Unlock()
+	if path == "" || life == nil {
+		return false, ErrNotFound
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(life, cancel)
+	defer stop()
+	if life.Err() != nil {
+		return false, ErrClosed
+	}
+	return workeripc.Exchange(ctx, path, peer, q, w, limit)
+}
+
+func (s *Supervisor) Available() bool { return s.ctx.Err() == nil }

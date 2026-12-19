@@ -107,3 +107,5 @@ Stage 9A–9C: [execution placement contracts, revisioned worker-group configura
 Stage 9D–9F: [local IPC, worker registration and revision-pinned snapshots](docs/stage-9-ipc.md). Schema 16 is unchanged; existing deployments continue to execute embedded Fluxes.
 
 Stage 9G–9I: [shared/dedicated worker process lifecycle](docs/stage-9-workers.md). Schema 16 and default embedded deployment are unchanged; worker catalogs and process supervision remain internal until cross-process execution admission is implemented.
+
+Stage 9J–9L: [authenticated worker dispatch and placement reconciliation](docs/stage-9-dispatch.md). Restricted static Direct Handler execution is internally opt-in; default embedded deployment and schema 16 are unchanged.

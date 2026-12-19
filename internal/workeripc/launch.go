@@ -9,15 +9,19 @@ import (
 // Launch is readable only from an inherited private pipe. It is not a socket
 // request and must never be logged, persisted or accepted from management.
 type Launch struct {
-	Version int    `json:"version"`
-	Core    Peer   `json:"core"`
-	Socket  string `json:"socket"`
-	Plan    Plan   `json:"plan"`
-	Ticket  string `json:"ticket"`
+	Version        int    `json:"version"`
+	Core           Peer   `json:"core"`
+	Socket         string `json:"socket"`
+	DispatchSocket string `json:"dispatch_socket,omitempty"`
+	Plan           Plan   `json:"plan"`
+	Ticket         string `json:"ticket"`
 }
 
 func (l Launch) valid() bool {
 	if l.Version != Version || !l.Core.valid() || l.Plan.Validate() != nil || !filepath.IsAbs(l.Socket) || filepath.Clean(l.Socket) != l.Socket || len(l.Socket) >= 108 || len(l.Ticket) != 64 {
+		return false
+	}
+	if l.DispatchSocket != "" && (!filepath.IsAbs(l.DispatchSocket) || filepath.Clean(l.DispatchSocket) != l.DispatchSocket || len(l.DispatchSocket) >= 108 || l.DispatchSocket == l.Socket) {
 		return false
 	}
 	var raw [32]byte

@@ -4,10 +4,17 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"github.com/fredsm/conflux-service-hub/internal/connectivity"
+	"github.com/fredsm/conflux-service-hub/internal/flux"
+	"github.com/fredsm/conflux-service-hub/internal/runtime"
+	"github.com/fredsm/conflux-service-hub/internal/store"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/workerproc"
 )
@@ -59,5 +66,130 @@ func TestCoreOwnsOptInWorkerSupervisor(t *testing.T) {
 	}
 	if _, e = a.OpenWorkerSupervisor(ctx, path); !errors.Is(e, workerproc.ErrConflict) {
 		t.Fatal("supervisor reopened after close", e)
+	}
+}
+
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == workerproc.ChildArgument {
+		if workerproc.RunChild() != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+func TestCoreWorkerDispatchAndPlacement(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("unprivileged service identity required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	dir, e := os.MkdirTemp("", "cfx-worker-e2e-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.Remove(dir)
+	app, e := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer app.Close()
+	d := flux.Definition{APIVersion: "conflux/v1alpha1", ID: "static", Name: "Static", Type: flux.DirectHandlerType, Runtime: flux.DedicatedWorker, Enabled: true, Settings: json.RawMessage(`{"mode":"static","methods":["GET","HEAD"],"static_format":"text","static_body":"worker response"}`)}
+	if _, e = app.Orchestrator.Apply(ctx, d, 0); e == nil {
+		t.Fatal("worker activated without opt-in")
+	}
+	supervisor, e := app.OpenWorkerSupervisor(ctx, filepath.Join(dir, "w.sock"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	rec, e := app.Orchestrator.Apply(ctx, d, 0)
+	if e != nil {
+		t.Fatal(rec, e, supervisor.List())
+	}
+	dispatch := func(id string, rev uint64, method string, admit bool) (bool, *httptest.ResponseRecorder) {
+		req := httptest.NewRequest(method, "/test", nil)
+		if admit {
+			req = req.WithContext(runtime.WithAdmittedRoute(req.Context(), connectivity.Route{FluxID: id, PathPrefix: "/", Action: "invoke"}))
+		}
+		w := httptest.NewRecorder()
+		return app.Orchestrator.DispatchHTTP(id, rev, w, req), w
+	}
+	if ok, w := dispatch(d.ID, rec.Revision, "GET", true); !ok || w.Code != 200 || w.Body.String() != "worker response" {
+		t.Fatal(ok, w.Code, w.Body.String())
+	}
+	if ok, w := dispatch(d.ID, rec.Revision, "HEAD", true); !ok || w.Code != 200 || w.Body.Len() != 0 {
+		t.Fatal(ok, w.Code, w.Body.String())
+	}
+	if ok, _ := dispatch(d.ID, rec.Revision, "GET", false); ok {
+		t.Fatal("unadmitted worker dispatch")
+	}
+	if ok, _ := dispatch(d.ID, rec.Revision+1, "GET", true); ok {
+		t.Fatal("stale revision")
+	}
+	now := time.Now()
+	if e = app.Store.BootstrapAdmin(ctx, "admin-id", "admin", "hash"); e != nil {
+		t.Fatal(e)
+	}
+	admin, e := app.Store.CredentialByName(ctx, "admin")
+	if e != nil {
+		t.Fatal(e)
+	}
+	actor := store.SessionActor{UserID: admin.UserID, TokenHash: []byte("session")}
+	if _, e = app.Store.CompleteLogin(ctx, admin, "session", actor.TokenHash, now); e != nil {
+		t.Fatal(e)
+	}
+	group := flux.WorkerGroup{ID: "shared", Name: "Shared", Enabled: true, MaxFluxes: 4}
+	if _, e = app.Store.PutWorkerGroup(ctx, actor, group, 0, now); e != nil {
+		t.Fatal(e)
+	}
+	d.Runtime = flux.SharedWorker
+	d.WorkerGroup = group.ID
+	d.WorkerGroupRevision = 1
+	rec, e = app.Orchestrator.Apply(ctx, d, rec.Revision)
+	if e != nil {
+		t.Fatal(rec, e, supervisor.List())
+	}
+	second := d
+	second.ID = "second"
+	second.Name = "Second"
+	other, e := app.Orchestrator.Apply(ctx, second, 0)
+	if e != nil {
+		t.Fatal(other, e, supervisor.List())
+	}
+	ready := 0
+	for _, w := range supervisor.List() {
+		if w.State == workerproc.Ready {
+			ready++
+			if len(w.Plan.Assignments) != 2 {
+				t.Fatal(w)
+			}
+		}
+	}
+	if ready != 1 {
+		t.Fatal(supervisor.List())
+	}
+	if ok, w := dispatch(second.ID, other.Revision, "GET", true); !ok || w.Body.String() != "worker response" {
+		t.Fatal(ok, w.Code, w.Body.String())
+	}
+	group.Enabled = false
+	if _, e = app.Store.PutWorkerGroup(ctx, actor, group, 1, now); e != nil {
+		t.Fatal(e)
+	}
+	if ok, _ := dispatch(d.ID, rec.Revision, "GET", true); ok {
+		t.Fatal("stale group admitted")
+	}
+	d.Runtime = flux.Embedded
+	d.WorkerGroup = ""
+	d.WorkerGroupRevision = 0
+	prev := rec.Revision
+	rec, e = app.Orchestrator.Apply(ctx, d, rec.Revision)
+	if e != nil {
+		t.Fatal(rec, e)
+	}
+	if ok, _ := dispatch(d.ID, prev, "GET", true); ok {
+		t.Fatal("old worker revision admitted")
+	}
+	if ok, w := dispatch(d.ID, rec.Revision, "GET", true); !ok || w.Body.String() != "worker response" {
+		t.Fatal(ok, w.Code, w.Body.String())
 	}
 }

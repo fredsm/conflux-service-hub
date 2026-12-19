@@ -97,3 +97,5 @@ Stage 9A–9C: [execution placement contracts, revisioned worker-group configura
 Stage 9D–9F: [bounded Linux IPC, process-bound launch registration and scoped revision snapshots](stage-9-ipc.md) on schema 16. Worker execution and socket activation remain unavailable; 9G–9I addresses worker runtime and supervision.
 
 Stage 9G–9I: [staged shared/dedicated worker runtime and supervised process lifecycle](stage-9-workers.md) on schema 16. Same-binary private bootstrap, bounded exact catalog, process reservations and cleanup are available to trusted internal callers only. Existing embedded placement remains active; 9J–9L adds dispatch and placement reconciliation.
+
+Stage 9J–9L: [authenticated cross-process dispatch, bounded streaming and placement reconciliation](stage-9-dispatch.md) on schema 16. Explicit internal opt-in enables only dependency-free static Direct Handler worker placement. Default embedded execution remains unchanged; 9M–9O adds independent ingress and listener recovery.

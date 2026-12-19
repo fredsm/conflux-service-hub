@@ -11,6 +11,8 @@ import (
 const ChildArgument = "--worker-bootstrap"
 
 func RunChild() error { return workeripc.ErrUnsupported }
-func runProcess(context.Context, string, *workeripc.Broker, workeripc.Plan, func(int), func() bool) string {
+func runProcess(context.Context, string, *workeripc.Broker, workeripc.Plan, func(int), func(string) bool) string {
 	return "unsupported"
 }
+
+func childPeer(int) workeripc.Peer { return workeripc.Peer{} }

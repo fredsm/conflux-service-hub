@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -26,9 +27,23 @@ func selfPeer() workeripc.Peer {
 // selected by a Flux or manager. The two pipes are inherited as fd 3 and 4.
 // The control pipe is also a parent-death lifeline. No tickets, config or
 // inherited Core environment appear in argv or environment.
-func runProcess(ctx context.Context, path string, b *workeripc.Broker, p workeripc.Plan, pid func(int), ready func() bool) (detail string) {
+func runProcess(ctx context.Context, path string, b *workeripc.Broker, p workeripc.Plan, pid func(int), ready func(string) bool) (detail string) {
 	if os.Geteuid() == 0 || ctx.Err() != nil {
 		return "launch_denied"
+	}
+	dir, e := os.MkdirTemp(filepath.Dir(path), "w-")
+	if e != nil {
+		return "dispatch_directory_failed"
+	}
+	dispatchPath := filepath.Join(dir, "d.sock")
+	defer func() {
+		if i, e := os.Lstat(dispatchPath); e == nil && i.Mode()&os.ModeSocket != 0 {
+			_ = os.Remove(dispatchPath)
+		}
+		_ = os.Remove(dir)
+	}()
+	if len(dispatchPath) >= 108 {
+		return "dispatch_path_too_long"
 	}
 	childRead, parentWrite, e := os.Pipe()
 	if e != nil {
@@ -89,7 +104,7 @@ func runProcess(ctx context.Context, path string, b *workeripc.Broker, p workeri
 	if parentWrite.SetWriteDeadline(deadline) != nil || parentRead.SetReadDeadline(deadline) != nil {
 		return "pipe_failed"
 	}
-	e = workeripc.WriteLaunch(parentWrite, workeripc.Launch{Version: workeripc.Version, Core: selfPeer(), Socket: path, Plan: p, Ticket: ticket})
+	e = workeripc.WriteLaunch(parentWrite, workeripc.Launch{Version: workeripc.Version, Core: selfPeer(), Socket: path, DispatchSocket: dispatchPath, Plan: p, Ticket: ticket})
 	ticket = ""
 	if e != nil {
 		return "bootstrap_failed"
@@ -109,7 +124,7 @@ func runProcess(ctx context.Context, path string, b *workeripc.Broker, p workeri
 		return "unexpected_exit"
 	default:
 	}
-	if !ready() {
+	if !ready(dispatchPath) {
 		return "launch_cancelled"
 	}
 	select {
@@ -188,7 +203,32 @@ func RunChild() error {
 		clear(f.Definition)
 		clear(f.Pins)
 	}
+	executionAllowed := snap.Limits == nil || snap.Limits.MemoryBytes == 0 && snap.Limits.CPUQuotaPercent == 0
 	snap = workeripc.Snapshot{}
+	if l.DispatchSocket == "" {
+		return workeripc.ErrDenied
+	}
+	dispatch, e := newDispatchRuntime(r, l.Plan, executionAllowed)
+	if e != nil {
+		return e
+	}
+	defer dispatch.Close()
+	life, stopDispatch := context.WithCancel(context.Background())
+	defer stopDispatch()
+	bound := make(chan struct{})
+	done := make(chan error, 1)
+	go func() { done <- workeripc.ServeDispatch(life, l.DispatchSocket, l.Core, bound, dispatch.Handle) }()
+	select {
+	case <-bound:
+	case <-done:
+		return workeripc.ErrUnavailable
+	case <-time.After(time.Until(deadline)):
+		return workeripc.ErrUnavailable
+	}
+	// Listener failure also closes the control reader and terminates the child.
+	listenerExited := make(chan struct{})
+	go func() { <-done; close(listenerExited); _ = control.Close() }()
+	defer func() { stopDispatch(); <-listenerExited }()
 	if e = workeripc.WriteReady(ack, l.Plan); e != nil {
 		return e
 	}
@@ -205,3 +245,5 @@ func RunChild() error {
 	}
 	return workeripc.ErrProtocol
 }
+
+func childPeer(pid int) workeripc.Peer { p := selfPeer(); p.PID = int32(pid); return p }

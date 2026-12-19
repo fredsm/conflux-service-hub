@@ -7,6 +7,8 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"net/http"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
@@ -18,6 +20,7 @@ type Manager struct {
 	store    *store.Store
 	library  *runtime.Library
 	executor runtime.ServiceExecutor
+	workers  atomic.Pointer[workerCoordinator]
 	failures map[string]bool
 	closed   bool
 	Events   *diagnostics.Journal
@@ -55,7 +58,7 @@ func (m *Manager) Apply(ctx context.Context, d flux.Definition, expected uint64)
 	if err != nil {
 		return rec, err
 	}
-	err = m.executor.Apply(ctx, d, rec.Revision)
+	err = m.applyRevision(ctx, d, rec.Revision)
 	m.failures[d.ID] = err != nil
 	m.Events.Record("orchestrator", d.ID, "apply", err == nil)
 	return rec, err
@@ -75,13 +78,22 @@ func (m *Manager) Restore(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		if flux.IsWorkerRuntime(rec.Definition.Runtime) {
+			if m.workers.Load() == nil {
+				m.failures[rec.Definition.ID] = rec.Definition.Enabled
+			}
+			continue
+		}
 		status, e := m.executor.Status(ctx, rec.Definition.ID)
 		if e == nil && status.Revision == rec.Revision && !m.failures[rec.Definition.ID] {
 			continue
 		}
-		err := m.executor.Apply(ctx, rec.Definition, rec.Revision)
+		err := m.applyRevision(ctx, rec.Definition, rec.Revision)
 		m.failures[rec.Definition.ID] = err != nil
 		m.Events.Record("orchestrator", rec.Definition.ID, "restore", err == nil)
+	}
+	if e := m.reconcileWorkers(ctx); e != nil {
+		return e
 	}
 	return ctx.Err()
 }
@@ -96,7 +108,7 @@ func (m *Manager) List(ctx context.Context) ([]View, error) {
 	out := make([]View, 0, len(records))
 	for _, rec := range records {
 		d := rec.Definition
-		st, err := m.executor.Status(ctx, d.ID)
+		st, err := m.observed(ctx, rec)
 		if err != nil {
 			st = runtime.Status{ID: d.ID, State: flux.Stopped}
 			if m.failures[d.ID] {
@@ -104,7 +116,7 @@ func (m *Manager) List(ctx context.Context) ([]View, error) {
 				st.Detail = "activation failed"
 			}
 		}
-		out = append(out, View{ID: d.ID, Name: d.Name, Type: d.Type, Enabled: d.Enabled, Runtime: d.Runtime, DesiredRevision: rec.Revision, Observed: st, ReconcileFailed: m.failures[d.ID]})
+		out = append(out, View{ID: d.ID, Name: d.Name, Type: d.Type, Enabled: d.Enabled, Runtime: d.Runtime, DesiredRevision: rec.Revision, Observed: st, ReconcileFailed: m.failures[d.ID] || flux.IsWorkerRuntime(d.Runtime) && d.Enabled && st.State != flux.Running})
 	}
 	return out, nil
 }
@@ -120,8 +132,36 @@ func (m *Manager) Close(ctx context.Context) error {
 
 // DispatchHTTP is called only after the service plane's live admission gate.
 func (m *Manager) DispatchHTTP(id string, revision uint64, w http.ResponseWriter, r *http.Request) bool {
+	if c := m.workers.Load(); c != nil {
+		check, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		rec, e := m.store.Flux(check, id)
+		cancel()
+		if e != nil || rec.Revision != revision || !rec.Definition.Enabled {
+			return false
+		}
+		if flux.IsWorkerRuntime(rec.Definition.Runtime) {
+			return m.dispatchWorker(c, id, revision, w, r)
+		}
+		if rec.Definition.Runtime != flux.Embedded {
+			return false
+		}
+	}
 	return m.executor.DispatchHTTP(id, revision, w, r)
 }
 
 // HTTPMetrics samples the observed revision only; no network or secret access.
-func (m *Manager) HTTPMetrics(id string) runtime.HTTPMetricsView { return m.executor.HTTPMetrics(id) }
+func (m *Manager) HTTPMetrics(id string) runtime.HTTPMetricsView {
+	if c := m.workers.Load(); c != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		rec, e := m.store.Flux(ctx, id)
+		defer cancel()
+		if e != nil {
+			return runtime.HTTPMetricsView{State: "unavailable", SampledAt: time.Now().UTC()}
+		}
+		if flux.IsWorkerRuntime(rec.Definition.Runtime) {
+			st, _ := m.observed(ctx, rec)
+			return runtime.HTTPMetricsView{ObservedRevision: st.Revision, State: string(st.State), SampledAt: time.Now().UTC()}
+		}
+	}
+	return m.executor.HTTPMetrics(id)
+}

@@ -33,8 +33,8 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 	if err := d.Validate(); err != nil {
 		return FluxRecord{}, err
 	}
-	// Stage 9A–9C never persists a new non-embedded desired revision.
- if d.Runtime != flux.Embedded { return FluxRecord{},flux.ErrPlacement }
+	// Non-embedded desired state is allowed only for the explicit staged worker capability.
+ if d.Runtime != flux.Embedded && (!s.workerExecution.Load()||!flux.IsWorkerRuntime(d.Runtime)){return FluxRecord{},flux.ErrPlacement}
  if expected >= 1<<63-1 {
 		return FluxRecord{}, ErrConflict
 	}
@@ -52,7 +52,8 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 			return FluxRecord{}, err
 		}
 	}
-	// Only a trusted runtime owner can enable the HTTPS implementation.
+	if d.Runtime!=flux.Embedded{if e:=validateWorkerExecutionTx(ctx,tx,d,true);e!=nil{return FluxRecord{},e}}
+ // Only a trusted runtime owner can enable the HTTPS implementation.
 	if flux.IsFileServiceType(d.Type) && d.Enabled {
 		if !(d.Type==flux.FileServiceType&&s.httpsFiles.Load()||d.Type==flux.SFTPType&&s.sftpFiles.Load()||d.Type==flux.WebDAVType&&s.davFiles.Load()){return FluxRecord{},flux.ErrFileSettings}
 		if _,e:=flux.FileSettingsFor(d);e!=nil{return FluxRecord{},e}

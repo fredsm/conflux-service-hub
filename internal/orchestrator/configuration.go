@@ -42,6 +42,7 @@ func (m *Manager) validate(ctx context.Context, d flux.Definition) error {
 		return err
 	}
 	// The Core never prepares worker placements as embedded execution.
+ if flux.IsWorkerRuntime(d.Runtime){if !m.WorkerExecutionAvailable(){return flux.ErrPlacement};return m.store.ValidateWorkerExecution(ctx,d)}
  if d.Runtime!=flux.Embedded{return flux.ErrPlacement}
  // A typed disabled HTTP Flux acquires no runtime capabilities. Permit
 	// stopping it even if a grant has been revoked; re-enable revalidates.

@@ -38,13 +38,13 @@ func(m *Manager) applyManaged(ctx context.Context,a store.SessionActor,d flux.De
  if e:=m.store.CheckFluxActor(ctx,a,now);e!=nil{return store.FluxRecord{},e}
  if e:=m.ValidateManaged(ctx,d);e!=nil{return store.FluxRecord{},e}
  rec,e:=m.store.SaveFluxAuthorized(ctx,a,d,expected,now);if e!=nil{return rec,e}
- e=m.executor.Apply(ctx,d,rec.Revision);m.failures[d.ID]=e!=nil;m.Events.Record("orchestrator",d.ID,"apply",e==nil)
+ e=m.applyRevision(ctx,d,rec.Revision);m.failures[d.ID]=e!=nil;m.Events.Record("orchestrator",d.ID,"apply",e==nil)
  if e!=nil{return rec,ErrActivation};return rec,nil
 }
 func(m *Manager) ActivateManagedDraft(ctx context.Context,a store.SessionActor,id,token string,now time.Time)(store.FluxRecord,error){
  m.mu.Lock();defer m.mu.Unlock()
  d,e:=m.store.ManagedDraft(ctx,id);if e!=nil{return store.FluxRecord{},e};if d.Token!=token{return store.FluxRecord{},store.ErrConflict}
- if d.Definition.Runtime!=flux.Embedded{return store.FluxRecord{},ErrInvalidFlux}
+ if d.Definition.Runtime!=flux.Embedded&&m.workers.Load()==nil{return store.FluxRecord{},ErrInvalidFlux}
  if d.Definition.Type==flux.CDNType{
   if e=m.store.CheckFluxActor(ctx,a,now);e!=nil{return store.FluxRecord{},e}
   if _,e=m.PrepareCDNDraft(ctx,d.Definition);e!=nil{return store.FluxRecord{},ErrInvalidFlux}

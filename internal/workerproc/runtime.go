@@ -1,5 +1,5 @@
 // Package workerproc owns the staged worker catalog and local process lifecycle.
-// A ready catalog cannot accept service traffic until later execution stages.
+// A ready catalog alone is not an execution grant; the separately scoped dispatch adapter admits only supported exact assignments.
 package workerproc
 
 import (

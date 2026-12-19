@@ -11,3 +11,7 @@ func Serve(context.Context, string, *Broker) error                       { retur
 func ServeReady(context.Context, string, *Broker, chan<- struct{}) error { return ErrUnsupported }
 func dialPeer(context.Context, string, Peer) (net.Conn, error)           { return nil, ErrUnsupported }
 func socketPeer(*net.UnixConn) (Peer, error)                             { return Peer{}, ErrUnsupported }
+
+func ServeDispatch(context.Context, string, Peer, chan<- struct{}, DispatchHandler) error {
+	return ErrUnsupported
+}

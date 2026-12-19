@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"strings"
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
@@ -48,17 +49,34 @@ func MatchesCDNObject(ctx context.Context, prefix, name string) bool {
 // against live route, listener, TLS and credential policy.
 type FileHTTPAdmission struct {
 	CredentialKind, CredentialID string
-	Recheck func(context.Context) error
- RecheckPath func(context.Context,string) error
+	Recheck                      func(context.Context) error
+	RecheckPath                  func(context.Context, string) error
 }
 type fileAdmissionKey struct{}
-func WithFileHTTPAdmission(ctx context.Context,a FileHTTPAdmission) context.Context {
-	return context.WithValue(ctx,fileAdmissionKey{},a)
+
+func WithFileHTTPAdmission(ctx context.Context, a FileHTTPAdmission) context.Context {
+	return context.WithValue(ctx, fileAdmissionKey{}, a)
 }
-func AdmittedFileHTTP(ctx context.Context)(FileHTTPAdmission,bool){
-	a,ok:=ctx.Value(fileAdmissionKey{}).(FileHTTPAdmission)
-	return a,ok&&a.CredentialID!=""&&a.Recheck!=nil&&(a.CredentialKind=="bearer"||a.CredentialKind=="mtls")
+func AdmittedFileHTTP(ctx context.Context) (FileHTTPAdmission, bool) {
+	a, ok := ctx.Value(fileAdmissionKey{}).(FileHTTPAdmission)
+	return a, ok && a.CredentialID != "" && a.Recheck != nil && (a.CredentialKind == "bearer" || a.CredentialKind == "mtls")
 }
-func BoundHTTPPath(ctx context.Context)(string,bool){
-	p,ok:=ctx.Value(requestPathKey{}).(string);return p,ok&&p!=""
+func BoundHTTPPath(ctx context.Context) (string, bool) {
+	p, ok := ctx.Value(requestPathKey{}).(string)
+	return p, ok && p != ""
+}
+
+// BindWorkerHTTP is used only inside the authenticated worker request adapter
+// after checking the immutable assignment and exact trusted route envelope.
+// It carries no principal, TLS state, Vault grant, or storage authority.
+func BindWorkerHTTP(ctx context.Context, lease HTTPLease, route connectivity.Route, path string) (context.Context, bool) {
+	if lease.FluxID == "" || lease.Revision == 0 || route.FluxID != lease.FluxID || !connectivity.ValidRequestPath(path) || connectivity.ReservedServicePath(path) || !connectivity.ValidRequestPath(route.PathPrefix) {
+		return ctx, false
+	}
+	if route.PathPrefix != "/" && path != route.PathPrefix && !strings.HasPrefix(path, route.PathPrefix+"/") {
+		return ctx, false
+	}
+	ctx = WithAdmittedRoute(ctx, route)
+	ctx = context.WithValue(ctx, leaseKey{}, lease)
+	return context.WithValue(ctx, requestPathKey{}, path), true
 }

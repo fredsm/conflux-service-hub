@@ -29,7 +29,7 @@ func (h *HumanAuth) workerGroupList(w http.ResponseWriter, r *http.Request) {
 	if len(rows) == limit {
 		next = rows[len(rows)-1].Definition.ID
 	}
-	writeJSON(w, map[string]any{"items": rows, "next_cursor": next, "execution_available": false})
+	writeJSON(w, map[string]any{"items": rows, "next_cursor": next, "execution_available": h.orchestrator!=nil&&h.orchestrator.WorkerExecutionAvailable()})
 }
 func (h *HumanAuth) workerGroupGet(w http.ResponseWriter, r *http.Request) {
 	out, e := h.db.WorkerGroup(r.Context(), r.PathValue("id"))

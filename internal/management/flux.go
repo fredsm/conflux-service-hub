@@ -264,8 +264,8 @@ func (h *HumanAuth) draftValidate(w http.ResponseWriter, r *http.Request) {
 	}
  if flux.IsWorkerRuntime(d.Definition.Runtime){
   e=h.db.ValidateWorkerDraft(r.Context(),d.Definition,h.now())
-  code:="runtime_unavailable";if e!=nil{code="invalid_flux_definition"}
-  writeJSON(w,map[string]any{"valid":false,"configuration_valid":e==nil,"activatable":false,"code":code,"network_tested":false,"storage_tested":false})
+  code:="runtime_unavailable";available:=false;if e!=nil{code="invalid_flux_definition"}else{candidate:=d.Definition;candidate.Enabled=true;available=h.orchestrator.ValidateManaged(r.Context(),candidate)==nil;if available{code="configuration_valid"}}
+  writeJSON(w,map[string]any{"valid":available,"configuration_valid":e==nil,"activatable":available,"code":code,"network_tested":false,"storage_tested":false})
   return
  }
 	if flux.IsFileServiceType(d.Definition.Type) {

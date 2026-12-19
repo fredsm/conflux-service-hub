@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 )
 
@@ -71,10 +72,16 @@ func Serve(ctx context.Context, path string, b *Broker) error {
 
 // ServeReady signals successful binding and permission setup, exactly once.
 func ServeReady(ctx context.Context, path string, b *Broker, ready chan<- struct{}) error {
+	if b == nil {
+		return ErrDenied
+	}
+	return serveBound(ctx, path, ready, func(l *net.UnixListener) error { return serve(ctx, l, b) })
+}
+func serveBound(ctx context.Context, path string, ready chan<- struct{}, run func(*net.UnixListener) error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if b == nil || !socketPath(path) || os.Geteuid() == 0 {
+	if !socketPath(path) || os.Geteuid() == 0 {
 		return ErrDenied
 	}
 	dir, e := checkDirectory(path)
@@ -114,7 +121,7 @@ func ServeReady(ctx context.Context, path string, b *Broker, ready chan<- struct
 	if ready != nil {
 		close(ready)
 	}
-	return serve(ctx, l, b)
+	return run(l)
 }
 
 func dialPeer(ctx context.Context, path string, expected Peer) (net.Conn, error) {
@@ -144,4 +151,42 @@ func dialPeer(ctx context.Context, path string, expected Peer) (net.Conn, error)
 		return nil, ErrDenied
 	}
 	return conn, nil
+}
+
+// ServeDispatch accepts only the exact registered Core peer. Each request
+// owns a bounded independent stream; a cancelled request cannot poison others.
+func ServeDispatch(ctx context.Context, path string, core Peer, ready chan<- struct{}, handler DispatchHandler) error {
+	if !core.valid() || handler == nil {
+		return ErrDenied
+	}
+	return serveBound(ctx, path, ready, func(l *net.UnixListener) error {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(ctx, func() { _ = l.Close() })
+		defer stop()
+		slots := make(chan struct{}, MaxConnections)
+		var wg sync.WaitGroup
+		defer func() { cancel(); wg.Wait() }()
+		for {
+			conn, e := l.AcceptUnix()
+			if e != nil {
+				if ctx.Err() != nil {
+					return nil
+				}
+				return ErrUnavailable
+			}
+			peer, e := socketPeer(conn)
+			if e != nil || peer != core {
+				_ = conn.Close()
+				continue
+			}
+			select {
+			case slots <- struct{}{}:
+				wg.Add(1)
+				go func() { defer wg.Done(); defer func() { <-slots }(); handleDispatch(ctx, conn, handler) }()
+			default:
+				_ = conn.Close()
+			}
+		}
+	})
 }

@@ -42,6 +42,8 @@ type App struct {
  workerMu sync.Mutex
  workerSupervisor *workerproc.Supervisor
  workersClosed bool
+ workerCancel context.CancelFunc
+ workerDone chan struct{}
 	stopTransfers context.CancelFunc
 	transferDone chan struct{}
 }
@@ -314,18 +316,24 @@ func (a *App) Health(ctx context.Context) error {
 }
 
 // OpenWorkerSupervisor is an internal deployment-owned opt-in; normal startup
-// never calls it and the management API cannot launch processes or choose paths.
+// never calls it; management cannot choose an executable or socket path.
 func(a *App) OpenWorkerSupervisor(ctx context.Context,path string)(*workerproc.Supervisor,error){
  a.workerMu.Lock();defer a.workerMu.Unlock()
  if a.workersClosed||a.workerSupervisor!=nil{return nil,workerproc.ErrConflict}
  s,e:=workerproc.Open(ctx,path,a.Workers);if e!=nil{return nil,e}
- a.workerSupervisor=s;return s,nil
+ if e=a.Orchestrator.AttachWorkers(s);e!=nil{cleanup,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel();_=s.Close(cleanup);return nil,e}
+ a.workerSupervisor=s
+ life,stop:=context.WithCancel(context.Background());a.workerCancel=stop;a.workerDone=make(chan struct{})
+ go func(){defer close(a.workerDone);ticker:=time.NewTicker(5*time.Second);defer ticker.Stop()
+  for{call,cancel:=context.WithTimeout(life,15*time.Second);_=a.Orchestrator.ReconcileWorkers(call);cancel();select{case <-life.Done():return;case <-ticker.C:}}
+ }()
+ return s,nil
 }
 
 func (a *App) Close() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	a.workerMu.Lock();a.workersClosed=true;supervisor:=a.workerSupervisor;a.workerMu.Unlock()
+	a.workerMu.Lock();a.workersClosed=true;supervisor:=a.workerSupervisor;workerCancel,workerDone:=a.workerCancel,a.workerDone;a.workerMu.Unlock()
+ if workerCancel!=nil{workerCancel();<-workerDone}
+ ctx,cancel:=context.WithTimeout(context.Background(),10*time.Second);defer cancel()
  var workerErr error
  if supervisor!=nil{workerErr=supervisor.Close(ctx)}
  if a.Workers!=nil{a.Workers.Close()}
