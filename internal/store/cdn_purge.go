@@ -35,7 +35,7 @@ func (s *Store) AuthorizeCDNPurge(ctx context.Context, a SessionActor, id string
 		return ErrConflict
 	}
 	var d flux.Definition
-	if json.Unmarshal(raw, &d) != nil || d.ID != id || !d.Enabled {
+	if json.Unmarshal(raw, &d) != nil || d.ID != id || !d.Enabled || d.Runtime != flux.Embedded {
 		return flux.ErrCDNSettings
 	}
 	settings, err := flux.CDNSettingsFor(d)

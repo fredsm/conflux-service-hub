@@ -109,7 +109,8 @@ func TestCoreWorkerDispatchAndPlacement(t *testing.T) {
 	dispatch := func(id string, rev uint64, method string, admit bool) (bool, *httptest.ResponseRecorder) {
 		req := httptest.NewRequest(method, "/test", nil)
 		if admit {
-			req = req.WithContext(runtime.WithAdmittedRoute(req.Context(), connectivity.Route{FluxID: id, PathPrefix: "/", Action: "invoke"}))
+			admitted := runtime.WithAdmittedRoute(req.Context(), connectivity.Route{FluxID: id, PathPrefix: "/", Action: "invoke"})
+			req = req.WithContext(runtime.WithWorkerHTTPAdmission(admitted, runtime.WorkerHTTPAdmission{Lease: runtime.HTTPLease{FluxID: id, Revision: rev}, Route: connectivity.Route{FluxID: id, PathPrefix: "/", Action: "invoke"}, Method: method, Path: "/test", Recheck: func(call context.Context) error { _, e := app.Store.CheckWorkerDispatch(call, id, rev); return e }}))
 		}
 		w := httptest.NewRecorder()
 		return app.Orchestrator.DispatchHTTP(id, rev, w, req), w
@@ -122,6 +123,12 @@ func TestCoreWorkerDispatchAndPlacement(t *testing.T) {
 	}
 	if ok, _ := dispatch(d.ID, rec.Revision, "GET", false); ok {
 		t.Fatal("unadmitted worker dispatch")
+	}
+	// A route alone is no longer sufficient to enter a worker.
+	req := httptest.NewRequest("GET", "/test", nil)
+	req = req.WithContext(runtime.WithAdmittedRoute(req.Context(), connectivity.Route{FluxID: d.ID, PathPrefix: "/", Action: "invoke"}))
+	if app.Orchestrator.DispatchHTTP(d.ID, rec.Revision, httptest.NewRecorder(), req) {
+		t.Fatal("worker accepted without live admission guard")
 	}
 	if ok, _ := dispatch(d.ID, rec.Revision+1, "GET", true); ok {
 		t.Fatal("stale revision")
@@ -171,9 +178,28 @@ func TestCoreWorkerDispatchAndPlacement(t *testing.T) {
 	if ok, w := dispatch(second.ID, other.Revision, "GET", true); !ok || w.Body.String() != "worker response" {
 		t.Fatal(ok, w.Code, w.Body.String())
 	}
+	// Revoke a real desired group between IPC launch and response commitment.
+	// The guard runs synchronously on the gateway, not in the child.
 	group.Enabled = false
-	if _, e = app.Store.PutWorkerGroup(ctx, actor, group, 1, now); e != nil {
-		t.Fatal(e)
+	checks := 0
+	req = httptest.NewRequest("GET", "/test", nil)
+	admitted := runtime.WithAdmittedRoute(req.Context(), connectivity.Route{FluxID: d.ID, PathPrefix: "/", Action: "invoke"})
+	req = req.WithContext(runtime.WithWorkerHTTPAdmission(admitted, runtime.WorkerHTTPAdmission{Lease: runtime.HTTPLease{FluxID: d.ID, Revision: rec.Revision}, Route: connectivity.Route{FluxID: d.ID, PathPrefix: "/", Action: "invoke"}, Method: "GET", Path: "/test", Recheck: func(call context.Context) error {
+		checks++
+		if checks == 2 {
+			if _, err := app.Store.PutWorkerGroup(call, actor, group, 1, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		_, err := app.Store.CheckWorkerDispatch(call, d.ID, rec.Revision)
+		return err
+	}}))
+	w := httptest.NewRecorder()
+	if app.Orchestrator.DispatchHTTP(d.ID, rec.Revision, w, req) || checks != 2 || w.Flushed || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
+		t.Fatal("revoked response committed", checks, w.Result().StatusCode, w.Body.String())
+	}
+	if w.Header().Get("Cache-Control") != "" {
+		t.Fatal("worker headers leaked")
 	}
 	if ok, _ := dispatch(d.ID, rec.Revision, "GET", true); ok {
 		t.Fatal("stale group admitted")

@@ -186,7 +186,7 @@ func OpenWithSFTP(ctx context.Context,databasePath,keyDir string,protected []net
 			return runtime.PreparedCDN{}, err
 		}
 		check := func(ctx context.Context, lease runtime.HTTPLease) error {
-			actual, ok := runtime.ActiveHTTPLease(ctx)
+			actual, ok := runtime.CoreHTTPLease(ctx)
 			if !ok || actual != lease || lease.FluxID != d.ID || lease.Revision == 0 {
 				return storage.ErrDenied
 			}
@@ -213,7 +213,7 @@ func OpenWithSFTP(ctx context.Context,databasePath,keyDir string,protected []net
 				}
 			} else {
 				scope, err := storageService.PrepareRead(storage.Resource{ID: pin.ID, Revision: pin.Revision, Definition: pin.Storage}, pin.Prefix, func(ctx context.Context, name string) error {
-					lease, ok := runtime.ActiveHTTPLease(ctx)
+					lease, ok := runtime.CoreHTTPLease(ctx)
 					if !ok || !runtime.MatchesCDNObject(ctx, pin.Prefix, name) {
 						return storage.ErrDenied
 					}
@@ -223,7 +223,7 @@ func OpenWithSFTP(ctx context.Context,databasePath,keyDir string,protected []net
 					return p, err
 				}
 				src.Open = func(ctx context.Context, lease runtime.HTTPLease, name string) (storage.Object, error) {
-					actual, ok := runtime.ActiveHTTPLease(ctx)
+					actual, ok := runtime.CoreHTTPLease(ctx)
 					if !ok || actual != lease {
 						return nil, storage.ErrDenied
 					}

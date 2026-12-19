@@ -279,6 +279,10 @@ func (m *Manager) dispatchWorker(c *workerCoordinator, id string, rev uint64, w 
 	if !ok || route.FluxID != id || !route.MethodAllowed(r.Method) || r.URL == nil || r.URL.RawPath != "" || r.URL.EscapedPath() != r.URL.Path {
 		return false
 	}
+	admission, guarded := runtime.AdmittedWorkerHTTP(r.Context(), runtime.HTTPLease{FluxID: id, Revision: rev}, r.Method, r.URL.Path)
+	if !guarded {
+		return false
+	}
 	if values := r.Header.Values("Content-Length"); len(values) > 0 && (len(values) != 1 || values[0] != "0") {
 		return false
 	}
@@ -305,7 +309,12 @@ func (m *Manager) dispatchWorker(c *workerCoordinator, id string, rev uint64, w 
 		_ = rc.SetWriteDeadline(end.Add(2 * time.Second))
 	}
 	q := workeripc.DispatchRequest{Version: workeripc.Version, Assignment: workeripc.Assignment{FluxID: id, Revision: rev}, Method: r.Method, Path: r.URL.Path, Prefix: route.PathPrefix, Action: route.Action, Range: len(r.Header.Values("Range")) != 0 || len(r.Header.Values("If-Range")) != 0}
-	committed, e := c.supervisor.Dispatch(ctx, q, w, max(settings.MaxResponseBytes, 4096))
+	// The gateway's live route, TLS, credential, policy and placement
+	// check runs synchronously before IPC and before each response write.
+	committed, e := c.supervisor.Dispatch(ctx, q, w, max(settings.MaxResponseBytes, 4096), admission.Recheck)
+	if e != nil {
+		m.Events.Record("orchestrator", id, "worker.dispatch", false)
+	}
 	if e != nil && committed {
 		panic(http.ErrAbortHandler)
 	}

@@ -115,7 +115,7 @@ func (c *CDN) PurgeCache() bool {
 }
 
 func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	lease, ok := runtime.ActiveHTTPLease(r.Context())
+	lease, ok := runtime.CoreHTTPLease(r.Context())
 	route, admitted := runtime.AdmittedRoute(r.Context())
 	if !c.running.Load() || !ok || !admitted || lease.FluxID != c.id || lease.Revision == 0 || route.FluxID != c.id {
 		fail(w, 503, "flux_unavailable")

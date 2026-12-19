@@ -183,7 +183,21 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
   current,e:=admit(check,path);if e!=nil{return storage.ErrUnavailable};if current!=admission{return storage.ErrDenied};return nil
  },
 			})
-		}else{clear(hash)}
+		} else if admission.WorkerService {
+            // Keep the credential hash only in the Core request closure until
+            // synchronous worker exchange completes; never serialize it.
+            admittedCtx = runtime.WithWorkerHTTPAdmission(admittedCtx, runtime.WorkerHTTPAdmission{
+                Lease: runtime.HTTPLease{FluxID: admission.Route.FluxID, Revision: admission.FluxRevision},
+                Route: admission.Route, Method: original.Method, Path: original.URL.Path,
+                Recheck: func(call context.Context) error {
+                    check, cancel := context.WithTimeout(call, 5*time.Second); defer cancel()
+                    current, err := admit(check, original.URL.Path)
+                    if err != nil { return storage.ErrUnavailable }
+                    if current != admission { return storage.ErrDenied }
+                    return nil
+                },
+            })
+        }else{clear(hash)}
 		r = r.Clone(admittedCtx)
 		for name := range r.Header {
 			n := strings.ToLower(name)

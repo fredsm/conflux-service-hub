@@ -177,12 +177,54 @@ func WriteDispatchResponse(w io.Writer, r DispatchResponse) error {
 
 // Exchange admits one request per authenticated connection. At this checkpoint
 // executable Fluxes are bodyless; a zero-byte request stream is mandatory.
-func Exchange(ctx context.Context, path string, worker Peer, q DispatchRequest, w http.ResponseWriter, limit int64) (committed bool, err error) {
+func Exchange(ctx context.Context, path string, worker Peer, q DispatchRequest, w http.ResponseWriter, limit int64) (bool, error) {
+	return exchange(ctx, path, worker, q, w, limit, nil)
+}
+
+// DispatchGuard is a Core-owned live authorization check. It is never encoded
+// in a frame. Guarded exchanges fail closed before committing any response,
+// and recheck before each bounded body write.
+type DispatchGuard func(context.Context) error
+
+func ExchangeGuarded(ctx context.Context, path string, worker Peer, q DispatchRequest, w http.ResponseWriter, limit int64, guard DispatchGuard) (bool, error) {
+	if guard == nil {
+		return false, ErrDenied
+	}
+	return exchange(ctx, path, worker, q, w, limit, guard)
+}
+
+func checkDispatch(ctx context.Context, guard DispatchGuard) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
+	if guard != nil && guard(ctx) != nil {
+		return ErrDenied
+	}
+	return ctx.Err()
+}
+
+type guardedBodyWriter struct {
+	ctx   context.Context
+	guard DispatchGuard
+	w     io.Writer
+}
+
+func (w guardedBodyWriter) Write(p []byte) (int, error) {
+	if e := checkDispatch(w.ctx, w.guard); e != nil {
+		return 0, e
+	}
+	return w.w.Write(p)
+}
+
+func exchange(ctx context.Context, path string, worker Peer, q DispatchRequest, w http.ResponseWriter, limit int64, guard DispatchGuard) (committed bool, err error) {
 	if !q.Valid() || limit < 1 || limit > MaxStreamBytes {
 		return false, ErrDenied
 	}
 	ctx, cancel := context.WithTimeout(ctx, DispatchTimeout)
 	defer cancel()
+	if e := checkDispatch(ctx, guard); e != nil {
+		return false, e
+	}
 	conn, e := dialPeer(ctx, path, worker)
 	if e != nil {
 		return false, e
@@ -213,8 +255,16 @@ func Exchange(ctx context.Context, path string, worker Peer, q DispatchRequest, 
 			return false, ErrProtocol
 		}
 	}
+	if e := checkDispatch(ctx, guard); e != nil {
+		return false, e
+	}
 	for k, v := range r.Header {
 		w.Header()[k] = append([]string(nil), v...)
+	}
+	// Worker responses are never authoritative cache objects. Override any
+	// child directive when the live Core guard is used.
+	if guard != nil {
+		w.Header().Set("Cache-Control", "no-store")
 	}
 	w.WriteHeader(r.Status)
 	committed = true
@@ -224,14 +274,14 @@ func Exchange(ctx context.Context, path string, worker Peer, q DispatchRequest, 
 	} else if declared >= 0 {
 		bodyLimit = declared
 	}
-	n, e := io.CopyBuffer(w, NewChunkReader(conn, bodyLimit), make([]byte, 32<<10))
+	n, e := io.CopyBuffer(guardedBodyWriter{ctx, guard, w}, NewChunkReader(conn, bodyLimit), make([]byte, 32<<10))
 	if e != nil {
 		return true, e
 	}
 	if q.Method != "HEAD" && r.Status != 204 && r.Status != 304 && declared >= 0 && n != declared {
 		return true, io.ErrUnexpectedEOF
 	}
-	return true, ctx.Err()
+	return true, checkDispatch(ctx, guard)
 }
 func parseLength(v string) (int64, error) {
 	if v == "" || len(v) > 10 {

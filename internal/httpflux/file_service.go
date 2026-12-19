@@ -59,7 +59,7 @@ func fileStatus(w http.ResponseWriter,status int,u transfer.Status){
 }
 
 func(f *FileService) admission(ctx context.Context,action string)(transfer.Admission,error){
-	lease,ok:=runtime.ActiveHTTPLease(ctx);route,routed:=runtime.AdmittedRoute(ctx)
+	lease,ok:=runtime.CoreHTTPLease(ctx);route,routed:=runtime.AdmittedRoute(ctx)
 	p,principal:=security.FromContext(ctx);auth,admitted:=runtime.AdmittedFileHTTP(ctx)
 	if !ok||!routed||!principal||!admitted||lease.FluxID!=f.id||route.FluxID!=f.id||route.Action!=action||p.Kind!=security.Client{return transfer.Admission{},storage.ErrDenied}
 	pins:=f.p.Configuration
@@ -67,7 +67,7 @@ func(f *FileService) admission(ctx context.Context,action string)(transfer.Admis
 		FluxID:lease.FluxID,FluxRevision:lease.Revision,ShareID:pins.ShareID,ShareRevision:pins.ShareRevision,
 		StorageID:pins.StorageID,StorageRevision:pins.StorageRevision,ClientID:p.ID,CredentialKind:auth.CredentialKind,CredentialID:auth.CredentialID,Protocol:"https",
 	},Authorize:func(call context.Context,op storage.FileOperation)error{
-		actual,ok:=runtime.ActiveHTTPLease(call)
+		actual,ok:=runtime.CoreHTTPLease(call)
 		if !ok||actual!=lease||!op.Valid(true)||connectivity.FileMutation(op.Operation)!=(action=="write"){return storage.ErrDenied}
 		return auth.Recheck(call)
 	}},nil

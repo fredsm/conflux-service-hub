@@ -11,7 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
- "os"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -27,6 +27,12 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/testutil"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
 )
+
+type workerAdmissionProbe func(string, uint64, http.ResponseWriter, *http.Request) bool
+
+func (f workerAdmissionProbe) DispatchHTTP(id string, revision uint64, w http.ResponseWriter, r *http.Request) bool {
+	return f(id, revision, w, r)
+}
 
 type testHTTP struct{}
 
@@ -65,8 +71,10 @@ func checkClosed(t *testing.T, address string) {
 	}
 }
 
-func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T){testLiveListenerRoutingAuthorizationAndRecovery(t,false)}
-func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T,independent bool) {
+func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T) {
+	testLiveListenerRoutingAuthorizationAndRecovery(t, false)
+}
+func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent bool) {
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
 	path := filepath.Join(t.TempDir(), "db")
@@ -124,7 +132,28 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T,independent bo
 	}
 	p1, p2 := reserve(t), reserve(t)
 	protected := []netip.AddrPort{netip.MustParseAddrPort(p1.Addr().String()), netip.MustParseAddrPort(p2.Addr().String())}
-	m, e := New(v, orch, orch.Events, protected)
+	// Exercise the real TLS listener's synchronous guard without starting a
+	// worker in this test. Core's subprocess test covers the actual IPC path.
+	probeCredential := make(chan [2]string, 1)
+	dispatch := workerAdmissionProbe(func(id string, revision uint64, w http.ResponseWriter, r *http.Request) bool {
+		if id != "worker-probe" {
+			return orch.DispatchHTTP(id, revision, w, r)
+		}
+		guard, ok := runtime.AdmittedWorkerHTTP(r.Context(), runtime.HTTPLease{FluxID: id, Revision: revision}, r.Method, r.URL.Path)
+		if !ok || r.Header.Get("Authorization") != "" || guard.Recheck(r.Context()) != nil {
+			w.WriteHeader(500)
+			return true
+		}
+		var credential [2]string
+		select {case credential = <-probeCredential: default: w.WriteHeader(500); return true}
+		if err := s.RevokeClientCredential(r.Context(), a, credential[0], credential[1], now); err != nil || guard.Recheck(r.Context()) == nil {
+			w.WriteHeader(500)
+			return true
+		}
+		_, _ = io.WriteString(w, "watch")
+		return true
+	})
+	m, e := New(v, dispatch, orch.Events, protected)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -156,7 +185,21 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T,independent bo
 	put(l, 1)
 	reconcile()
 	status("edge", "running", "ready")
- if independent{before,_:=m.Status("edge");if before.Ownership!="embedded"||before.OwnerPID!=0{t.Fatal(before)};if e=m.EnableIndependentIngress();e!=nil{t.Fatal(e)};reconcile();status("edge","running","ready");after,_:=m.Status("edge");if after.Ownership!="independent"||after.OwnerPID<=0{t.Fatal(after)}}
+	if independent {
+		before, _ := m.Status("edge")
+		if before.Ownership != "embedded" || before.OwnerPID != 0 {
+			t.Fatal(before)
+		}
+		if e = m.EnableIndependentIngress(); e != nil {
+			t.Fatal(e)
+		}
+		reconcile()
+		status("edge", "running", "ready")
+		after, _ := m.Status("edge")
+		if after.Ownership != "independent" || after.OwnerPID <= 0 {
+			t.Fatal(after)
+		}
+	}
 	// Reserved and externally occupied binds fail independently.
 	blocked := connectivity.Definition{ID: "blocked", Name: "Blocked", Kind: connectivity.ListenerKind, Configuration: connectivity.Configuration{Listener: &connectivity.Listener{Address: p1.Addr().String(), Protocol: "http", Enabled: true}}}
 	put(blocked, 0)
@@ -168,9 +211,15 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T,independent bo
 	status("retry", "failed", "bind_failed")
 	status("edge", "running", "ready")
 	busy.Close()
- if independent{st,_:=m.Status("retry");if st.RetryAt==nil||st.OwnerPID!=0{t.Fatal("missing retry fence",st)};time.Sleep(time.Until(*st.RetryAt)+50*time.Millisecond)}
- reconcile()
- status("retry", "running", "ready")
+	if independent {
+		st, _ := m.Status("retry")
+		if st.RetryAt == nil || st.OwnerPID != 0 {
+			t.Fatal("missing retry fence", st)
+		}
+		time.Sleep(time.Until(*st.RetryAt) + 50*time.Millisecond)
+	}
+	reconcile()
+	status("retry", "running", "ready")
 	resp, e := http.Get("http://" + retry.Listener.Address + "/")
 	if e != nil {
 		t.Fatal(e)
@@ -253,15 +302,59 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T,independent bo
 		t.Fatal(e)
 	}
 	check(client, "GET", "/maps", issued.Token, "", 200)
- if independent{
-  st,_:=m.Status("edge");if st.Ownership!="independent"||st.OwnerPID<=0||st.OwnerPID==os.Getpid(){t.Fatal(st)}
-  proc,e:=os.FindProcess(st.OwnerPID);if e!=nil{t.Fatal(e)};if e=proc.Kill();e!=nil{t.Fatal(e)};_=proc.Release()
-  deadline:=time.Now().Add(12*time.Second);failed:=false
-  for time.Now().Before(deadline){reconcile();next,_:=m.Status("edge");if next.State=="failed"{failed=true};if failed&&next.State=="running"&&next.OwnerPID!=st.OwnerPID{break};time.Sleep(50*time.Millisecond)}
-  next,_:=m.Status("edge");if !failed||next.State!="running"||next.OwnerPID==st.OwnerPID{t.Fatal("owner recovery",next)}
-  check(client,"GET","/maps",issued.Token,"",200)
- }
- check(client, "POST", "/maps", issued.Token, "", 405)
+	// Persist a dependency-free worker revision and admit a separate token.
+	// Revocation during dispatch must be observed by the live callback.
+	s.EnableWorkerExecution()
+	probe := flux.Definition{APIVersion: "conflux/v1alpha1", ID: "worker-probe", Name: "Worker probe", Type: flux.DirectHandlerType, Runtime: flux.DedicatedWorker, Enabled: true, Settings: json.RawMessage(`{"mode":"static","methods":["GET"],"static_format":"text","static_body":"watch"}`)}
+	if _, e = s.SaveFlux(ctx, probe, 0); e != nil {
+		t.Fatal(e)
+	}
+	put(connectivity.Definition{ID: "worker-probe-route", Name: "Worker probe", Kind: connectivity.RouteKind, Configuration: connectivity.Configuration{Route: &connectivity.Route{ListenerID: "edge", Host: "127.0.0.1", PathPrefix: "/worker-probe", FluxID: probe.ID, Action: "read"}}}, 0)
+	probeScope := security.Scope{Resource: "flux:" + probe.ID, Action: "read"}
+	probeToken, e := s.IssueClientCredential(ctx, a, identity.ID, "probe", []security.Scope{probeScope}, time.Hour, now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	probePolicy := store.PolicyChange{ClientID: identity.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "Worker probe", Rules: []security.Rule{{Effect: "allow", Scope: probeScope}}}}
+	if _, e = s.PutPolicy(ctx, a, "allow-probe", probePolicy, now); e != nil {
+		t.Fatal(e)
+	}
+	probeCredential <- [2]string{identity.ID, probeToken.Credential.ID}
+	check(client, "GET", "/worker-probe", probeToken.Token, "", 200)
+	check(client, "GET", "/worker-probe", probeToken.Token, "", 401)
+	if independent {
+		st, _ := m.Status("edge")
+		if st.Ownership != "independent" || st.OwnerPID <= 0 || st.OwnerPID == os.Getpid() {
+			t.Fatal(st)
+		}
+		proc, e := os.FindProcess(st.OwnerPID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = proc.Kill(); e != nil {
+			t.Fatal(e)
+		}
+		_ = proc.Release()
+		deadline := time.Now().Add(12 * time.Second)
+		failed := false
+		for time.Now().Before(deadline) {
+			reconcile()
+			next, _ := m.Status("edge")
+			if next.State == "failed" {
+				failed = true
+			}
+			if failed && next.State == "running" && next.OwnerPID != st.OwnerPID {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		next, _ := m.Status("edge")
+		if !failed || next.State != "running" || next.OwnerPID == st.OwnerPID {
+			t.Fatal("owner recovery", next)
+		}
+		check(client, "GET", "/maps", issued.Token, "", 200)
+	}
+	check(client, "POST", "/maps", issued.Token, "", 405)
 	check(client, "GET", "/maps2", issued.Token, "", 403) // wildcard, not prefix lookalike.
 	r.Route.FluxID = "missing"
 	put(r, 1)
@@ -456,8 +549,12 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T,independent bo
 		t.Fatal(e)
 	}
 	defer m2.Close(ctx)
- if independent{if e=m2.EnableIndependentIngress();e!=nil{t.Fatal(e)}}
- if e = m2.Reconcile(ctx); e != nil {
+	if independent {
+		if e = m2.EnableIndependentIngress(); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if e = m2.Reconcile(ctx); e != nil {
 		t.Fatal(e)
 	}
 	if st, _ := m2.Status("edge"); st.State != "running" {

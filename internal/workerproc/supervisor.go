@@ -275,7 +275,10 @@ func (s *Supervisor) Close(ctx context.Context) error {
 
 // Dispatch routes only an exact currently reserved revision to its authenticated
 // process. There is no worker-ID supplied by the client and no fallback.
-func (s *Supervisor) Dispatch(ctx context.Context, q workeripc.DispatchRequest, w http.ResponseWriter, limit int64) (bool, error) {
+func (s *Supervisor) Dispatch(ctx context.Context, q workeripc.DispatchRequest, w http.ResponseWriter, limit int64, guard workeripc.DispatchGuard) (bool, error) {
+	if guard == nil {
+		return false, workeripc.ErrDenied
+	}
 	s.mu.Lock()
 	var path string
 	var peer workeripc.Peer
@@ -303,7 +306,7 @@ func (s *Supervisor) Dispatch(ctx context.Context, q workeripc.DispatchRequest, 
 	if life.Err() != nil {
 		return false, ErrClosed
 	}
-	return workeripc.Exchange(ctx, path, peer, q, w, limit)
+	return workeripc.ExchangeGuarded(ctx, path, peer, q, w, limit, guard)
 }
 
 func (s *Supervisor) Available() bool { return s.ctx.Err() == nil }

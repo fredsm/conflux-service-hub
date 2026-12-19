@@ -34,7 +34,7 @@ func TestAuthenticatedDispatchStreaming(t *testing.T) {
 	payload := bytes.Repeat([]byte("x"), 2<<20)
 	go func() {
 		done <- ServeDispatch(ctx, path, core, bound, func(_ context.Context, q DispatchRequest, conn net.Conn) error {
-			if e := WriteDispatchResponse(conn, DispatchResponse{Version: Version, Assignment: q.Assignment, Status: 200, Header: http.Header{"Content-Length": {strconv.Itoa(len(payload))}}}); e != nil {
+			if e := WriteDispatchResponse(conn, DispatchResponse{Version: Version, Assignment: q.Assignment, Status: 200, Header: http.Header{"Content-Length": {strconv.Itoa(len(payload))}, "Cache-Control": {"public, max-age=3600"}}}); e != nil {
 				return e
 			}
 			w := NewChunkWriter(conn, int64(len(payload)))
@@ -59,6 +59,36 @@ func TestAuthenticatedDispatchStreaming(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	if committed, e := Exchange(ctx, path, core, q, w, 4<<20); !committed || e != nil || !bytes.Equal(w.Body.Bytes(), payload) {
+		t.Fatal(committed, e, w.Body.Len())
+	}
+	// An admission revoked before headers must expose no worker response.
+	checks := 0
+	w = httptest.NewRecorder()
+	guard := func(context.Context) error {
+		checks++
+		if checks >= 2 {
+			return ErrDenied
+		}
+		return nil
+	}
+	if committed, e := ExchangeGuarded(ctx, path, core, q, w, 4<<20, guard); committed || !errors.Is(e, ErrDenied) || w.Body.Len() != 0 || len(w.Header()) != 0 {
+		t.Fatal(committed, e, checks, w.Body.Len(), w.Header())
+	}
+	// Once committed, revocation aborts the body at the next bounded write.
+	checks = 0
+	w = httptest.NewRecorder()
+	guard = func(context.Context) error {
+		checks++
+		if checks >= 4 {
+			return ErrDenied
+		}
+		return nil
+	}
+	if committed, e := ExchangeGuarded(ctx, path, core, q, w, 4<<20, guard); !committed || !errors.Is(e, ErrDenied) || w.Body.Len() == 0 || w.Body.Len() > 32<<10 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal(committed, e, checks, w.Body.Len(), w.Header())
+	}
+	w = httptest.NewRecorder()
+	if committed, e := ExchangeGuarded(ctx, path, core, q, w, 4<<20, func(context.Context) error { return nil }); !committed || e != nil || !bytes.Equal(w.Body.Bytes(), payload) || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatal(committed, e, w.Body.Len())
 	}
 	cancel()

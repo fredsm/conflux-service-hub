@@ -2,6 +2,7 @@ package workeripc
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -65,5 +66,30 @@ func TestDispatchEnvelopeFences(t *testing.T) {
 	r.Header.Set("Set-Cookie", "secret")
 	if r.Valid(a) {
 		t.Fatal("unsafe header")
+	}
+}
+
+func TestGuardedBodyWriterFailsClosed(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var dst bytes.Buffer
+	allowed := true
+	w := guardedBodyWriter{ctx: ctx, guard: func(context.Context) error {
+		if !allowed {
+			return ErrDenied
+		}
+		return nil
+	}, w: &dst}
+	if n, e := w.Write([]byte("allowed")); n != 7 || e != nil {
+		t.Fatal(n, e)
+	}
+	allowed = false
+	if n, e := w.Write([]byte("blocked")); n != 0 || !errors.Is(e, ErrDenied) || dst.String() != "allowed" {
+		t.Fatal(n, e, dst.String())
+	}
+	allowed = true
+	cancel()
+	if n, e := w.Write([]byte("canceled")); n != 0 || !errors.Is(e, context.Canceled) {
+		t.Fatal(n, e)
 	}
 }

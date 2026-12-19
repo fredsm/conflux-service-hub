@@ -41,7 +41,7 @@ func davPath(prefix,name string,directory bool)string{
 func davHref(prefix,name string,directory bool)string{return (&url.URL{Path:davPath(prefix,name,directory)}).EscapedPath()}
 
 func(d *WebDAV) admitDAV(ctx context.Context,method,name string)(transfer.Admission,error){
- lease,ok:=runtime.ActiveHTTPLease(ctx);route,routed:=runtime.AdmittedRoute(ctx)
+ lease,ok:=runtime.CoreHTTPLease(ctx);route,routed:=runtime.AdmittedRoute(ctx)
  p,principal:=security.FromContext(ctx);auth,admitted:=runtime.AdmittedFileHTTP(ctx)
  action:=connectivity.DAVAction(method)
  if !ok||!routed||!principal||!admitted||auth.RecheckPath==nil||lease.FluxID!=d.id||route.FluxID!=d.id||route.Action!="webdav"||action==""||p.Kind!=security.Client{return transfer.Admission{},storage.ErrDenied}
@@ -50,7 +50,7 @@ func(d *WebDAV) admitDAV(ctx context.Context,method,name string)(transfer.Admiss
   FluxID:lease.FluxID,FluxRevision:lease.Revision,ShareID:pins.ShareID,ShareRevision:pins.ShareRevision,
   StorageID:pins.StorageID,StorageRevision:pins.StorageRevision,ClientID:p.ID,CredentialKind:auth.CredentialKind,CredentialID:auth.CredentialID,Protocol:"webdav",
  },Authorize:func(call context.Context,op storage.FileOperation)error{
-  actual,ok:=runtime.ActiveHTTPLease(call)
+  actual,ok:=runtime.CoreHTTPLease(call)
   if !ok||actual!=lease||!op.Valid(true){return storage.ErrDenied}
   permitted:=false
   switch method{

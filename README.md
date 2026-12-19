@@ -111,3 +111,5 @@ Stage 9G–9I: [shared/dedicated worker process lifecycle](docs/stage-9-workers.
 Stage 9J–9L: [authenticated worker dispatch and placement reconciliation](docs/stage-9-dispatch.md). Restricted static Direct Handler execution is internally opt-in; default embedded deployment and schema 16 are unchanged.
 
 Stage 9M–9O: [process-separated TCP ingress, ownership reconciliation and listener recovery](docs/stage-9-ingress.md). Linux internal opt-in only; Core retains TLS, authorization and dispatch. Default deployment and schema 16 remain unchanged.
+
+Stage 9P–9R: [live worker revocation, Core cache ownership and resource/transfer boundaries](docs/stage-9-boundaries.md). Schema 16 and default deployment are unchanged; only dependency-free static worker execution is supported. 9S–9U adds the typed worker console and diagnostics.

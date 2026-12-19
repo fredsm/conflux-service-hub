@@ -117,6 +117,7 @@ type ServiceAdmission struct {
 	CredentialKind string `json:"-"`
 	CredentialID string `json:"-"`
 	FileService bool `json:"-"`
+ WorkerService bool `json:"-"`
 }
 
 // AdmitService binds routing, live listener/TLS state, client authorization,
@@ -176,7 +177,7 @@ func(v *Vault) admitService(ctx context.Context,id,generation,host,path,method s
 			if json.Unmarshal(raw,&d)!=nil||d.Validate()!=nil||d.ID!=route.FluxID||revision==0{return out,connectivity.ErrInvalid}
 			workerAllowed:=!flux.IsWorkerRuntime(d.Runtime)||v.s.workerExecution.Load()&&validateWorkerExecutionTx(ctx,tx,d,false)==nil
  if d.Enabled && workerAllowed && (d.Type==flux.WebDAVType)==(route.Action=="webdav"){
-				out=ServiceAdmission{Route:route,Principal:p,FluxRevision:revision,Code:"allowed"}
+				out=ServiceAdmission{Route:route,Principal:p,FluxRevision:revision,Code:"allowed",WorkerService:flux.IsWorkerRuntime(d.Runtime)}
 				if d.Type==flux.FileServiceType||d.Type==flux.WebDAVType{
 					// Credential identity is resolved in the same admission transaction.
 					out.FileService=true

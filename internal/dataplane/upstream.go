@@ -26,7 +26,7 @@ func (m *Manager) DoUpstream(ctx context.Context, id string, r *http.Request) (*
 // holding an admitted HTTP lease. The actual origin comes from the scoped
 // transport snapshot, never from a caller or a separately read resource.
 func (m *Manager) DoFluxUpstream(ctx context.Context, fluxID string, revision uint64, upstreamID string, r *http.Request) (*http.Response, error) {
-	lease, ok := runtime.ActiveHTTPLease(ctx)
+	lease, ok := runtime.CoreHTTPLease(ctx)
 	route, admitted := runtime.AdmittedRoute(ctx)
 	if !ok || !admitted || route.FluxID != fluxID || lease.FluxID != fluxID || lease.Revision != revision || r == nil || !route.MethodAllowed(r.Method) || r.URL == nil || r.URL.Scheme != "" || r.URL.Host != "" || r.Host != "" || r.URL.User != nil || r.URL.Opaque != "" || r.URL.Fragment != "" || r.URL.RawPath != "" || !connectivity.ValidRequestPath(r.URL.Path) || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 		m.upstream.attempts.Add(1)
@@ -100,7 +100,7 @@ func (m *Manager) UpstreamStatus(ctx context.Context, id string, now time.Time) 
 // DoCDNUpstream accepts only a read-only origin-form request under an admitted
 // CDN lease. The selected source is pinned to the actual desired Flux.
 func (m *Manager) DoCDNUpstream(ctx context.Context, lease runtime.HTTPLease, pins []store.CDNSourceSnapshot, index int, r *http.Request) (*http.Response, error) {
-	actual, ok := runtime.ActiveHTTPLease(ctx)
+	actual, ok := runtime.CoreHTTPLease(ctx)
 	route, admitted := runtime.AdmittedRoute(ctx)
 	if !ok || !admitted || actual != lease || lease.Revision == 0 || route.FluxID != lease.FluxID || route.Action != "read" ||
 		r == nil || (r.Method != "GET" && r.Method != "HEAD") || !route.MethodAllowed(r.Method) || r.URL == nil || r.URL.Scheme != "" || r.URL.Host != "" || r.Host != "" || r.URL.User != nil || r.URL.Opaque != "" || r.URL.Fragment != "" || r.URL.RawPath != "" || r.URL.RawQuery != "" ||

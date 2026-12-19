@@ -98,7 +98,7 @@ func fail(w http.ResponseWriter, status int, code string) {
 }
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	lease, ok := runtime.ActiveHTTPLease(r.Context())
+	lease, ok := runtime.CoreHTTPLease(r.Context())
 	route, admitted := runtime.AdmittedRoute(r.Context())
 	if !p.running.Load() || !ok || !admitted || lease.FluxID != p.id || lease.Revision == 0 || route.FluxID != p.id {
 		fail(w, 503, "flux_unavailable")
