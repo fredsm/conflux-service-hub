@@ -58,6 +58,10 @@ jobs:
         run: |
           set -euo pipefail
           ./dist/conflux-linux-amd64 -version
+          if ./dist/conflux-linux-amd64 --worker-bootstrap; then
+            echo "Unprovisioned worker unexpectedly started"
+            exit 1
+          fi
           expected_schema=$(./dist/conflux-linux-amd64 -schema-version)
           if ./dist/conflux-linux-amd64 -listen 0.0.0.0:0; then
             echo "Unexpected non-loopback bind success"

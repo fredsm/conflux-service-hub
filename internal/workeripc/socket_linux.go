@@ -66,6 +66,14 @@ func checkDirectory(path string) (os.FileInfo, error) {
 // Never removes an existing or stale socket. The supervisor provisions the
 // directory and manages restart cleanup; no privileged filesystem changes.
 func Serve(ctx context.Context, path string, b *Broker) error {
+	return ServeReady(ctx, path, b, nil)
+}
+
+// ServeReady signals successful binding and permission setup, exactly once.
+func ServeReady(ctx context.Context, path string, b *Broker, ready chan<- struct{}) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if b == nil || !socketPath(path) || os.Geteuid() == 0 {
 		return ErrDenied
 	}
@@ -102,6 +110,9 @@ func Serve(ctx context.Context, path string, b *Broker) error {
 	}
 	if os.Chmod(path, mode) != nil {
 		return ErrDenied
+	}
+	if ready != nil {
+		close(ready)
 	}
 	return serve(ctx, l, b)
 }

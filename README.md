@@ -105,3 +105,5 @@ Stage 8V–8X completes the [typed File Services console and deployment acceptan
 Stage 9A–9C: [execution placement contracts, revisioned worker-group configuration, schema 16 and common executor interface](docs/stage-9-foundation.md). All existing execution remains embedded; worker metadata and drafts are configuration-only until later checkpoints. Stage 8 passed both CI workflows at `85acf5f`.
 
 Stage 9D–9F: [local IPC, worker registration and revision-pinned snapshots](docs/stage-9-ipc.md). Schema 16 is unchanged; existing deployments continue to execute embedded Fluxes.
+
+Stage 9G–9I: [shared/dedicated worker process lifecycle](docs/stage-9-workers.md). Schema 16 and default embedded deployment are unchanged; worker catalogs and process supervision remain internal until cross-process execution admission is implemented.

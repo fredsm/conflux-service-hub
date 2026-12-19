@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"log/slog"
 	"slices"
+ "sync"
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/cdncache"
@@ -25,6 +26,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/transfer"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
 	"github.com/fredsm/conflux-service-hub/internal/workeripc"
+ "github.com/fredsm/conflux-service-hub/internal/workerproc"
 )
 
 type App struct {
@@ -37,6 +39,9 @@ type App struct {
 	CheckStorage func(context.Context, string) (storage.Status, error)
 	Transfers *transfer.Manager
 	Workers *workeripc.Broker
+ workerMu sync.Mutex
+ workerSupervisor *workerproc.Supervisor
+ workersClosed bool
 	stopTransfers context.CancelFunc
 	transferDone chan struct{}
 }
@@ -308,12 +313,24 @@ func (a *App) Health(ctx context.Context) error {
 	return err
 }
 
+// OpenWorkerSupervisor is an internal deployment-owned opt-in; normal startup
+// never calls it and the management API cannot launch processes or choose paths.
+func(a *App) OpenWorkerSupervisor(ctx context.Context,path string)(*workerproc.Supervisor,error){
+ a.workerMu.Lock();defer a.workerMu.Unlock()
+ if a.workersClosed||a.workerSupervisor!=nil{return nil,workerproc.ErrConflict}
+ s,e:=workerproc.Open(ctx,path,a.Workers);if e!=nil{return nil,e}
+ a.workerSupervisor=s;return s,nil
+}
+
 func (a *App) Close() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if a.Workers!=nil{a.Workers.Close()}
+	a.workerMu.Lock();a.workersClosed=true;supervisor:=a.workerSupervisor;a.workerMu.Unlock()
+ var workerErr error
+ if supervisor!=nil{workerErr=supervisor.Close(ctx)}
+ if a.Workers!=nil{a.Workers.Close()}
 	if a.stopTransfers!=nil{a.stopTransfers();<-a.transferDone}
-	result:=errors.Join(a.Plane.Close(ctx),a.Orchestrator.Close(ctx))
+	result:=errors.Join(workerErr,a.Plane.Close(ctx),a.Orchestrator.Close(ctx))
 	if a.Transfers!=nil{result=errors.Join(result,a.Transfers.Close(ctx))}
 	return errors.Join(result,a.Store.Close())
 }

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/core"
+ "github.com/fredsm/conflux-service-hub/internal/workerproc"
 	"github.com/fredsm/conflux-service-hub/internal/startup"
  "github.com/fredsm/conflux-service-hub/internal/vault"
  "github.com/fredsm/conflux-service-hub/internal/store"
@@ -32,6 +33,11 @@ var commit = "unknown"
 var buildDate = "unknown"
 
 func main() {
+ // Worker bootstrap is deliberately dispatched before any Core initialization.
+ if len(os.Args)>1&&os.Args[1]==workerproc.ChildArgument{
+  if len(os.Args)!=2||workerproc.RunChild()!=nil{os.Exit(1)}
+  return
+ }
 	if err := run(); err != nil { slog.Error("CONFLUX stopped","error",err);os.Exit(1) }
 }
 
