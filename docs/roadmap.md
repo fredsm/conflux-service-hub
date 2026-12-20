@@ -133,3 +133,5 @@ Stage 11D–11F: [Embedded TCP Proxy](stage-11-tcp.md) on schema 18. Deployment-
 Stage 11G–11I: [Embedded UDP Relay](stage-11-udp.md) on schema 18. Independently approved UDP listeners, scoped connected upstream transport, bounded per-source sessions, packet/byte/rate limits and generation-aware retirement. Forward Proxy remained unavailable at that checkpoint.
 
 Stage 11J–11L: [HTTP Forward Proxy and CONNECT](stage-11-forward.md) on schema 18. Independently approved embedded mTLS proxy, allowlisted HTTP requests and opaque CONNECT, exact client and destination admission, bounded streaming, revocation and diagnostics. 11M–11O follows.
+
+Stage 11M–11O: [Correlated routes, destination policy and optional mTLS SOCKS5 CONNECT](stage-11-routing.md) on schema 19 (compatibility marker only). Existing exact policies remain valid; deny precedence and route tuples apply to all network transports. SOCKS5 is a separately authorized TLS ALPN on the existing Forward Proxy, disabled by default. 11P–11R follows.

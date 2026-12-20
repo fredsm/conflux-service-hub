@@ -45,12 +45,13 @@ func ValidMethod(method string)bool{
 // TCPConnectMethod is a network policy selector, never an HTTP method.
 const TCPConnectMethod="TCP_CONNECT"
 const ProxyConnectMethod="PROXY_CONNECT"
+const SOCKS5ConnectMethod="SOCKS5_CONNECT"
 type AccessRequest struct {
 	Scope
 	Method string `json:"method"`
 }
 func(r AccessRequest)Valid()bool{
-	if r.Scope.Action=="connect"{return r.Scope.Valid()&&(r.Method==TCPConnectMethod||r.Method==ProxyConnectMethod)}
+	if r.Scope.Action=="connect"{return r.Scope.Valid()&&(r.Method==TCPConnectMethod||r.Method==ProxyConnectMethod||r.Method==SOCKS5ConnectMethod)}
  return r.Scope.Valid()&&ValidMethod(r.Method)
 }
 type Rule struct {
@@ -66,7 +67,8 @@ func(r Rule)valid()bool{
 }
 func(r Rule)matches(req AccessRequest)bool{
 	if r.Scope!=req.Scope{return false}
-	if len(r.Methods)==0{return true}
+	// Existing wildcard allow rules cannot implicitly grant newly introduced SOCKS5.
+ if len(r.Methods)==0{return req.Method!=SOCKS5ConnectMethod||r.Effect=="deny"}
 	for _,m:=range r.Methods{if m==req.Method{return true}}
 	return false
 }

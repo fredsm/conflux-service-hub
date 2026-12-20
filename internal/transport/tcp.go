@@ -15,16 +15,18 @@ import (
 type TCPDialer struct {
 	endpoint connectivity.NetworkEndpoint
 	egress   *Egress
+ fence *connectivity.DestinationFence
 	tls      *tls.Config
 	resolver Resolver
 	timeout  time.Duration
 }
 
 func NewTCPDialer(endpoint connectivity.NetworkEndpoint, policy connectivity.DestinationPolicy, protected []netip.AddrPort, cfg *tls.Config, resolver Resolver, timeout time.Duration) (*TCPDialer, error) {
-	if endpoint.Protocol != connectivity.TCPProtocol || !policy.AllowsEndpoint(endpoint) || timeout < time.Second || timeout > 60*time.Second {
+	if endpoint.Protocol != connectivity.TCPProtocol || !endpoint.Valid() || timeout < time.Second || timeout > 60*time.Second {
 		return nil, ErrEgress
 	}
-	e, err := CompileEgress(policy.AllowedCIDRs, policy.AllowLoopback, protected)
+	fence,err:=policy.Fence(endpoint);if err!=nil{return nil,ErrEgress}
+ e, err := CompileEgress(policy.AllowedCIDRs, policy.AllowLoopback, protected)
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +44,7 @@ func NewTCPDialer(endpoint connectivity.NetworkEndpoint, policy connectivity.Des
 	} else if cfg != nil {
 		return nil, ErrTLS
 	}
-	return &TCPDialer{endpoint: endpoint, egress: e, tls: cfg, resolver: resolver, timeout: timeout}, nil
+	return &TCPDialer{endpoint: endpoint, egress: e, fence:fence, tls: cfg, resolver: resolver, timeout: timeout}, nil
 }
 func (d *TCPDialer) Dial(ctx context.Context) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, d.timeout)
@@ -51,7 +53,8 @@ func (d *TCPDialer) Dial(ctx context.Context) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	dial := net.Dialer{KeepAlive: 30 * time.Second}
+	for _,ip:=range ips{if !d.fence.Allows(ip){return nil,ErrEgress}}
+ dial := net.Dialer{KeepAlive: 30 * time.Second}
 	for _, ip := range ips {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

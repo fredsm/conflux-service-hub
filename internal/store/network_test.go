@@ -37,9 +37,9 @@ func TestSchema18MigrationAndNetworkDraftFence(t *testing.T) {
 	if _, err = s.SaveFlux(ctx, existing, 0); err != nil {
 		t.Fatal(err)
 	}
-	// 18 only changes the schema marker. Removing it reconstructs the actual
+	// 18 and 19 only change schema markers. Removing them reconstructs the actual
 	// pre-18 format before any new network configuration has been written.
-	if _, err = s.db.Exec("DELETE FROM schema_migrations WHERE version=18; PRAGMA user_version=17"); err != nil {
+	if _, err = s.db.Exec("DELETE FROM schema_migrations WHERE version>=18; PRAGMA user_version=17"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.Close(); err != nil {
@@ -66,6 +66,13 @@ func TestSchema18MigrationAndNetworkDraftFence(t *testing.T) {
 			t.Fatal(d.ID, err)
 		}
 	}
+	// Reconstruct an actual schema-18 store containing network metadata. 19
+    // is marker-only, so nothing other than the marker is removed.
+ if _,err=s.db.Exec("DELETE FROM schema_migrations WHERE version=19; PRAGMA user_version=18");err!=nil{t.Fatal(err)}
+ if err=s.Close();err!=nil{t.Fatal(err)}
+ s,err=Open(ctx,path);if err!=nil{t.Fatal(err)}
+ if err=s.Health(ctx);err!=nil{t.Fatal(err)}
+ if r,e:=s.Connectivity(ctx,"policy");e!=nil||r.Revision!=1||!r.Definition.DestinationPolicy.AllowsEndpoint(*dest.NetworkEndpoint){t.Fatal(r,e)}
 	listeners.Listener.Enabled = true
 	if _, err = s.PutConnectivity(ctx, actor, listeners, 1, now); !errors.Is(err, connectivity.ErrInvalid) {
 		t.Fatal("enabled listener", err)

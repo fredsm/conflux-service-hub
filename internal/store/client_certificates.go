@@ -140,7 +140,9 @@ func(t *tlsValidator) authorizeMTLS(ctx context.Context,listenerID string,state 
  case security.TCPConnectMethod:
   if l.Protocol!=connectivity.TCPProtocol{return denied("invalid_peer")}
  case security.ProxyConnectMethod:
-  if l.Protocol!=connectivity.ForwardProxyProtocol{return denied("invalid_peer")}
+  if l.Protocol!=connectivity.ForwardProxyProtocol||state.NegotiatedProtocol=="socks5"{return denied("invalid_peer")}
+ case security.SOCKS5ConnectMethod:
+  if l.Protocol!=connectivity.ForwardProxyProtocol||state.NegotiatedProtocol!="socks5"{return denied("invalid_peer")}
  default:
   if l.Protocol!="https"&&!(l.Protocol==connectivity.ForwardProxyProtocol&&request.Scope.Action=="invoke"){return denied("invalid_peer")}
  }

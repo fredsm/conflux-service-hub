@@ -3,6 +3,7 @@ package forwardflux
 import (
 	"bufio"
 	"context"
+ "crypto/tls"
 	"errors"
 	"fmt"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
@@ -59,6 +60,10 @@ func (c bufferedConn) CloseWrite() error {
 
 func serve(ctx context.Context, client net.Conn, s flux.NetworkSettings, a runtime.ForwardAdmission) error {
 	defer client.Close()
+ if secure,ok:=client.(*tls.Conn);ok&&secure.ConnectionState().NegotiatedProtocol=="socks5" {
+  if !s.AllowSOCKS5{return flux.ErrNetworkUnavailable}
+  return serveSOCKS5(ctx,client,s,a)
+ }
 	idle := time.Duration(s.IdleSeconds) * time.Second
 	// Read exactly one bounded HTTP/1.1 header block. The buffered reader is
 	// retained for request bodies and any pipelined CONNECT tunnel bytes.
@@ -104,28 +109,9 @@ func serve(ctx context.Context, client net.Conn, s flux.NetworkSettings, a runti
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	checkCtx, cancel := context.WithCancel(ctx)
-	checked := make(chan struct{})
-	defer func() { cancel(); <-checked }()
-	stop := context.AfterFunc(checkCtx, func() { client.Close(); upstream.Close() })
-	defer stop()
-	go func() {
-		defer close(checked)
-		tick := time.NewTicker(2 * time.Second)
-		defer tick.Stop()
-		for {
-			select {
-			case <-checkCtx.Done():
-				return
-			case <-tick.C:
-				if a.Check(checkCtx, target, req.Method, peer) != nil {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	// Header read budget is no longer needed. Keep any bytes already buffered.
+	checkCtx, stopChecks:=watchForward(ctx,client,upstream,target,req.Method,peer,a)
+ defer stopChecks()
+ // Header read budget is no longer needed. Keep any bytes already buffered.
 	limited.N = math.MaxInt64
 	if e = client.SetDeadline(time.Time{}); e != nil {
 		return e

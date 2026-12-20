@@ -2,7 +2,6 @@ package connectivity
 
 import (
 	"net/netip"
-	"slices"
 )
 
 const (
@@ -50,62 +49,6 @@ func (e NetworkEndpoint) Valid() bool {
 		return false
 	}
 	return e.TrustProfileID == "" && e.ClientCertificateProfileID == ""
-}
-
-// DestinationPolicy is a closed allowlist. Host, port and resolved address
-// must ALL match. The runtime will apply protected-address and DNS checks
-// separately before any dial; validation neither resolves nor dials.
-type DestinationPolicy struct {
-	AllowedHosts  []string `json:"allowed_hosts"`
-	AllowedCIDRs  []string `json:"allowed_cidrs"`
-	AllowedPorts  []uint16 `json:"allowed_ports"`
-	AllowLoopback bool     `json:"allow_loopback,omitempty"`
-}
-
-func (p DestinationPolicy) Valid() bool {
-	if len(p.AllowedHosts) < 1 || len(p.AllowedHosts) > 64 || len(p.AllowedCIDRs) < 1 || !ValidEgressDefinition(p.AllowedCIDRs, p.AllowLoopback) || len(p.AllowedPorts) < 1 || len(p.AllowedPorts) > 64 {
-		return false
-	}
-	hosts := map[string]bool{}
-	for _, h := range p.AllowedHosts {
-		if !networkHost(h) || hosts[h] {
-			return false
-		}
-		hosts[h] = true
-	}
-	ports := map[uint16]bool{}
-	for _, port := range p.AllowedPorts {
-		if port == 0 || ports[port] {
-			return false
-		}
-		ports[port] = true
-	}
-	return true
-}
-
-// AllowsEndpoint is metadata-only. Literal IPs must already fit the CIDR
-// allowlist; DNS hosts require a subsequent all-answer transport fence.
-func (p DestinationPolicy) AllowsEndpoint(e NetworkEndpoint) bool {
-	if !p.Valid() || !e.Valid() || !slices.Contains(p.AllowedHosts, e.Host) || !slices.Contains(p.AllowedPorts, e.Port) {
-		return false
-	}
-	ip, err := netip.ParseAddr(e.Host)
-	if err != nil {
-		return true
-	}
-	if ip.IsLoopback() && !p.AllowLoopback {
-		return false
-	}
-	if !ip.IsLoopback() && !ip.IsGlobalUnicast() || ip.IsLinkLocalUnicast() {
-		return false
-	}
-	for _, raw := range p.AllowedCIDRs {
-		prefix, _ := netip.ParsePrefix(raw)
-		if prefix.Contains(ip) {
-			return true
-		}
-	}
-	return false
 }
 
 // NetworkListener describes an exclusive prospective Flux attachment.

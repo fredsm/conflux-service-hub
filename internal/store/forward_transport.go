@@ -127,6 +127,7 @@ func (t *tlsValidator) forwardMaterial(ctx context.Context, s forwardSnapshot) (
 		return nil, ErrDenied
 	}
 	cfg.NextProtos = []string{"http/1.1"}
+ if s.plan.Settings.AllowSOCKS5 {cfg.NextProtos=append(cfg.NextProtos,"socks5")}
 	cfg.SessionTicketsDisabled = true
 	return cfg, nil
 }
@@ -151,6 +152,10 @@ func (v *Vault) ForwardAccess(ctx context.Context, id, generation, fluxID string
 		return nil, ErrDenied
 	}
 	scope := security.Scope{Resource: "flux:" + fluxID, Action: "invoke"}
+ if method==security.SOCKS5ConnectMethod{
+  if !s.plan.Settings.AllowSOCKS5||state.NegotiatedProtocol!="socks5"{return nil,ErrDenied}
+  scope.Action="connect"
+ }else if state.NegotiatedProtocol=="socks5"{return nil,ErrDenied}
 	if method == "CONNECT" {
 		if !s.plan.Settings.AllowCONNECT {
 			return nil, ErrDenied

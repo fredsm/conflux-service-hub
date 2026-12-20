@@ -37,6 +37,7 @@ type NetworkSettings struct {
 	MaxDatagramBytes      int    `json:"max_datagram_bytes,omitempty"`
 	MaxPacketsPerSecond   int    `json:"max_packets_per_second,omitempty"`
 	AllowCONNECT          bool   `json:"allow_connect,omitempty"`
+ AllowSOCKS5 bool `json:"allow_socks5,omitempty"`
 }
 
 func NetworkSettingsFor(d Definition) (NetworkSettings, error) {
@@ -45,7 +46,7 @@ func NetworkSettingsFor(d Definition) (NetworkSettings, error) {
 		return s, ErrNetworkSettings
 	}
 	// Reject duplicate, null and unknown fields instead of applying last-wins.
-	fields := map[string]any{"listener_id": &s.ListenerID, "endpoint_id": &s.EndpointID, "destination_policy_id": &s.DestinationPolicyID, "tls_mode": &s.TLSMode, "connect_timeout_seconds": &s.ConnectTimeoutSeconds, "idle_seconds": &s.IdleSeconds, "max_duration_seconds": &s.MaxDurationSeconds, "max_sessions": &s.MaxSessions, "max_bytes_per_session": &s.MaxBytesPerSession, "max_datagram_bytes": &s.MaxDatagramBytes, "max_packets_per_second": &s.MaxPacketsPerSecond, "allow_connect": &s.AllowCONNECT}
+	fields := map[string]any{"listener_id": &s.ListenerID, "endpoint_id": &s.EndpointID, "destination_policy_id": &s.DestinationPolicyID, "tls_mode": &s.TLSMode, "connect_timeout_seconds": &s.ConnectTimeoutSeconds, "idle_seconds": &s.IdleSeconds, "max_duration_seconds": &s.MaxDurationSeconds, "max_sessions": &s.MaxSessions, "max_bytes_per_session": &s.MaxBytesPerSession, "max_datagram_bytes": &s.MaxDatagramBytes, "max_packets_per_second": &s.MaxPacketsPerSecond, "allow_connect": &s.AllowCONNECT, "allow_socks5":&s.AllowSOCKS5}
 	dec := json.NewDecoder(bytes.NewReader(d.Settings))
 	if t, e := dec.Token(); e != nil || t != json.Delim('{') {
 		return s, ErrNetworkSettings
@@ -96,11 +97,11 @@ func NetworkSettingsFor(d Definition) (NetworkSettings, error) {
 		default:
 			return s, ErrNetworkSettings
 		}
-		if seen["max_datagram_bytes"] || seen["max_packets_per_second"] || seen["allow_connect"] {
+		if seen["max_datagram_bytes"] || seen["max_packets_per_second"] || seen["allow_connect"] || seen["allow_socks5"] {
 			return s, ErrNetworkSettings
 		}
 	case UDPProxyType:
-		if seen["tls_mode"] || seen["allow_connect"] || seen["connect_timeout_seconds"] ||
+		if seen["tls_mode"] || seen["allow_connect"] || seen["allow_socks5"] || seen["connect_timeout_seconds"] ||
 			s.MaxDatagramBytes < 1 || s.MaxDatagramBytes > 65507 || s.MaxPacketsPerSecond < 1 || s.MaxPacketsPerSecond > 10000 {
 			return s, ErrNetworkSettings
 		}

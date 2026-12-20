@@ -13,7 +13,7 @@ func TestNetworkSettingsContracts(t *testing.T) {
 	base := `"listener_id":"edge","destination_policy_id":"policy","idle_seconds":30,"max_duration_seconds":300,"max_sessions":4,"max_bytes_per_session":1048576`
 	tcp := networkDraftForTest(TCPProxyType, "{"+base+`,"endpoint_id":"target","tls_mode":"passthrough","connect_timeout_seconds":5}`, "edge", "target", "policy")
 	udp := networkDraftForTest(UDPProxyType, "{"+base+`,"endpoint_id":"target","max_datagram_bytes":1200,"max_packets_per_second":100}`, "edge", "target", "policy")
-	forward := networkDraftForTest(HTTPForwardProxyType, "{"+base+`,"connect_timeout_seconds":5,"allow_connect":true}`, "edge", "policy")
+	forward := networkDraftForTest(HTTPForwardProxyType, "{"+base+`,"connect_timeout_seconds":5,"allow_connect":true,"allow_socks5":true}`, "edge", "policy")
 	for _, d := range []Definition{tcp, udp, forward} {
 		if err := ValidateManagedSettings(d); err != nil {
 			t.Fatal(d.Type, err)
@@ -44,7 +44,11 @@ func TestNetworkSettingsContracts(t *testing.T) {
 			t.Fatal("direct vault grant accepted")
 		}
 	}
-	for _, cap := range Library() {
+	for _,d:=range []Definition{tcp,udp}{
+ d.Settings=json.RawMessage(strings.TrimSuffix(string(d.Settings),"}")+`,"allow_socks5":false}`)
+ if ValidateManagedSettings(d)==nil{t.Fatal("SOCKS option accepted on non-forward Flux")}
+ }
+ for _, cap := range Library() {
 		if IsNetworkType(cap.ID) && cap.Available {
 			t.Fatal("network capability advertised executable")
 		}

@@ -206,6 +206,12 @@ func (s *Store) migrate(ctx context.Context) error {
    if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 18: %w",err)}
   }
  }
+ if current < 19 {
+  // Schema 19 adds restrictive destination policy fields. Older binaries must never ignore them.
+  for _,stmt:=range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (19,strftime('%Y-%m-%dT%H:%M:%fZ','now'))","PRAGMA user_version=19"}{
+   if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 19: %w",err)}
+  }
+ }
  return tx.Commit()
 }
 
