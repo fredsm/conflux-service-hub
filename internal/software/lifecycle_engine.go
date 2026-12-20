@@ -30,6 +30,10 @@ func samePlan(a, b *InstallPlan) bool {
 }
 func planHash(p InstallPlan) string { return LifecycleRequest{Plan: p}.Hash() }
 func runLifecycle(ctx context.Context, b lifecycleBackend, j LifecycleJournal, req LifecycleRequest, t InstallTarget, key ed25519.PrivateKey) (LifecycleReceipt, error) {
+	return runLifecycleAdmitted(ctx, b, j, req, t, key, false, nil)
+}
+
+func runLifecycleAdmitted(ctx context.Context, b lifecycleBackend, j LifecycleJournal, req LifecycleRequest, t InstallTarget, key ed25519.PrivateKey, recoverOnly bool, admit func(context.Context) error) (LifecycleReceipt, error) {
 	if req.CheckTarget(t) != nil {
 		return LifecycleReceipt{}, ErrInvalid
 	}
@@ -48,6 +52,35 @@ func runLifecycle(ctx context.Context, b lifecycleBackend, j LifecycleJournal, r
 	if req.Sequence != j.Sequence+1 || !samePlan(j.Active, req.Previous) {
 		return LifecycleReceipt{}, ErrInvalid
 	}
+	// A recovery-only claim can consume an unstarted sequence without changing
+	// the application. The receipt makes no current health assertion.
+	if recoverOnly {
+		if e := b.Guard(); e != nil {
+			return LifecycleReceipt{}, e
+		}
+		r, e := SignLifecycleReceipt(req, "cancelled", nil, key)
+		if e != nil {
+			return r, e
+		}
+		j.Sequence = req.Sequence
+		j.Receipt = &r
+		if e = b.Save(j); e != nil {
+			return LifecycleReceipt{}, e
+		}
+		return r, nil
+	}
+	allowed := func() error {
+		if e := ctx.Err(); e != nil {
+			return e
+		}
+		if e := b.Guard(); e != nil {
+			return e
+		}
+		if admit != nil {
+			return admit(ctx)
+		}
+		return nil
+	}
 	// Preflight both versions before stopping an existing healthy application.
 	if e := b.Prepare(ctx, req.Plan); e != nil {
 		return LifecycleReceipt{}, e
@@ -57,7 +90,7 @@ func runLifecycle(ctx context.Context, b lifecycleBackend, j LifecycleJournal, r
 			return LifecycleReceipt{}, e
 		}
 	}
-	if e := b.Guard(); e != nil {
+	if e := allowed(); e != nil {
 		return LifecycleReceipt{}, e
 	}
 	j.Sequence = req.Sequence
@@ -66,11 +99,11 @@ func runLifecycle(ctx context.Context, b lifecycleBackend, j LifecycleJournal, r
 	if e := b.Save(j); e != nil {
 		return LifecycleReceipt{}, e
 	}
-	if e := b.Stop(ctx); e == nil {
-		if e = b.Guard(); e == nil {
-			if e = b.Select(&req.Plan); e == nil {
+	if e := allowed(); e == nil {
+		if e = b.Stop(ctx); e == nil && allowed() == nil {
+			if e = b.Select(&req.Plan); e == nil && allowed() == nil {
 				if e = b.StartHealthy(ctx, req.Plan); e == nil {
-					if e = b.Guard(); e == nil {
+					if e = allowed(); e == nil {
 						return finishLifecycle(b, j, req, "healthy", &req.Plan, key)
 					}
 				}

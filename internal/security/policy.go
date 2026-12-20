@@ -22,7 +22,8 @@ func(s Scope) Valid()bool{
 		return s.Action=="read"
 	}
 	kind,id,ok:=strings.Cut(s.Resource,":")
-	if ok&&kind=="software-publication" {return ValidPolicyID(id)&&s.Action=="read"}
+	if ok&&kind=="software-target"{return ValidPolicyID(id)&&s.Action=="invoke"}
+ if ok&&kind=="software-publication" {return ValidPolicyID(id)&&s.Action=="read"}
  return ok&&(kind=="flux"||kind=="resource")&&ValidPolicyID(id)&&(s.Action=="read"||s.Action=="write"||s.Action=="invoke")
 }
 func ValidScopes(scopes []Scope)bool{

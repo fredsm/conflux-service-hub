@@ -14,10 +14,12 @@ import (
 )
 
 type SoftwareOperation struct {
-	Request   software.LifecycleRequest  `json:"request"`
-	Receipt   *software.LifecycleReceipt `json:"receipt,omitempty"`
-	Phase     string                     `json:"phase"`
-	UpdatedAt int64                      `json:"updated_at"`
+	Request         software.LifecycleRequest  `json:"request"`
+	Receipt         *software.LifecycleReceipt `json:"receipt,omitempty"`
+	Delivery        *AgentDelivery             `json:"delivery,omitempty"`
+	CancelRequested bool                       `json:"cancel_requested,omitempty"`
+	Phase           string                     `json:"phase"`
+	UpdatedAt       int64                      `json:"updated_at"`
 }
 type DeploymentObservation struct {
 	Receipt    software.LifecycleReceipt `json:"receipt"`
@@ -290,7 +292,7 @@ func (s *Store) ExportSoftwareOperation(ctx context.Context, a SessionActor, id 
 	if _, e = requireActor(ctx, tx, a, lifecyclePermission(o.Request.Kind), true, now); e != nil {
 		return o.Request, e
 	}
-	if o.Phase != "requested" && o.Phase != "recovery-required" {
+	if o.CancelRequested || o.Phase != "requested" && o.Phase != "recovery-required" {
 		return o.Request, ErrConflict
 	}
 	t, e := software.FindInstallTarget(targets, o.Request.Plan.TargetID)
@@ -339,7 +341,11 @@ func (s *Store) importSoftwareReceipt(ctx context.Context, a SessionActor, id st
 	if _, e = requireActor(ctx, tx, a, lifecyclePermission(o.Request.Kind), true, now); e != nil {
 		return o, e
 	}
-	if e = r.Verify(o.Request, t); e != nil {
+	return applySoftwareReceipt(ctx, tx, o, r, t, now, "human", a.UserID)
+}
+func applySoftwareReceipt(ctx context.Context, tx *sql.Tx, o SoftwareOperation, r software.LifecycleReceipt, t software.InstallTarget, now time.Time, actorKind, actorID string) (SoftwareOperation, error) {
+	id := o.Request.ID
+	if e := r.Verify(o.Request, t); e != nil {
 		return o, ErrDenied
 	}
 	if o.Receipt != nil && reflect.DeepEqual(*o.Receipt, r) {
@@ -348,7 +354,7 @@ func (s *Store) importSoftwareReceipt(ctx context.Context, a SessionActor, id st
 	if o.Phase != "requested" && o.Phase != "recovery-required" {
 		return o, ErrConflict
 	}
-	if o.Phase == "recovery-required" && r.Status == "healthy" {
+	if o.Phase == "recovery-required" && (r.Status == "healthy" || r.Status == "cancelled") {
 		return o, ErrConflict
 	}
 	o.Receipt = &r
@@ -363,6 +369,8 @@ func (s *Store) importSoftwareReceipt(ctx context.Context, a SessionActor, id st
 		state = "succeeded"
 	} else if r.Status == "recovery-required" {
 		state = "recovery-required"
+	} else if r.Status == "cancelled" {
+		state = "cancelled"
 	}
 	if _, e = tx.ExecContext(ctx, "UPDATE software_operations SET phase=?,metadata=?,updated_at=? WHERE id=?", o.Phase, raw, o.UpdatedAt, id); e != nil {
 		return o, e
@@ -370,20 +378,22 @@ func (s *Store) importSoftwareReceipt(ctx context.Context, a SessionActor, id st
 	if _, e = tx.ExecContext(ctx, "UPDATE software_jobs SET state=?,definition=?,updated_at=? WHERE id=? AND kind='lifecycle'", state, raw, o.UpdatedAt, id); e != nil {
 		return o, e
 	}
-	var digest any
-	rev := o.Request.Plan.Revision
-	if r.Active != nil {
-		digest = r.Active.Digest
-		rev = r.Active.Revision
+	if r.Status != "cancelled" {
+		var digest any
+		rev := o.Request.Plan.Revision
+		if r.Active != nil {
+			digest = r.Active.Digest
+			rev = r.Active.Revision
+		}
+		observed, e := json.Marshal(DeploymentObservation{Receipt: r, ObservedAt: now.Unix()})
+		if e != nil {
+			return o, e
+		}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO software_deployment_observations(deployment_id,revision,digest,observation,observed_at) VALUES(?,?,?,?,?) ON CONFLICT(deployment_id) DO UPDATE SET revision=excluded.revision,digest=excluded.digest,observation=excluded.observation,observed_at=excluded.observed_at", o.Request.Plan.DeploymentID, rev, digest, observed, now.Unix()); e != nil {
+			return o, e
+		}
 	}
-	observed, e := json.Marshal(DeploymentObservation{Receipt: r, ObservedAt: now.Unix()})
-	if e != nil {
-		return o, e
-	}
-	if _, e = tx.ExecContext(ctx, "INSERT INTO software_deployment_observations(deployment_id,revision,digest,observation,observed_at) VALUES(?,?,?,?,?) ON CONFLICT(deployment_id) DO UPDATE SET revision=excluded.revision,digest=excluded.digest,observation=excluded.observation,observed_at=excluded.observed_at", o.Request.Plan.DeploymentID, rev, digest, observed, now.Unix()); e != nil {
-		return o, e
-	}
-	if e = audit(ctx, tx, now, "human", a.UserID, "software.lifecycle.receipt", id, r.Status); e != nil {
+	if e = audit(ctx, tx, now, actorKind, actorID, "software.lifecycle.receipt", id, r.Status); e != nil {
 		return o, e
 	}
 	return o, tx.Commit()

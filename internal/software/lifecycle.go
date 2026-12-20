@@ -12,13 +12,17 @@ const ActiveRoot = "/var/lib/conflux-app-active"
 const LifecycleKeyDir = "/etc/conflux-app-lifecycle-keys"
 
 type LifecycleTarget struct {
-	ReceiptKey     string `json:"receipt_key"`
-	RollbackSHA256 string `json:"rollback_sha256,omitempty"`
-	HealthPort     uint16 `json:"health_port,omitempty"`
-	HealthSeconds  int    `json:"health_seconds"`
+	ReceiptKey     string        `json:"receipt_key"`
+	RollbackSHA256 string        `json:"rollback_sha256,omitempty"`
+	HealthPort     uint16        `json:"health_port,omitempty"`
+	HealthSeconds  int           `json:"health_seconds"`
+	Online         *OnlineTarget `json:"online,omitempty"`
 }
 
 func (l LifecycleTarget) Valid(t InstallTarget) bool {
+	if l.Online != nil && !l.Online.Valid() {
+		return false
+	}
 	key, e := base64.StdEncoding.Strict().DecodeString(l.ReceiptKey)
 	return e == nil && len(key) == ed25519.PublicKeySize && base64.StdEncoding.EncodeToString(key) == l.ReceiptKey && l.HealthSeconds >= 5 && l.HealthSeconds <= 60 && (l.HealthPort == 0 || l.HealthPort >= 1024) && (l.RollbackSHA256 == "" || (t.SHA256 != "" && ValidDigest(l.RollbackSHA256) && l.RollbackSHA256 != t.SHA256))
 }
@@ -106,6 +110,8 @@ func (r LifecycleReceipt) matches(req LifecycleRequest) bool {
 		return req.Previous != nil && r.Active != nil && *r.Active == req.Previous.Ref()
 	case "failed":
 		return req.Previous == nil && r.Active == nil
+	case "cancelled":
+		return r.Active == nil
 	case "recovery-required":
 		return r.Active == nil
 	}

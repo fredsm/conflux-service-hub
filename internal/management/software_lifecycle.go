@@ -17,6 +17,27 @@ func redactOperation(o store.SoftwareOperation) store.SoftwareOperation {
 	return o
 }
 func (h *HumanAuth) registerSoftwareLifecycle(mux *http.ServeMux, protect protectFunc, root string) {
+	h.registerSoftwareAgent(mux, root)
+	mux.HandleFunc("GET "+root+"/diagnostics", protect(security.SoftwareRead, func(w http.ResponseWriter, r *http.Request) {
+		targets := []software.InstallTarget{}
+		catalog := "disabled"
+		if h.softwareDeployment {
+			var e error
+			targets, e = software.CheckDeploymentHost()
+			if e != nil {
+				catalog = "unavailable"
+				targets = nil
+			} else {
+				catalog = "ready"
+			}
+		}
+		d, e := h.db.SoftwareDiagnostics(r.Context(), targets, h.now())
+		if e != nil {
+			h.softwareError(w, r, e, "software.diagnostics")
+			return
+		}
+		writeJSON(w, map[string]any{"inventory": d, "repository": h.softwareAcquisition.SoftwareRuntimeStatus(), "target_catalog": catalog, "observations_live": false})
+	}))
 	read := func(fn http.HandlerFunc) http.HandlerFunc { return protect(security.SoftwareRead, fn) }
 	// The transaction checks the precise execute/rollback permission; both
 	// built-in permissions currently belong only to administrator.
@@ -82,6 +103,14 @@ func (h *HumanAuth) registerSoftwareLifecycle(mux *http.ServeMux, protect protec
 			return
 		}
 		writeJSON(w, req)
+	}))
+	mux.HandleFunc("POST "+root+"/operations/{id}/cancel", mutate(func(w http.ResponseWriter, r *http.Request) {
+		o, e := h.db.RequestSoftwareCancellation(r.Context(), actor(r), r.PathValue("id"), h.now())
+		if e != nil {
+			h.softwareError(w, r, e, "software.lifecycle.cancel")
+			return
+		}
+		writeJSON(w, redactOperation(o))
 	}))
 	mux.HandleFunc("POST "+root+"/operations/{id}/receipt", mutate(func(w http.ResponseWriter, r *http.Request) {
 		var receipt software.LifecycleReceipt

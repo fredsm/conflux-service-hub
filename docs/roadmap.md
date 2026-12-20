@@ -119,3 +119,5 @@ Stage 10J–10L: [private publication, authorized HTTP artifact delivery and ref
 Stage 10M–10O: [host-provisioned targets, pinned deployment revisions and offline inactive ELF staging adapter](stage-10-deployment.md), unchanged schema 17. Core never invokes the installer; manual isolated host account execution only. 10P–10R adds lifecycle, health and rollback.
 
 Stage 10P–10R: [durable external lifecycle requests, host-only activation and signed health/rollback receipts](stage-10-lifecycle.md), unchanged schema 17. Manual offline handoff, no Core root or systemd access; native lifecycle acceptance remains required. 10S–10U adds automation, security and observability.
+
+Stage 10S–10U: [target-scoped approved-operation automation, live admission and software diagnostics](stage-10-automation.md), unchanged schema 17. Opt-in host pull remains separate from Core privileges, inactive artifact staging and self-updates. 10V–10X completes typed console, native integration and acceptance.

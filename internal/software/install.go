@@ -55,9 +55,17 @@ func ValidateTargets(targets []InstallTarget) error {
 	}
 	seen := map[string]bool{}
 	uids := map[uint32]bool{}
+	clients := map[string]bool{}
 	for _, t := range targets {
 		if !t.Valid() || seen[t.ID] || uids[t.InstallerUID] || uids[t.AppUID] {
 			return ErrInvalid
+		}
+		if t.Lifecycle != nil && t.Lifecycle.Online != nil {
+			client := t.Lifecycle.Online.ClientID
+			if clients[client] {
+				return ErrInvalid
+			}
+			clients[client] = true
 		}
 		seen[t.ID] = true
 		uids[t.InstallerUID] = true

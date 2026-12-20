@@ -43,3 +43,10 @@ func TestPublicationScope(t *testing.T){
  policies:=[]PolicyDefinition{{Name:"download",Rules:[]Rule{{Effect:"allow",Scope:scope,Methods:[]string{"GET","HEAD"}}}}}
  if !Evaluate(policies,AccessRequest{Scope:scope,Method:"HEAD"}).Allowed||Evaluate(policies,AccessRequest{Scope:Scope{Resource:"software-publication:release-two",Action:"read"},Method:"GET"}).Allowed{t.Fatal("publication scope isolation")}
 }
+
+func TestSoftwareTargetScope(t *testing.T){
+ scope:=Scope{Resource:"software-target:target-one",Action:"invoke"}
+ if !scope.Valid()||(Scope{Resource:"software-target:*",Action:"invoke"}).Valid()||(Scope{Resource:scope.Resource,Action:"write"}).Valid(){t.Fatal("unsafe agent scope")}
+ policies:=[]PolicyDefinition{{Name:"agent",Rules:[]Rule{{Effect:"allow",Scope:scope,Methods:[]string{"POST"}}}}}
+ if !Evaluate(policies,AccessRequest{Scope:scope,Method:"POST"}).Allowed||Evaluate(policies,AccessRequest{Scope:Scope{Resource:"software-target:target-two",Action:"invoke"},Method:"POST"}).Allowed||Evaluate(policies,AccessRequest{Scope:scope,Method:"GET"}).Allowed{t.Fatal("agent scope escaped")}
+}

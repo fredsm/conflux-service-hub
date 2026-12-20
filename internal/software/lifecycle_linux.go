@@ -74,6 +74,9 @@ func lifecycleKey(t InstallTarget) (ed25519.PrivateKey, error) {
 	return key, nil
 }
 func RunHostLifecycle(ctx context.Context, id string, req LifecycleRequest) (LifecycleReceipt, error) {
+	return runHostLifecycle(ctx, id, req, false, nil)
+}
+func runHostLifecycle(ctx context.Context, id string, req LifecycleRequest, recoverOnly bool, admit func(context.Context) error) (LifecycleReceipt, error) {
 	if os.Getuid() != 0 || os.Geteuid() != 0 || !ValidID(id) || req.Plan.TargetID != id {
 		return LifecycleReceipt{}, ErrInvalid
 	}
@@ -125,7 +128,7 @@ func RunHostLifecycle(ctx context.Context, id string, req LifecycleRequest) (Lif
 			return LifecycleReceipt{}, e
 		}
 	}
-	return runLifecycle(ctx, b, j, req, t, key)
+	return runLifecycleAdmitted(ctx, b, j, req, t, key, recoverOnly, admit)
 }
 func (b *hostLifecycle) Guard() error {
 	ts, e := LoadInstallTargets()
