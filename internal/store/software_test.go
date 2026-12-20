@@ -22,7 +22,7 @@ func dropSchema17ForTest(t *testing.T, s *Store) {
 			t.Fatal(table, e)
 		}
 	}
-	if _, e := s.db.Exec("DELETE FROM permissions WHERE permission IN ('management.software.read','management.software.registry.write','management.software.trust.write','management.software.release.acquire','management.software.artifact.publish','management.software.deployment.execute','management.software.deployment.rollback'); DELETE FROM schema_migrations WHERE version=17; PRAGMA user_version=16"); e != nil {
+	if _, e := s.db.Exec("DELETE FROM permissions WHERE permission IN ('management.software.read','management.software.registry.write','management.software.trust.write','management.software.release.acquire','management.software.artifact.publish','management.software.deployment.execute','management.software.deployment.rollback'); DELETE FROM schema_migrations WHERE version>=17; PRAGMA user_version=16"); e != nil {
 		t.Fatal(e)
 	}
 }

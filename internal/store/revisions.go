@@ -43,11 +43,11 @@ func (s *Store) Revision(ctx context.Context,id string,rev uint64)(FluxRecord,er
 // A draft records the base revision for optimistic activation.
 func (s *Store) SaveDraft(ctx context.Context,d flux.Definition,base uint64)error{
 	if err:=d.Validate();err!=nil{return err}
- if flux.IsWorkerRuntime(d.Runtime){if err:=flux.ValidateManagedSettings(d);err!=nil{return err}}
+ if flux.IsWorkerRuntime(d.Runtime)||flux.IsNetworkType(d.Type){if err:=flux.ValidateManagedSettings(d);err!=nil{return err}}
 	b,err:=json.Marshal(d)
 	if err!=nil{return err}
 	tx,err:=s.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
- if flux.IsWorkerRuntime(d.Runtime){
+ if flux.IsWorkerRuntime(d.Runtime)||flux.IsNetworkType(d.Type){
   if err=validateManagedDraftDependencies(ctx,tx,d,time.Now());err!=nil{return err}
  }else{
  d,err=validateDraftPlacement(ctx,tx,d);if err!=nil{return err}

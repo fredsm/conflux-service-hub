@@ -197,6 +197,12 @@ func (s *Store) migrate(ctx context.Context) error {
  if current < 17 {
   if err := migrateSoftware(ctx,tx);err!=nil{return fmt.Errorf("migration 17: %w",err)}
  }
+ if current < 18 {
+  // Network resource and listener contracts cannot be decoded by schema-17 binaries.
+  for _,stmt:=range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (18,strftime('%Y-%m-%dT%H:%M:%fZ','now'))","PRAGMA user_version=18"}{
+   if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 18: %w",err)}
+  }
+ }
  return tx.Commit()
 }
 

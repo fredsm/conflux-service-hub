@@ -33,7 +33,9 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 	if err := d.Validate(); err != nil {
 		return FluxRecord{}, err
 	}
-	// Non-embedded desired state is allowed only for the explicit staged worker capability.
+	// Network definitions are draft-only until the runtime is implemented.
+ if flux.IsNetworkType(d.Type){return FluxRecord{},flux.ErrNetworkUnavailable}
+ // Non-embedded desired state is allowed only for the explicit staged worker capability.
  if d.Runtime != flux.Embedded && (!s.workerExecution.Load()||!flux.IsWorkerRuntime(d.Runtime)){return FluxRecord{},flux.ErrPlacement}
  if expected >= 1<<63-1 {
 		return FluxRecord{}, ErrConflict

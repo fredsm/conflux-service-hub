@@ -68,9 +68,9 @@ func (h *HumanAuth) fluxError(w http.ResponseWriter, r *http.Request, e error, a
 	switch {
 	case errors.Is(e, store.ErrConflict):
 		writeError(w, r, 409, "revision_conflict")
-	case errors.Is(e, flux.ErrPlacement) || errors.Is(e, flux.ErrHTTPSettings) || errors.Is(e, flux.ErrCDNSettings) || errors.Is(e, flux.ErrFileSettings) || errors.Is(e, connectivity.ErrReference) || errors.Is(e, store.ErrVaultInvalid) || errors.Is(e, processing.ErrDefinition):
+	case errors.Is(e, flux.ErrPlacement) || errors.Is(e, flux.ErrHTTPSettings) || errors.Is(e, flux.ErrCDNSettings) || errors.Is(e, flux.ErrFileSettings) || errors.Is(e, flux.ErrNetworkSettings) || errors.Is(e, connectivity.ErrReference) || errors.Is(e, store.ErrVaultInvalid) || errors.Is(e, processing.ErrDefinition):
 		writeError(w, r, 400, "invalid_flux_definition")
-	case errors.Is(e, orchestrator.ErrInvalidFlux):
+	case errors.Is(e, orchestrator.ErrInvalidFlux) || errors.Is(e, flux.ErrNetworkUnavailable):
 		writeError(w, r, 400, "flux_not_activatable")
 	case errors.Is(e, orchestrator.ErrActivation):
 		if rec.Revision == 0 {
@@ -95,7 +95,9 @@ func safeDefinition(d flux.Definition) flux.Definition {
 		d.Settings, _ = json.Marshal(s)
 	} else if s, e := flux.CDNSettingsFor(metadata); e == nil {
 		d.Settings, _ = json.Marshal(s)
-	} else if s, e := flux.FileSettingsFor(metadata); e == nil {
+	} else if s,e:=flux.NetworkSettingsFor(metadata);e==nil {
+ d.Settings,_=json.Marshal(s)
+ } else if s, e := flux.FileSettingsFor(metadata); e == nil {
 		d.Settings, _ = json.Marshal(s)
 	} else {
 		d.Settings = nil
@@ -262,6 +264,11 @@ func (h *HumanAuth) draftValidate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, 409, "revision_conflict")
 		return
 	}
+ if flux.IsNetworkType(d.Definition.Type){
+  pins,err:=h.db.ValidateNetworkConfiguration(r.Context(),d.Definition)
+  code:="capability_unavailable";if err!=nil{code="invalid_flux_definition"}
+  writeJSON(w,map[string]any{"valid":false,"configuration_valid":err==nil,"activatable":false,"code":code,"network_tested":false,"execution_available":false,"pins":pins});return
+ }
  if flux.IsWorkerRuntime(d.Definition.Runtime){
   e=h.db.ValidateWorkerDraft(r.Context(),d.Definition,h.now())
   code:="runtime_unavailable";available:=false;if e!=nil{code="invalid_flux_definition"}else{candidate:=d.Definition;candidate.Enabled=true;available=h.orchestrator.ValidateManaged(r.Context(),candidate)==nil;if available{code="configuration_valid"}}

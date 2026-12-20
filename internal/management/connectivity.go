@@ -55,7 +55,7 @@ func (h *HumanAuth) connectivityList(w http.ResponseWriter, r *http.Request) {
 	next := ""
 	if len(items) == limit { next = items[len(items)-1].Definition.ID }
 	mode:="configuration_only";if h.plane!=nil{mode="managed_service_listeners"}
-	writeJSON(w,map[string]any{"items":items, "next_cursor":next, "mode":mode})
+	writeJSON(w,map[string]any{"items":items, "next_cursor":next, "mode":mode, "network_execution_available":false})
 }
 
 func (h *HumanAuth) connectivityGet(w http.ResponseWriter, r *http.Request) {
@@ -75,7 +75,7 @@ func (h *HumanAuth) connectivityPut(w http.ResponseWriter, r *http.Request) {
 		writeError(w,r,400,"invalid_connectivity_definition")
 		return
 	}
-	if h.plane!=nil&&body.Definition.Listener!=nil&&body.Definition.Listener.Enabled&&h.plane.Reserved(*body.Definition.Listener){writeError(w,r,409,"protected_address");return}
+	if h.plane!=nil&&body.Definition.Listener!=nil&&(body.Definition.Listener.Enabled||connectivity.IsNetworkProtocol(body.Definition.Listener.Protocol))&&h.plane.Reserved(*body.Definition.Listener){writeError(w,r,409,"protected_address");return}
 	put := h.db.PutConnectivity
 	if h.vault != nil { put = h.vault.PutConnectivity }
 	rec, err := put(r.Context(),actor(r),body.Definition,*body.ExpectedRevision,h.now())

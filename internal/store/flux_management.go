@@ -74,6 +74,7 @@ func(s *Store) CheckFluxActor(ctx context.Context,a SessionActor,now time.Time)e
 
 func validateManagedDraftDependencies(ctx context.Context,tx *sql.Tx,d flux.Definition,now time.Time)error{
  var e error
+ if _,e=validateNetworkDraft(ctx,tx,d);e!=nil{return e}
  d,e=validateDraftPlacement(ctx,tx,d);if e!=nil{return e}
  if e=validatePipelineBindings(ctx,tx,d);e!=nil{return e}
  if e=validateCryptoBindings(ctx,tx,d,now);e!=nil{return e}

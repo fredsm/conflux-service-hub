@@ -69,6 +69,7 @@ func(v *Vault) ActiveListenerPlans(ctx context.Context,now time.Time)([]Listener
 	for id,d:=range t.defs{
 		if d.Listener==nil{continue}
 		p:=ListenerPlan{ID:id,Revision:t.revisions[id],Listener:*d.Listener,Code:"disabled"}
+  if connectivity.IsNetworkProtocol(d.Listener.Protocol){p.Code="capability_unavailable";out=append(out,p);continue}
 		if d.Listener.Enabled{
 			p.Code="ready"
 			p.Generation,err=t.generation(ctx,id)
@@ -90,7 +91,7 @@ func(v *Vault) ActiveListenerPlans(ctx context.Context,now time.Time)([]Listener
 // are validated again. Plain HTTP is never a source of authenticated requests.
 func(t *tlsValidator) checkActiveListener(ctx context.Context,id,generation string)(connectivity.Listener,error){
 	d,ok:=t.defs[id]
-	if !ok||d.Listener==nil||!d.Listener.Enabled{return connectivity.Listener{},connectivity.ErrConflict}
+	if !ok||d.Listener==nil||!d.Listener.Enabled||!connectivity.IsHTTPListener(d.Listener.Protocol){return connectivity.Listener{},connectivity.ErrConflict}
 	g,err:=t.generation(ctx,id);if err!=nil{return connectivity.Listener{},err}
 	if g!=generation{return connectivity.Listener{},connectivity.ErrConflict}
 	l:=*d.Listener
@@ -176,7 +177,7 @@ func(v *Vault) admitService(ctx context.Context,id,generation,host,path,method s
 			var d flux.Definition
 			if json.Unmarshal(raw,&d)!=nil||d.Validate()!=nil||d.ID!=route.FluxID||revision==0{return out,connectivity.ErrInvalid}
 			workerAllowed:=!flux.IsWorkerRuntime(d.Runtime)||v.s.workerExecution.Load()&&validateWorkerExecutionTx(ctx,tx,d,false)==nil
- if d.Enabled && workerAllowed && (d.Type==flux.WebDAVType)==(route.Action=="webdav"){
+ if d.Enabled && workerAllowed && !flux.IsNetworkType(d.Type) && (d.Type==flux.WebDAVType)==(route.Action=="webdav"){
 				out=ServiceAdmission{Route:route,Principal:p,FluxRevision:revision,Code:"allowed",WorkerService:flux.IsWorkerRuntime(d.Runtime)}
 				if d.Type==flux.FileServiceType||d.Type==flux.WebDAVType{
 					// Credential identity is resolved in the same admission transaction.

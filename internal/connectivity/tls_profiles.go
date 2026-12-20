@@ -88,7 +88,11 @@ func (d Definition) ProfileReferences() []ProfileReference {
 		certificate(d.Listener.CertificateProfileID,"server")
 		trust(d.Listener.ClientTrustProfileID)
 	}
-	if d.Upstream != nil {
+	if d.NetworkEndpoint!=nil{
+ trust(d.NetworkEndpoint.TrustProfileID)
+ certificate(d.NetworkEndpoint.ClientCertificateProfileID,"client")
+ }
+ if d.Upstream != nil {
 		trust(d.Upstream.TrustProfileID)
 		certificate(d.Upstream.ClientCertificateProfileID,"client")
 	}

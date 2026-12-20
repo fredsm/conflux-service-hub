@@ -47,3 +47,6 @@ See [human identity and security](stage-3-human-security.md) for schema 5, HTTPS
 ## Stage 10A–10C checkpoint
 
 [Software Management foundation](stage-10-foundation.md) adds revisioned registry and software definitions, schema 17 and scoped metadata-only Vault grants. No provider or deployment operation is active. Future external deployment is a distinct opt-in agent, never the independent CONFLUX updater or same-UID Core worker.
+
+
+Stage 11A–11C: [Network service configuration foundation](stage-11-foundation.md) on schema **18**. Typed TCP/UDP/Forward Proxy drafts, network endpoints, destination policies and protocol-aware listener metadata are configuration-only. No new service sockets, DNS resolution, destinations or execution are enabled; existing services retain their current behavior. 11D–11F introduces TCP execution.

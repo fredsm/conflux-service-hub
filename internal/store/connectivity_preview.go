@@ -46,6 +46,7 @@ func(s *Store) PreviewRoute(ctx context.Context,in RoutePreviewRequest)(RoutePre
 	l:=byID[in.ListenerID].Listener
 	if l==nil{return out,ErrNotFound}
 	out.ListenerEnabled=l.Enabled
+ if !connectivity.IsHTTPListener(l.Protocol){out.Code="not_http_listener";return out,tx.Commit()}
 	out.Authentication="https_required"
 	if l.Protocol=="https"{
 		out.Authentication="bearer";if l.ClientTrustProfileID!=""{out.Authentication="mtls"}

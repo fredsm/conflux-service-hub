@@ -126,3 +126,6 @@ Stage 10G–10I: [secure artifact acquisition, durable jobs and verification](do
 Stage 10J–10L: [private artifact distribution and retention](docs/stage-10-distribution.md). Stage 10M–10O: [host deployment plans and inactive ELF staging](docs/stage-10-deployment.md). Stage 10P–10R: [external lifecycle and signed rollback receipts](docs/stage-10-lifecycle.md). Stage 10S–10U: [host-pinned automation and diagnostics](docs/stage-10-automation.md).
 
 Stage 10V–10X: [Software Management console, signed companion tools and native acceptance](docs/stage-10-console.md). Schema **17** unchanged. External software lifecycle is separate from the independent CONFLUX Update Manager; native host provisioning, acquisition/planning and timer activation are explicitly opt-in. Both CI workflows and actual LXC validation are separate gates.
+
+
+Stage 11A–11C: [Network service configuration foundation](docs/stage-11-foundation.md) on schema **18**. Typed TCP/UDP/Forward Proxy drafts, network endpoints, destination policies and protocol-aware listener metadata are configuration-only. No new service sockets, DNS resolution, destinations or execution are enabled; existing services retain their current behavior. 11D–11F introduces TCP execution.

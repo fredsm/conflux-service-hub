@@ -5,8 +5,9 @@ package flux
 func Library() []Capability {
 	return []Capability{
 		{"http-proxy", "HTTP Proxy", "Networking", false},
-		{"tcp-proxy", "TCP Proxy", "Networking", false},
-		{"udp-proxy", "UDP Proxy", "Networking", false},
+		{TCPProxyType, "TCP Proxy", "Networking", false},
+		{UDPProxyType, "UDP Relay", "Networking", false},
+  {HTTPForwardProxyType, "HTTP Forward Proxy", "Networking", false},
 		{"transparent-proxy", "Transparent Proxy", "Networking", false},
 		{"api-relay", "API Relay", "API Services", false},
 		{"direct-handler", "Direct Handler", "API Services", false},

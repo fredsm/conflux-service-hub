@@ -53,7 +53,7 @@ func (l *Library) Register(c flux.Capability, f Factory) error {
 	if err := d.Validate(); err != nil {
 		return err
 	}
-	if c.Category == "" || f == nil || flux.IsHTTPType(c.ID) || flux.IsDirectType(c.ID) || flux.IsFileServiceType(c.ID) {
+	if c.Category == "" || f == nil || flux.IsHTTPType(c.ID) || flux.IsDirectType(c.ID) || flux.IsFileServiceType(c.ID) || flux.IsNetworkType(c.ID) {
 		return fmt.Errorf("invalid capability registration")
 	}
 	l.mu.Lock()
@@ -89,7 +89,8 @@ func (l *Library) PrepareContext(ctx context.Context, d flux.Definition) (Instan
 	if d.Runtime != flux.Embedded {
 		return nil, fmt.Errorf("%w: runtime not implemented: %s", flux.ErrPlacement,d.Runtime)
 	}
-	if flux.IsFileServiceType(d.Type) {
+	if flux.IsNetworkType(d.Type){return nil,flux.ErrNetworkUnavailable}
+ if flux.IsFileServiceType(d.Type) {
 		
 		l.mu.RLock();factory:=l.fileFactory;if d.Type==flux.SFTPType{factory=l.sftpFactory};if d.Type==flux.WebDAVType{factory=l.davFactory};l.mu.RUnlock()
 		if factory==nil{return nil,fmt.Errorf("capability unavailable: %s",d.Type)}

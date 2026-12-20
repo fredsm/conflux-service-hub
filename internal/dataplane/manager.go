@@ -107,7 +107,7 @@ func(m *Manager) Record(id,action string,ok bool){if m.events!=nil{m.events.Reco
 // address in the same port namespace if a service bind is a wildcard.
 func(m *Manager) Reserved(l connectivity.Listener)bool{
 	for _,a:=range m.protected{
-		if connectivity.BindConflict(l,connectivity.Listener{Address:a.String()}){return true}
+		if connectivity.BindConflict(l,connectivity.Listener{Address:a.String(),Protocol:l.Protocol}){return true}
 	}
 	return false
 }
@@ -185,7 +185,9 @@ func(m *Manager) Reconcile(ctx context.Context)(result error){
 }
 
 func(m *Manager) start(ctx context.Context,p store.ListenerPlan,counter *listenerCounters)error{
-	address,err:=netip.ParseAddrPort(p.Listener.Address);if err!=nil{return err}
+	// Only HTTP(S) adapters are executable during 11A-11C.
+ if !connectivity.IsHTTPListener(p.Listener.Protocol){return connectivity.ErrInvalid}
+ address,err:=netip.ParseAddrPort(p.Listener.Address);if err!=nil{return err}
 	network:="tcp4";if address.Addr().Is6(){network="tcp6"}
 	var l net.Listener;var process ingress.OwnerListener;var ownerDone <-chan struct{};pid:=0;owner:=m.ownership()
  if owner=="independent"{var child ingress.OwnerListener;child,err=ingress.Listen(ctx,network,p.Listener.Address);if err!=nil{return err};l=child;process=child;pid=child.PID();ownerDone=child.Done()}else{l,err=(&net.ListenConfig{}).Listen(ctx,network,p.Listener.Address);if err!=nil{return err}}

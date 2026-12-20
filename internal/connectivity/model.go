@@ -59,6 +59,7 @@ type Listener struct {
 	Protocol string `json:"protocol"`
 	CertificateProfileID string `json:"certificate_profile_id,omitempty"`
 	ClientTrustProfileID string `json:"client_trust_profile_id,omitempty"`
+ Network *NetworkListener `json:"network,omitempty"`
 }
 
 type Route struct {
@@ -73,6 +74,8 @@ type Route struct {
 // and safe serialization; arbitrary settings and credential values are forbidden.
 type Configuration struct {
 	Upstream *Upstream `json:"upstream,omitempty"`
+ NetworkEndpoint *NetworkEndpoint `json:"network_endpoint,omitempty"`
+ DestinationPolicy *DestinationPolicy `json:"destination_policy,omitempty"`
 	Storage *Storage `json:"storage,omitempty"`
 	CachePolicy *CachePolicy `json:"cache_policy,omitempty"`
 	FileShare *FileShare `json:"file_share,omitempty"`
@@ -91,7 +94,7 @@ type Definition struct {
 
 func ValidKind(kind string) bool {
 	switch kind {
-	case UpstreamKind, StorageKind, CachePolicyKind, FileShareKind, ListenerKind, RouteKind, CertificateKind, TrustKind:
+	case UpstreamKind, StorageKind, CachePolicyKind, FileShareKind, ListenerKind, RouteKind, CertificateKind, TrustKind, NetworkEndpointKind, DestinationPolicyKind:
 		return true
 	}
 	return false
@@ -102,14 +105,18 @@ func (d Definition) Validate() error {
 		return ErrInvalid
 	}
 	n := 0
-	for _, exists := range []bool{d.Upstream != nil, d.Storage != nil, d.CachePolicy != nil, d.FileShare != nil, d.Listener != nil, d.Route != nil, d.Certificate != nil, d.Trust != nil} {
+	for _, exists := range []bool{d.Upstream != nil, d.NetworkEndpoint != nil, d.DestinationPolicy != nil, d.Storage != nil, d.CachePolicy != nil, d.FileShare != nil, d.Listener != nil, d.Route != nil, d.Certificate != nil, d.Trust != nil} {
 		if exists { n++ }
 	}
 	if n != 1 { return ErrInvalid }
 	switch d.Kind {
 	case UpstreamKind:
 		if d.Upstream == nil || !validOrigin(*d.Upstream) { return ErrInvalid }
-	case StorageKind:
+	case NetworkEndpointKind:
+  if d.NetworkEndpoint==nil||!d.NetworkEndpoint.Valid(){return ErrInvalid}
+ case DestinationPolicyKind:
+  if d.DestinationPolicy==nil||!d.DestinationPolicy.Valid(){return ErrInvalid}
+ case StorageKind:
 		if d.Storage == nil || !d.Storage.Valid() { return ErrInvalid }
 	case CachePolicyKind:
 		if d.CachePolicy == nil || !d.CachePolicy.Valid() { return ErrInvalid }
@@ -178,7 +185,9 @@ func validRoot(root string) bool {
 func validListener(l Listener) bool {
 	addr, err := netip.ParseAddrPort(l.Address)
 	if err != nil || addr.Port() == 0 || addr.Addr().Zone() != "" || addr.Addr().Is4In6() || addr.Addr().IsMulticast() || addr.String() != l.Address { return false }
-	switch l.Protocol {
+	if IsNetworkProtocol(l.Protocol){return validNetworkListener(l,addr)}
+ if l.Network!=nil{return false}
+ switch l.Protocol {
 	case "https":
 		return (!l.Enabled || l.CertificateProfileID != "") && optionalID(l.CertificateProfileID) && optionalID(l.ClientTrustProfileID) && (l.ClientTrustProfileID == "" || l.CertificateProfileID != "")
 	case "http":
@@ -223,7 +232,9 @@ func BindConflict(a, b Listener) bool {
 	x, e := netip.ParseAddrPort(a.Address)
 	y, f := netip.ParseAddrPort(b.Address)
 	if e != nil || f != nil { return true }
-	return x.Port() == y.Port() && (x.Addr() == y.Addr() || x.Addr().IsUnspecified() || y.Addr().IsUnspecified())
+	// Empty protocol denotes a legacy/protected TCP reservation.
+ if (a.Protocol==UDPProtocol)!=(b.Protocol==UDPProtocol){return false}
+ return x.Port() == y.Port() && (x.Addr() == y.Addr() || x.Addr().IsUnspecified() || y.Addr().IsUnspecified())
 }
 
 // ValidateGraph validates the complete configured registry before persistence.
@@ -233,6 +244,7 @@ func ValidateGraph(defs []Definition) error {
 	if len(defs) > MaxDefinitions { return ErrInvalid }
 	byID := make(map[string]Definition, len(defs))
 	var listeners []Listener
+ networkTargets:=map[string]bool{}
 	enabled := 0
 	type routeKey struct { listener, host, prefix string }
 	routes := make(map[routeKey]bool)
@@ -241,7 +253,12 @@ func ValidateGraph(defs []Definition) error {
 		if _, ok := byID[d.ID]; ok { return ErrConflict }
 		byID[d.ID] = d
 		if d.Listener != nil {
-			if d.Listener.Enabled { enabled++; if enabled > MaxEnabledListeners { return ErrInvalid } }
+   if d.Listener.Network!=nil{
+    id:=d.Listener.Network.FluxID
+    if networkTargets[id]{return ErrConflict}
+    networkTargets[id]=true
+   }
+   if d.Listener.Enabled { enabled++; if enabled > MaxEnabledListeners { return ErrInvalid } }
 			for _, other := range listeners {
 				if BindConflict(other, *d.Listener) { return ErrConflict }
 			}
@@ -256,7 +273,7 @@ func ValidateGraph(defs []Definition) error {
 	if err := validateFileShares(defs, byID); err != nil { return err }
 	for _, d := range defs {
 		if d.Route != nil {
-			if target, ok := byID[d.Route.ListenerID]; !ok || target.Kind != ListenerKind { return ErrReference }
+			if target, ok := byID[d.Route.ListenerID]; !ok || target.Kind != ListenerKind || !IsHTTPListener(target.Listener.Protocol) { return ErrReference }
 		}
 		for _, ref := range d.ProfileReferences() {
 			target, ok := byID[ref.ID]
