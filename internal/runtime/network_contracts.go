@@ -16,6 +16,19 @@ type NetworkLease struct {
 	ListenerGeneration string
 }
 
+type streamAdmissionKey struct{}
+type StreamAdmission struct{
+ Lease NetworkLease
+ Dial func(context.Context)(net.Conn,error)
+ Check func(context.Context)error
+ Report func(int64,int64)
+}
+func WithStreamAdmission(ctx context.Context,a StreamAdmission)context.Context{return context.WithValue(ctx,streamAdmissionKey{},a)}
+func AdmittedStream(ctx context.Context,lease NetworkLease)(StreamAdmission,bool){
+ a,ok:=ctx.Value(streamAdmissionKey{}).(StreamAdmission)
+ return a,ok&&a.Lease==lease&&lease.Revision!=0&&a.Dial!=nil&&a.Check!=nil
+}
+
 // StreamDispatcher and DatagramDispatcher define optional execution
 // boundaries without changing ServiceExecutor or enabling any adapter.
 // The stream caller owns the connection and cancels context on retirement.

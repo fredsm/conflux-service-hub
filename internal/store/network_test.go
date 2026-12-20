@@ -82,9 +82,7 @@ func TestSchema18MigrationAndNetworkDraftFence(t *testing.T) {
 		t.Fatal("network desired state enabled", err)
 	}
 	d.Enabled = false
-	if _, err = s.SaveFlux(ctx, d, 0); !errors.Is(err, flux.ErrNetworkUnavailable) {
-		t.Fatal("disabled desired state saved", err)
-	}
+	if _, err = s.SaveFlux(ctx, d, 0);err!=nil{t.Fatal("disable must be possible without deployment opt-in",err)}
 	if err = s.DeleteConnectivity(ctx, actor, dest.ID, 1, now); !errors.Is(err, connectivity.ErrConflict) {
 		t.Fatal("referenced endpoint deleted", err)
 	}

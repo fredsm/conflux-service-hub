@@ -119,3 +119,6 @@ Deployment CI are required. No LXC deployment or new runtime is claimed.
 - 11P–11R: independent TCP ingress and resource/connection management.
 - 11S–11U: security, resilience and diagnostics.
 - 11V–11X: typed console, native integration and acceptance.
+
+
+**11D–11F follow-up:** [Embedded TCP Proxy](stage-11-tcp.md) enables TCP only after deployment opt-in. This document describes the earlier configuration-only checkpoint; UDP and Forward Proxy remain configuration-only.

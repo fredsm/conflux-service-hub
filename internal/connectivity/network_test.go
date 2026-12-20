@@ -39,10 +39,10 @@ func TestNetworkMetadataAndSocketNamespaces(t *testing.T) {
 	if NetworkBindApproved(*tcp.Listener, []NetworkBind{{Protocol: TCPProtocol, Address: tcp.Listener.Address}}, []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:19000")}) {
 		t.Fatal("protected bind approved")
 	}
-	tcp.Listener.Enabled = true
-	if tcp.Validate() == nil {
-		t.Fatal("network listener enabled")
-	}
+	udp.Listener.Enabled = true
+ if udp.Validate()==nil{t.Fatal("UDP listener enabled")}
+ tcp.Listener.Enabled = true
+ if tcp.Validate()!=nil{t.Fatal("TCP enabled metadata rejected")}
 	tcp.Listener.Enabled = false
 	tcp.Listener.Address = "0.0.0.0:19000"
 	if tcp.Validate() == nil {

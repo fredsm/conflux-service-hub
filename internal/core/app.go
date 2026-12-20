@@ -22,6 +22,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/sftpflux"
 	"github.com/fredsm/conflux-service-hub/internal/storage"
+ "github.com/fredsm/conflux-service-hub/internal/tcpflux"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/transfer"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
@@ -76,7 +77,10 @@ func OpenWithFileServices(ctx context.Context, databasePath, keyDir string, prot
 // SFTP binds are explicit deployment reservations, never provided solely by
 // a management draft. Shared file services must be enabled.
 func OpenWithSFTP(ctx context.Context, databasePath, keyDir string, protected []netip.AddrPort, approved, extraProtected []string, enabled bool, writable []string, sftpBinds []netip.AddrPort) (*App, error) {
-	if !enabled && (len(writable) > 0 || len(sftpBinds) > 0) || len(sftpBinds) > 16 {
+	return OpenWithTCP(ctx,databasePath,keyDir,protected,approved,extraProtected,enabled,writable,sftpBinds,nil)
+}
+func OpenWithTCP(ctx context.Context,databasePath,keyDir string,protected []netip.AddrPort,approved,extraProtected []string,enabled bool,writable []string,sftpBinds,tcpBinds []netip.AddrPort)(*App,error){
+ if !enabled && (len(writable) > 0 || len(sftpBinds) > 0) || len(sftpBinds) > 16 {
 		return nil, storage.ErrDenied
 	}
 	approved = append([]string(nil), approved...)
@@ -367,7 +371,11 @@ func OpenWithSFTP(ctx context.Context, databasePath, keyDir string, protected []
 			}
 		}()
 	}
-	if err := m.Restore(ctx); err != nil {
+	if len(tcpBinds)>0{
+  if err=s.EnableTCPProxy(ctx,tcpBinds,binds);err!=nil{_ = a.Close();return nil,err}
+  if err=l.RegisterTCPProxy(v.PrepareTCPConfiguration,func(d flux.Definition)(runtime.Instance,error){return tcpflux.New(d)});err!=nil{_ = a.Close();return nil,err}
+ }
+ if err := m.Restore(ctx); err != nil {
 		_ = a.Close()
 		return nil, err
 	}

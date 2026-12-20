@@ -121,9 +121,9 @@ func IsNetworkProtocol(protocol string) bool {
 func IsHTTPListener(protocol string) bool { return protocol == "http" || protocol == "https" }
 
 func validNetworkListener(l Listener, addr netip.AddrPort) bool {
-	// Status is configuration-only at this checkpoint. Even an admin cannot
-	// enable a network listener until its executable adapter and gate exist.
-	if l.Enabled || addr.Port() < 1024 || (!addr.Addr().IsLoopback() && !addr.Addr().IsGlobalUnicast()) || addr.Addr().IsLinkLocalUnicast() ||
+	// Only TCP may be enabled; the store and listener manager independently
+ // require an approved deployment binding.
+	if (l.Enabled && l.Protocol != TCPProtocol) || addr.Port() < 1024 || (!addr.Addr().IsLoopback() && !addr.Addr().IsGlobalUnicast()) || addr.Addr().IsLinkLocalUnicast() ||
 		l.Network == nil || !ValidID(l.Network.FluxID) || len(l.Network.SourceCIDRs) == 0 ||
 		!ValidEgressDefinition(l.Network.SourceCIDRs, false) {
 		return false

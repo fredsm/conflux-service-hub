@@ -46,14 +46,16 @@ func(v *Vault) BuildInboundTLS(ctx context.Context,listenerID string,now time.Ti
 
 func(t *tlsValidator) inboundTLS(ctx context.Context,listenerID string)(*tls.Config,error){
 	d,ok:=t.defs[listenerID]
-	if !ok||d.Listener==nil||d.Listener.Protocol!="https"||d.Listener.CertificateProfileID==""{return nil,connectivity.ErrTLSMaterial}
+	if !ok||d.Listener==nil||(d.Listener.Protocol!="https"&&d.Listener.Protocol!=connectivity.TCPProtocol)||d.Listener.CertificateProfileID==""{return nil,connectivity.ErrTLSMaterial}
 	l:=d.Listener
 	pair,err:=t.keypair(ctx,l.CertificateProfileID,"server");if err!=nil{return nil,err}
 	var pool *x509.CertPool
 	if l.ClientTrustProfileID!=""{
 		trust,err:=t.clientTrust(ctx,l.ClientTrustProfileID);if err!=nil{return nil,err};pool=trust.pool
 	}
-	return transport.InboundTLS(pair,t.defs[l.CertificateProfileID].Certificate.Names,pool)
+	cfg,err:=transport.InboundTLS(pair,t.defs[l.CertificateProfileID].Certificate.Names,pool)
+ if err==nil&&l.Protocol==connectivity.TCPProtocol{cfg.NextProtos=nil}
+ return cfg,err
 }
 
 // BuildUpstreamClient returns an origin/egress-scoped HTTP client using the

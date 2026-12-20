@@ -46,6 +46,7 @@ type Status struct {
 type liveListener struct{
 	plan store.ListenerPlan
 	server *http.Server
+ tcpStop context.CancelFunc
 	done chan struct{}
  owner string
  ownerDone <-chan struct{}
@@ -71,13 +72,14 @@ type Manager struct{
 	wake chan struct{}
 	closed bool
  independent bool
+ tcpSlots chan struct{}
  retries map[string]listenerRetry
 }
 
 func New(v *store.Vault,d Dispatcher,j *diagnostics.Journal,protected []netip.AddrPort)(*Manager,error){
 	if v==nil||d==nil||len(protected)<2||len(protected)>64{return nil,connectivity.ErrInvalid}
 	for _,a:=range protected{if !a.IsValid()||a.Port()==0||a.Addr().Zone()!=""||a.Addr().Is4In6(){return nil,connectivity.ErrInvalid}}
-	return &Manager{vault:v,dispatch:d,events:j,protected:append([]netip.AddrPort(nil),protected...),live:map[string]*liveListener{},status:map[string]Status{},metrics:map[string]*listenerCounters{},startedAt:time.Now().UTC(),wake:make(chan struct{},1),retries:map[string]listenerRetry{}},nil
+	return &Manager{vault:v,dispatch:d,events:j,protected:append([]netip.AddrPort(nil),protected...),live:map[string]*liveListener{},status:map[string]Status{},metrics:map[string]*listenerCounters{},startedAt:time.Now().UTC(),wake:make(chan struct{},1),tcpSlots:make(chan struct{},256),retries:map[string]listenerRetry{}},nil
 }
 
 // EnableIndependentIngress is a deployment-owned, in-process opt-in. No
@@ -90,6 +92,7 @@ func(m *Manager) EnableIndependentIngress()error{
  return nil
 }
 func(m *Manager) ownership()string{if m.independent{return "independent"};return "embedded"}
+func(m *Manager) planOwner(p store.ListenerPlan)string{if p.Listener.Protocol==connectivity.TCPProtocol{return "embedded"};return m.ownership()}
 func(m *Manager) failedOwner(p store.ListenerPlan,code string,now time.Time){
  r:=m.retries[p.ID]
  if r.generation!=p.Generation{r=listenerRetry{generation:p.Generation}}
@@ -106,6 +109,7 @@ func(m *Manager) Record(id,action string,ok bool){if m.events!=nil{m.events.Reco
 // Protection applies even when the management listener is on a different
 // address in the same port namespace if a service bind is a wildcard.
 func(m *Manager) Reserved(l connectivity.Listener)bool{
+ if m.vault.TCPBindReserved(l){return true}
 	for _,a:=range m.protected{
 		if connectivity.BindConflict(l,connectivity.Listener{Address:a.String(),Protocol:l.Protocol}){return true}
 	}
@@ -122,7 +126,7 @@ func(m *Manager) retire(ctx context.Context,id string)error{
 	// On a security-relevant generation change, terminate existing sockets:
 	// old TLS sessions must not linger. Request admission already fences
 	// them before reconciliation. Process shutdown uses graceful draining.
-	_ = l.server.Close()
+	if l.tcpStop!=nil{l.tcpStop()}else{_ = l.server.Close()}
 select{case <-l.done:case <-ctx.Done():return ctx.Err()}
  if l.process!=nil{if e:=l.process.Wait(ctx);e!=nil{return e}}
  delete(m.live,id)
@@ -141,20 +145,28 @@ func(m *Manager) Reconcile(ctx context.Context)(result error){
 		for id,s:=range m.status{s.State="failed";s.Code="registry_unavailable";s.ObservedRevision=0;s.OwnerPID=0;s.RetryAt=nil;m.status[id]=s}
 		return err
 	}
-	now:=time.Now().UTC();owner:=m.ownership()
+	now:=time.Now().UTC()
  desired:=map[string]store.ListenerPlan{}
-	for _,p:=range plans{desired[p.ID]=p}
+	for i,p:=range plans{
+  if p.TCP!=nil&&p.Code=="ready" {
+   checker,ok:=m.dispatch.(interface{StreamReady(context.Context,string,uint64)bool})
+   if !ok||!checker.StreamReady(ctx,p.TCP.FluxID,p.TCP.Revision){p.Code="flux_unavailable";plans[i]=p}
+  }
+  desired[p.ID]=p
+ }
  for id,r:=range m.retries{p,ok:=desired[id];if !ok||p.Code!="ready"||p.Generation!=r.generation||m.Reserved(p.Listener){delete(m.retries,id)}}
 	// Retire every obsolete socket before attempting new binds. This also
 	// handles address swaps and failed/expired TLS dependencies safely.
 	for id,l:=range m.live{
 		p,ok:=desired[id]
+  owner:=m.planOwner(p)
 		dead:=false;select{case <-l.done:dead=true;case <-l.ownerDone:dead=true;default:}
 		failed:=dead&&ok&&p.Code=="ready"&&p.Generation==l.plan.Generation&&l.owner==owner&&owner=="independent"&&!m.Reserved(p.Listener)
  if !ok||p.Code!="ready"||p.Generation!=l.plan.Generation||dead||m.Reserved(p.Listener)||l.owner!=owner{if err:=m.retire(ctx,id);err!=nil{return err};if failed{if now.Sub(l.started)>30*time.Second{delete(m.retries,id)};m.failedOwner(p,"owner_exited",time.Now().UTC())}}
 	}
 	next:=make(map[string]Status,len(plans))
 	for _,p:=range plans{
+  owner:=m.planOwner(p)
 		counter:=m.metrics[p.ID];if counter==nil{counter=&listenerCounters{};m.metrics[p.ID]=counter}
 		s:=Status{ID:p.ID,Address:p.Listener.Address,Protocol:p.Listener.Protocol,DesiredEnabled:p.Listener.Enabled,DesiredRevision:p.Revision,State:"disabled",Code:p.Code,Ownership:owner}
 		if p.Listener.Enabled{
@@ -185,7 +197,7 @@ func(m *Manager) Reconcile(ctx context.Context)(result error){
 }
 
 func(m *Manager) start(ctx context.Context,p store.ListenerPlan,counter *listenerCounters)error{
-	// Only HTTP(S) adapters are executable during 11A-11C.
+	if p.Listener.Protocol==connectivity.TCPProtocol{return m.startTCP(ctx,p,counter)}
  if !connectivity.IsHTTPListener(p.Listener.Protocol){return connectivity.ErrInvalid}
  address,err:=netip.ParseAddrPort(p.Listener.Address);if err!=nil{return err}
 	network:="tcp4";if address.Addr().Is6(){network="tcp6"}
@@ -252,7 +264,7 @@ func(m *Manager) Close(ctx context.Context)error{
 	var wg sync.WaitGroup
 	errs:=make(chan error,len(listeners))
 	for _,l:=range listeners{
-		wg.Add(1);go func(l *liveListener){defer wg.Done();err:=l.server.Shutdown(ctx);if err!=nil{_ = l.server.Close()};select{case <-l.done:case <-ctx.Done():err=errors.Join(err,ctx.Err())};if l.process!=nil{err=errors.Join(err,l.process.Wait(ctx))};if err!=nil{errs<-err}}(l)
+		wg.Add(1);go func(l *liveListener){defer wg.Done();var err error;if l.tcpStop!=nil{l.tcpStop()}else{err=l.server.Shutdown(ctx);if err!=nil{_ = l.server.Close()}};select{case <-l.done:case <-ctx.Done():err=errors.Join(err,ctx.Err())};if l.process!=nil{err=errors.Join(err,l.process.Wait(ctx))};if err!=nil{errs<-err}}(l)
 	}
 	wg.Wait();close(errs)
 	var result error;for err:=range errs{result=errors.Join(result,err)}
@@ -278,4 +290,8 @@ func(l *boundedListener) Accept()(net.Conn,error){
 }
 func(l *boundedListener) Close()error{l.once.Do(func(){close(l.done)});return l.Listener.Close()}
 type boundedConn struct{net.Conn;once sync.Once;release func()}
+func(c *boundedConn) CloseWrite()error{
+ if w,ok:=c.Conn.(interface{CloseWrite()error});ok{return w.CloseWrite()}
+ return net.ErrClosed
+}
 func(c *boundedConn) Close()error{err:=c.Conn.Close();c.once.Do(c.release);return err}

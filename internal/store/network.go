@@ -42,7 +42,7 @@ func validateNetworkDraft(ctx context.Context, tx *sql.Tx, d flux.Definition) (N
 		return out, err
 	}
 	listener, policy := l.Definition.Listener, p.Definition.DestinationPolicy
-	if listener == nil || listener.Network == nil || listener.Network.FluxID != d.ID || listener.Enabled || policy == nil {
+	if listener == nil || listener.Network == nil || listener.Network.FluxID != d.ID || (listener.Enabled && d.Type != flux.TCPProxyType) || policy == nil {
 		return out, connectivity.ErrReference
 	}
 	out.ListenerRevision, out.DestinationPolicyRevision = l.Revision, p.Revision

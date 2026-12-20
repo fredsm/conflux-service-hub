@@ -152,7 +152,7 @@ function cdnDraftUpdate(previous,key,value){
 async function draftSpec(type,old,base,api,open,notify,refresh,catalog){
  const d=old?.definition||{id:"",name:"",type:type||catalog[0]?.id||"http-proxy",enabled:false,runtime:"embedded",secretRefs:[],resourceRefs:[],policyRef:"",requestPipeline:"",responsePipeline:""};
  const networkType=t=>["tcp-proxy","udp-proxy","http-forward-proxy"].includes(t);
- if(networkType(d.type)){open({title:"Network Flux",content:h("p",null,"Network configuration is available through the management API. Runtime and typed editor are not available yet.")});return;}
+ if(networkType(d.type)){open({title:"Network Flux",content:h("p",null,"Network configuration is available through the management API. TCP execution requires deployment approval; UDP and Forward Proxy are not yet executable. Typed network editors follow later.")});return;}
  let workerGroups=[],workerGroupsOK=true;
  try{workerGroups=(await readWorkerGroups(api)).items}catch(e){if(e.status===401)return;workerGroupsOK=false}
  const types=[...new Set([d.type,...catalog.filter(x=>!networkType(x.id)).map(x=>x.id)])].map(x=>({value:x,label:catalog.find(c=>c.id===x)?.name||x}));

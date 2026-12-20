@@ -25,6 +25,8 @@ type Library struct {
 	catalog          map[string]flux.Capability
 	factories        map[string]Factory
 	httpResolver     HTTPDependencyResolver
+ tcpPrepare func(context.Context,flux.Definition)error
+ tcpFactory func(flux.Definition)(Instance,error)
 	httpFactories    map[string]HTTPFactory
 	pipelineResolver PipelineResolver
 	cryptoPrepare    CryptoPreparation
@@ -89,7 +91,16 @@ func (l *Library) PrepareContext(ctx context.Context, d flux.Definition) (Instan
 	if d.Runtime != flux.Embedded {
 		return nil, fmt.Errorf("%w: runtime not implemented: %s", flux.ErrPlacement,d.Runtime)
 	}
-	if flux.IsNetworkType(d.Type){return nil,flux.ErrNetworkUnavailable}
+	if flux.IsNetworkType(d.Type){
+  if d.Type!=flux.TCPProxyType{return nil,flux.ErrNetworkUnavailable}
+  l.mu.RLock();prepare,factory:=l.tcpPrepare,l.tcpFactory;l.mu.RUnlock()
+  if factory==nil||prepare==nil{
+   if !d.Enabled {if _,err:=flux.NetworkSettingsFor(d);err==nil{return stoppedNetwork{},nil}}
+   return nil,flux.ErrNetworkUnavailable
+  }
+  if err:=prepare(ctx,d);err!=nil{return nil,err}
+  return factory(d)
+ }
  if flux.IsFileServiceType(d.Type) {
 		
 		l.mu.RLock();factory:=l.fileFactory;if d.Type==flux.SFTPType{factory=l.sftpFactory};if d.Type==flux.WebDAVType{factory=l.davFactory};l.mu.RUnlock()

@@ -26,6 +26,7 @@ type Store struct {
 	db *sql.DB
 	httpsFiles atomic.Bool
  workerExecution atomic.Bool
+ tcpDeployment atomic.Pointer[tcpDeployment]
 	sftpFiles atomic.Bool
  davFiles atomic.Bool
 }

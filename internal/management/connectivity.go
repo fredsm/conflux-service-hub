@@ -55,7 +55,7 @@ func (h *HumanAuth) connectivityList(w http.ResponseWriter, r *http.Request) {
 	next := ""
 	if len(items) == limit { next = items[len(items)-1].Definition.ID }
 	mode:="configuration_only";if h.plane!=nil{mode="managed_service_listeners"}
-	writeJSON(w,map[string]any{"items":items, "next_cursor":next, "mode":mode, "network_execution_available":false})
+	writeJSON(w,map[string]any{"items":items, "next_cursor":next, "mode":mode, "network_execution_available":h.vault!=nil&&h.vault.TCPExecutionAvailable()})
 }
 
 func (h *HumanAuth) connectivityGet(w http.ResponseWriter, r *http.Request) {

@@ -26,6 +26,7 @@ type ListenerPlan struct {
 	Listener connectivity.Listener
 	Generation string `json:"-"`
 	TLS *tls.Config `json:"-"`
+ TCP *TCPPlan `json:"-"`
 	Code string
 }
 
@@ -69,7 +70,24 @@ func(v *Vault) ActiveListenerPlans(ctx context.Context,now time.Time)([]Listener
 	for id,d:=range t.defs{
 		if d.Listener==nil{continue}
 		p:=ListenerPlan{ID:id,Revision:t.revisions[id],Listener:*d.Listener,Code:"disabled"}
-  if connectivity.IsNetworkProtocol(d.Listener.Protocol){p.Code="capability_unavailable";out=append(out,p);continue}
+  if connectivity.IsNetworkProtocol(d.Listener.Protocol){
+   p.Code="capability_unavailable"
+   if d.Listener.Protocol==connectivity.TCPProtocol&&v.s.TCPListenerApproved(*d.Listener){
+    p.Code="disabled"
+    if d.Listener.Enabled{
+     p.Code="network_unavailable"
+     s,e:=t.tcpSnapshot(ctx,id)
+     if e==nil{
+      p.Generation=s.generation;p.TCP=&s.plan
+      gate:=v.s.tcpDeployment.Load()
+      _,e=t.tcpDialer(ctx,s,gate.protected)
+      if e==nil&&d.Listener.CertificateProfileID!=""{p.TLS,e=t.inboundTLS(ctx,id)}
+      if e==nil{p.Code="ready"}else{p.TLS=nil;p.TCP=nil}
+     }
+    }
+   }
+   out=append(out,p);continue
+  }
 		if d.Listener.Enabled{
 			p.Code="ready"
 			p.Generation,err=t.generation(ctx,id)

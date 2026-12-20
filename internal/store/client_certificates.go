@@ -134,7 +134,7 @@ func(t *tlsValidator) authorizeMTLS(ctx context.Context,listenerID string,state 
 	tx,now:=t.tx,t.now
 	var err error
 	d,ok:=t.defs[listenerID]
-	if !ok||d.Listener==nil||d.Listener.Protocol!="https"||d.Listener.ClientTrustProfileID==""||d.Listener.CertificateProfileID==""{return denied("invalid_peer")}
+	if !ok||d.Listener==nil||(request.Method==security.TCPConnectMethod&&d.Listener.Protocol!=connectivity.TCPProtocol||request.Method!=security.TCPConnectMethod&&d.Listener.Protocol!="https")||d.Listener.ClientTrustProfileID==""||d.Listener.CertificateProfileID==""{return denied("invalid_peer")}
 	l:=d.Listener
 	if _,err=t.certificate(ctx,l.CertificateProfileID);errors.Is(err,connectivity.ErrTLSMaterial){return denied("invalid_peer")}else if err!=nil{return p,security.Decision{},err}
 	trust,err:=t.clientTrust(ctx,l.ClientTrustProfileID)

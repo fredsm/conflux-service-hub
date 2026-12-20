@@ -14,6 +14,7 @@ type listenerCounters struct {
 	activeRequests, peakRequests atomic.Uint64
 	connections, activeConnections, peakConnections atomic.Uint64
 	tlsGuardRejected atomic.Uint64
+ tcpOut,tcpIn atomic.Uint64
 }
 
 type ListenerCounters struct {
@@ -31,6 +32,8 @@ type ListenerCounters struct {
 	ActiveConnections uint64 `json:"active_connections"`
 	PeakConnections uint64 `json:"peak_connections"`
 	TLSGuardRejected uint64 `json:"tls_guard_rejected"`
+ TCPBytesToDestination uint64 `json:"tcp_bytes_to_destination"`
+ TCPBytesToClient uint64 `json:"tcp_bytes_to_client"`
 }
 
 func peak(active, high *atomic.Uint64){
@@ -55,7 +58,7 @@ func(c *listenerCounters) snapshot()ListenerCounters{
 		Requests:c.requests.Load(),Admitted:c.admitted.Load(),Dispatched:c.dispatched.Load(),InvalidRequests:c.invalid.Load(),
 		AuthenticationDenied:c.authDenied.Load(),PolicyDenied:c.policyDenied.Load(),NoRoute:c.noRoute.Load(),Unavailable:c.unavailable.Load(),
 		ActiveRequests:c.activeRequests.Load(),PeakRequests:c.peakRequests.Load(),Connections:c.connections.Load(),ActiveConnections:c.activeConnections.Load(),
-		PeakConnections:c.peakConnections.Load(),TLSGuardRejected:c.tlsGuardRejected.Load(),
+		PeakConnections:c.peakConnections.Load(),TLSGuardRejected:c.tlsGuardRejected.Load(),TCPBytesToDestination:c.tcpOut.Load(),TCPBytesToClient:c.tcpIn.Load(),
 	}
 }
 

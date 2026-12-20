@@ -24,6 +24,7 @@ func(s Scope) Valid()bool{
 	kind,id,ok:=strings.Cut(s.Resource,":")
 	if ok&&kind=="software-target"{return ValidPolicyID(id)&&s.Action=="invoke"}
  if ok&&kind=="software-publication" {return ValidPolicyID(id)&&s.Action=="read"}
+ if ok&&kind=="flux"&&s.Action=="connect"{return ValidPolicyID(id)}
  return ok&&(kind=="flux"||kind=="resource")&&ValidPolicyID(id)&&(s.Action=="read"||s.Action=="write"||s.Action=="invoke")
 }
 func ValidScopes(scopes []Scope)bool{
@@ -41,12 +42,15 @@ func ValidMethod(method string)bool{
 	switch method{case "GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS","PROPFIND","MKCOL","MOVE":return true}
 	return false
 }
+// TCPConnectMethod is a network policy selector, never an HTTP method.
+const TCPConnectMethod="TCP_CONNECT"
 type AccessRequest struct {
 	Scope
 	Method string `json:"method"`
 }
 func(r AccessRequest)Valid()bool{
-	return r.Scope.Valid()&&ValidMethod(r.Method)
+	if r.Scope.Action=="connect"{return r.Scope.Valid()&&r.Method==TCPConnectMethod}
+ return r.Scope.Valid()&&ValidMethod(r.Method)
 }
 type Rule struct {
 	Effect string `json:"effect"`
@@ -56,7 +60,7 @@ type Rule struct {
 func(r Rule)valid()bool{
 	if (r.Effect!="allow"&&r.Effect!="deny")||!r.Scope.Valid()||len(r.Methods)>10{return false}
 	seen:=map[string]bool{}
-	for _,m:=range r.Methods{if !ValidMethod(m)||seen[m]{return false};seen[m]=true}
+	for _,m:=range r.Methods{if !(AccessRequest{Scope:r.Scope,Method:m}).Valid()||seen[m]{return false};seen[m]=true}
 	return true
 }
 func(r Rule)matches(req AccessRequest)bool{

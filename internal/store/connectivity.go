@@ -107,6 +107,10 @@ func (v *Vault) PutConnectivity(ctx context.Context, actor SessionActor, d conne
 func (s *Store) putConnectivity(ctx context.Context, actor SessionActor, d connectivity.Definition, expected int64, now time.Time, v *Vault) (ConnectivityRecord, error) {
 	var rec ConnectivityRecord
 	if d.Validate() != nil || expected < 0 || expected >= 1<<63-1 { return rec, connectivity.ErrInvalid }
+ if d.Listener!=nil&&d.Listener.Enabled {
+ if d.Listener.Protocol==connectivity.TCPProtocol&&!s.TCPListenerApproved(*d.Listener){return rec,connectivity.ErrInvalid}
+ if s.TCPBindReserved(*d.Listener){return rec,connectivity.ErrConflict}
+ }
 	settings, err := json.Marshal(d.Configuration)
 	if err != nil { return rec, err }
 	body, err := json.Marshal(Resource{ID:d.ID, Name:d.Name, Kind:d.Kind, Settings:settings})

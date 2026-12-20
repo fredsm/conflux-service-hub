@@ -79,7 +79,8 @@ func run() (resultErr error) {
 	cert := flag.String("tls-cert", os.Getenv("CONFLUX_TLS_CERT"), "management TLS certificate")
 	key := flag.String("tls-key", os.Getenv("CONFLUX_TLS_KEY"), "management TLS private key")
 	database := flag.String("database", startup.Env(startup.DatabaseEnv, "data/conflux.db"), "local SQLite database path")
-	sftpBinds := flag.String("sftp-binds", os.Getenv("CONFLUX_SFTP_BINDS"), "comma-separated exact deployment-approved SFTP IP:port addresses (default none)")
+	tcpBinds := flag.String("tcp-binds",os.Getenv("CONFLUX_TCP_BINDS"),"comma-separated exact deployment-approved TCP Proxy addresses (default none)")
+ sftpBinds := flag.String("sftp-binds", os.Getenv("CONFLUX_SFTP_BINDS"), "comma-separated exact deployment-approved SFTP IP:port addresses (default none)")
 	softwareDeployment := flag.Bool("enable-software-deployment",os.Getenv("CONFLUX_ENABLE_SOFTWARE_DEPLOYMENT")=="true","enable external deployment planning (default false)")
  softwareAcquisition := flag.Bool("enable-software-acquisition",os.Getenv("CONFLUX_ENABLE_SOFTWARE_ACQUISITION")=="true","enable protected software acquisition (default false)")
 	fileServices := flag.Bool("enable-file-services", os.Getenv("CONFLUX_ENABLE_FILE_SERVICES") == "true", "enable HTTPS File Service, WebDAV and approved SFTP runtimes (default false)")
@@ -238,7 +239,11 @@ func run() (resultErr error) {
 			sshAddresses = append(sshAddresses, addr)
 		}
 	}
-	app, err := core.OpenWithSFTP(startup, *database, *keyDir, protected, approved, excluded, *fileServices, writable, sshAddresses)
+	var tcpAddresses []netip.AddrPort
+ if *tcpBinds!=""{
+  for _,value:=range strings.Split(*tcpBinds,","){raw:=strings.TrimSpace(value);a,e:=netip.ParseAddrPort(raw);if e!=nil||a.String()!=raw{cancelStartup();return errors.New("invalid TCP Proxy bind")};tcpAddresses=append(tcpAddresses,a)}
+ }
+ app, err := core.OpenWithTCP(startup, *database, *keyDir, protected, approved, excluded, *fileServices, writable, sshAddresses,tcpAddresses)
 	cancelStartup()
 	if err != nil {
 		return err
