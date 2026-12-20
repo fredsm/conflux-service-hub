@@ -24,6 +24,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/storage"
  "github.com/fredsm/conflux-service-hub/internal/tcpflux"
  "github.com/fredsm/conflux-service-hub/internal/udpflux"
+ "github.com/fredsm/conflux-service-hub/internal/forwardflux"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/transfer"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
@@ -84,6 +85,9 @@ func OpenWithTCP(ctx context.Context,databasePath,keyDir string,protected []neti
  return OpenWithNetwork(ctx,databasePath,keyDir,protected,approved,extraProtected,enabled,writable,sftpBinds,tcpBinds,nil)
 }
 func OpenWithNetwork(ctx context.Context,databasePath,keyDir string,protected []netip.AddrPort,approved,extraProtected []string,enabled bool,writable []string,sftpBinds,tcpBinds,udpBinds []netip.AddrPort)(*App,error){
+ return OpenWithForwardProxy(ctx,databasePath,keyDir,protected,approved,extraProtected,enabled,writable,sftpBinds,tcpBinds,udpBinds,nil)
+}
+func OpenWithForwardProxy(ctx context.Context,databasePath,keyDir string,protected []netip.AddrPort,approved,extraProtected []string,enabled bool,writable []string,sftpBinds,tcpBinds,udpBinds,forwardBinds []netip.AddrPort)(*App,error){
  if !enabled && (len(writable) > 0 || len(sftpBinds) > 0) || len(sftpBinds) > 16 {
 		return nil, storage.ErrDenied
 	}
@@ -382,6 +386,10 @@ func OpenWithNetwork(ctx context.Context,databasePath,keyDir string,protected []
  if len(udpBinds)>0{
   if err=s.EnableUDPProxy(ctx,udpBinds,binds);err!=nil{_ = a.Close();return nil,err}
   if err=l.RegisterUDPProxy(v.PrepareUDPConfiguration,func(d flux.Definition)(runtime.Instance,error){return udpflux.New(d)});err!=nil{_ = a.Close();return nil,err}
+ }
+ if len(forwardBinds)>0{
+  if err=s.EnableForwardProxy(ctx,forwardBinds,binds);err!=nil{_ = a.Close();return nil,err}
+  if err=l.RegisterForwardProxy(v.PrepareForwardConfiguration,func(d flux.Definition)(runtime.Instance,error){return forwardflux.New(d)});err!=nil{_ = a.Close();return nil,err}
  }
  if err := m.Restore(ctx); err != nil {
 		_ = a.Close()

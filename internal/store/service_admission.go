@@ -28,6 +28,7 @@ type ListenerPlan struct {
 	TLS *tls.Config `json:"-"`
  TCP *TCPPlan `json:"-"`
  UDP *UDPPlan `json:"-"`
+ Forward *ForwardPlan `json:"-"`
 	Code string
 }
 
@@ -96,6 +97,14 @@ func(v *Vault) ActiveListenerPlans(ctx context.Context,now time.Time)([]Listener
       _,e=t.udpDialer(s,v.s.udpDeployment.Load().protected)
       if e==nil{p.Generation=s.generation;p.UDP=&s.plan;p.Code="ready"}
      }
+    }
+   }
+   if d.Listener.Protocol==connectivity.ForwardProxyProtocol&&v.s.ForwardListenerApproved(*d.Listener){
+    p.Code="disabled"
+    if d.Listener.Enabled{
+     p.Code="network_unavailable"
+     s,e:=t.forwardSnapshot(ctx,id)
+     if e==nil{p.TLS,e=t.forwardMaterial(ctx,s);if e==nil{p.Generation=s.generation;p.Forward=&s.plan;p.Code="ready"}}
     }
    }
    out=append(out,p);continue

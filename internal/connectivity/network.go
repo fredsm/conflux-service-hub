@@ -121,9 +121,9 @@ func IsNetworkProtocol(protocol string) bool {
 func IsHTTPListener(protocol string) bool { return protocol == "http" || protocol == "https" }
 
 func validNetworkListener(l Listener, addr netip.AddrPort) bool {
-	// Only TCP and UDP may be enabled; the store and listener manager independently
+	// All network listeners require a trusted deployment binding; the store and listener manager independently
  // require an approved deployment binding.
-	if (l.Enabled && l.Protocol == ForwardProxyProtocol) || addr.Port() < 1024 || (!addr.Addr().IsLoopback() && !addr.Addr().IsGlobalUnicast()) || addr.Addr().IsLinkLocalUnicast() ||
+	if addr.Port() < 1024 || (!addr.Addr().IsLoopback() && !addr.Addr().IsGlobalUnicast()) || addr.Addr().IsLinkLocalUnicast() ||
 		l.Network == nil || !ValidID(l.Network.FluxID) || len(l.Network.SourceCIDRs) == 0 ||
 		!ValidEgressDefinition(l.Network.SourceCIDRs, false) {
 		return false
@@ -134,7 +134,7 @@ func validNetworkListener(l Listener, addr netip.AddrPort) bool {
 	case TCPProtocol:
 		return optionalID(l.CertificateProfileID) && optionalID(l.ClientTrustProfileID) && (l.ClientTrustProfileID == "" || l.CertificateProfileID != "")
 	case ForwardProxyProtocol:
-		return ValidID(l.CertificateProfileID) && optionalID(l.ClientTrustProfileID)
+		return ValidID(l.CertificateProfileID) && optionalID(l.ClientTrustProfileID) && (!l.Enabled || ValidID(l.ClientTrustProfileID))
 	default:
 		return false
 	}

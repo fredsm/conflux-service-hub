@@ -16,6 +16,21 @@ type NetworkLease struct {
 	ListenerGeneration string
 }
 
+type ForwardTarget struct { Host string; Port uint16 }
+type forwardAdmissionKey struct{}
+type ForwardAdmission struct{
+ Lease NetworkLease
+ Dial func(context.Context,ForwardTarget,string)(net.Conn,error)
+ Check func(context.Context,ForwardTarget,string,netip.AddrPort)error
+ Report func(int64,int64)
+}
+func WithForwardAdmission(ctx context.Context,a ForwardAdmission)context.Context{return context.WithValue(ctx,forwardAdmissionKey{},a)}
+func AdmittedForward(ctx context.Context,lease NetworkLease)(ForwardAdmission,bool){
+ a,ok:=ctx.Value(forwardAdmissionKey{}).(ForwardAdmission)
+ return a,ok&&a.Lease==lease&&lease.Revision!=0&&a.Dial!=nil&&a.Check!=nil
+}
+type ForwardDispatcher interface{DispatchForward(context.Context,NetworkLease,net.Conn)error}
+
 type streamAdmissionKey struct{}
 type StreamAdmission struct{
  Lease NetworkLease

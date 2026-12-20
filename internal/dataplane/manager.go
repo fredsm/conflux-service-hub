@@ -110,7 +110,7 @@ func(m *Manager) Record(id,action string,ok bool){if m.events!=nil{m.events.Reco
 // Protection applies even when the management listener is on a different
 // address in the same port namespace if a service bind is a wildcard.
 func(m *Manager) Reserved(l connectivity.Listener)bool{
- if m.vault.TCPBindReserved(l){return true}
+ if m.vault.TCPBindReserved(l)||m.vault.ForwardBindReserved(l){return true}
 	for _,a:=range m.protected{
 		if connectivity.BindConflict(l,connectivity.Listener{Address:a.String(),Protocol:l.Protocol}){return true}
 	}
@@ -156,6 +156,10 @@ func(m *Manager) Reconcile(ctx context.Context)(result error){
   if p.UDP!=nil&&p.Code=="ready" {
    checker,ok:=m.dispatch.(interface{StreamReady(context.Context,string,uint64)bool})
    if !ok||!checker.StreamReady(ctx,p.UDP.FluxID,p.UDP.Revision){p.Code="flux_unavailable";plans[i]=p}
+  }
+  if p.Forward!=nil&&p.Code=="ready" {
+   checker,ok:=m.dispatch.(interface{StreamReady(context.Context,string,uint64)bool})
+   if !ok||!checker.StreamReady(ctx,p.Forward.FluxID,p.Forward.Revision){p.Code="flux_unavailable";plans[i]=p}
   }
   desired[p.ID]=p
  }
@@ -204,6 +208,7 @@ func(m *Manager) Reconcile(ctx context.Context)(result error){
 func(m *Manager) start(ctx context.Context,p store.ListenerPlan,counter *listenerCounters)error{
 	if p.Listener.Protocol==connectivity.TCPProtocol{return m.startTCP(ctx,p,counter)}
  if p.Listener.Protocol==connectivity.UDPProtocol{return m.startUDP(ctx,p,counter)}
+ if p.Listener.Protocol==connectivity.ForwardProxyProtocol{return m.startForward(ctx,p,counter)}
  if !connectivity.IsHTTPListener(p.Listener.Protocol){return connectivity.ErrInvalid}
  address,err:=netip.ParseAddrPort(p.Listener.Address);if err!=nil{return err}
 	network:="tcp4";if address.Addr().Is6(){network="tcp6"}

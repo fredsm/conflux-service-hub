@@ -110,7 +110,8 @@ func (s *Store) putConnectivity(ctx context.Context, actor SessionActor, d conne
  if d.Listener!=nil&&d.Listener.Enabled {
  if d.Listener.Protocol==connectivity.TCPProtocol&&!s.TCPListenerApproved(*d.Listener){return rec,connectivity.ErrInvalid}
  if d.Listener.Protocol==connectivity.UDPProtocol&&!s.UDPListenerApproved(*d.Listener){return rec,connectivity.ErrInvalid}
- if s.TCPBindReserved(*d.Listener){return rec,connectivity.ErrConflict}
+ if d.Listener.Protocol==connectivity.ForwardProxyProtocol&&!s.ForwardListenerApproved(*d.Listener){return rec,connectivity.ErrInvalid}
+ if s.TCPBindReserved(*d.Listener)||s.ForwardBindReserved(*d.Listener){return rec,connectivity.ErrConflict}
  }
 	settings, err := json.Marshal(d.Configuration)
 	if err != nil { return rec, err }

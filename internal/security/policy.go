@@ -44,12 +44,13 @@ func ValidMethod(method string)bool{
 }
 // TCPConnectMethod is a network policy selector, never an HTTP method.
 const TCPConnectMethod="TCP_CONNECT"
+const ProxyConnectMethod="PROXY_CONNECT"
 type AccessRequest struct {
 	Scope
 	Method string `json:"method"`
 }
 func(r AccessRequest)Valid()bool{
-	if r.Scope.Action=="connect"{return r.Scope.Valid()&&r.Method==TCPConnectMethod}
+	if r.Scope.Action=="connect"{return r.Scope.Valid()&&(r.Method==TCPConnectMethod||r.Method==ProxyConnectMethod)}
  return r.Scope.Valid()&&ValidMethod(r.Method)
 }
 type Rule struct {

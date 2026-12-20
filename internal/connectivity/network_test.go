@@ -86,3 +86,13 @@ func TestNetworkDestinationMetadata(t *testing.T) {
 		t.Fatal("plaintext trust profile accepted")
 	}
 }
+
+func TestForwardListenerRequiresMutualTLS(t *testing.T){
+ l:=listener("forward","127.0.0.1:19001",ForwardProxyProtocol)
+ l.Listener.CertificateProfileID="server"
+ l.Listener.Network=&NetworkListener{FluxID:"forward-flux",SourceCIDRs:[]string{"127.0.0.1/32"}}
+ l.Listener.Enabled=true
+ if l.Validate()==nil{t.Fatal("enabled Forward Proxy without client trust")}
+ l.Listener.ClientTrustProfileID="clients"
+ if l.Validate()!=nil{t.Fatal("valid mTLS listener rejected")}
+}

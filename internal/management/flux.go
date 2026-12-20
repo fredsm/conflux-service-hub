@@ -267,7 +267,7 @@ func (h *HumanAuth) draftValidate(w http.ResponseWriter, r *http.Request) {
  if flux.IsNetworkType(d.Definition.Type){
   pins,err:=h.db.ValidateNetworkConfiguration(r.Context(),d.Definition)
   code:="capability_unavailable";available:=false
-  if err!=nil{code="invalid_flux_definition"}else if (d.Definition.Type==flux.TCPProxyType||d.Definition.Type==flux.UDPProxyType){candidate:=d.Definition;candidate.Enabled=true;available=h.orchestrator.ValidateManaged(r.Context(),candidate)==nil;if available{code="configuration_valid"}}
+  if err!=nil{code="invalid_flux_definition"}else if flux.IsNetworkType(d.Definition.Type){candidate:=d.Definition;candidate.Enabled=true;available=h.orchestrator.ValidateManaged(r.Context(),candidate)==nil;if available{code="configuration_valid"}}
   writeJSON(w,map[string]any{"valid":available,"configuration_valid":err==nil,"activatable":available,"code":code,"network_tested":false,"execution_available":available,"pins":pins});return
  }
  if flux.IsWorkerRuntime(d.Definition.Runtime){

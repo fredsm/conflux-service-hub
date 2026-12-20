@@ -134,8 +134,17 @@ func(t *tlsValidator) authorizeMTLS(ctx context.Context,listenerID string,state 
 	tx,now:=t.tx,t.now
 	var err error
 	d,ok:=t.defs[listenerID]
-	if !ok||d.Listener==nil||(request.Method==security.TCPConnectMethod&&d.Listener.Protocol!=connectivity.TCPProtocol||request.Method!=security.TCPConnectMethod&&d.Listener.Protocol!="https")||d.Listener.ClientTrustProfileID==""||d.Listener.CertificateProfileID==""{return denied("invalid_peer")}
-	l:=d.Listener
+	if !ok||d.Listener==nil||d.Listener.ClientTrustProfileID==""||d.Listener.CertificateProfileID==""{return denied("invalid_peer")}
+ l:=d.Listener
+ switch request.Method {
+ case security.TCPConnectMethod:
+  if l.Protocol!=connectivity.TCPProtocol{return denied("invalid_peer")}
+ case security.ProxyConnectMethod:
+  if l.Protocol!=connectivity.ForwardProxyProtocol{return denied("invalid_peer")}
+ default:
+  if l.Protocol!="https"&&!(l.Protocol==connectivity.ForwardProxyProtocol&&request.Scope.Action=="invoke"){return denied("invalid_peer")}
+ }
+ if l.Protocol==connectivity.ForwardProxyProtocol&&(l.Network==nil||request.Scope.Resource!="flux:"+l.Network.FluxID){return denied("invalid_peer")}
 	if _,err=t.certificate(ctx,l.CertificateProfileID);errors.Is(err,connectivity.ErrTLSMaterial){return denied("invalid_peer")}else if err!=nil{return p,security.Decision{},err}
 	trust,err:=t.clientTrust(ctx,l.ClientTrustProfileID)
 	if errors.Is(err,connectivity.ErrTLSMaterial){return denied("invalid_peer")};if err!=nil{return p,security.Decision{},err}

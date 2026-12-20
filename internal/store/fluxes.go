@@ -33,9 +33,9 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 	if err := d.Validate(); err != nil {
 		return FluxRecord{}, err
 	}
-	// TCP and UDP are independently opt-in; forward proxy remains draft-only.
- if flux.IsNetworkType(d.Type)&&(d.Type==flux.HTTPForwardProxyType||d.Enabled&&(d.Type==flux.TCPProxyType&&s.tcpDeployment.Load()==nil||d.Type==flux.UDPProxyType&&s.udpDeployment.Load()==nil)){return FluxRecord{},flux.ErrNetworkUnavailable}
- if d.Type==flux.TCPProxyType||d.Type==flux.UDPProxyType {if _,e:=flux.NetworkSettingsFor(d);e!=nil{return FluxRecord{},e}}
+	// Each network capability is independently opt-in.
+ if d.Enabled&&(d.Type==flux.TCPProxyType&&s.tcpDeployment.Load()==nil||d.Type==flux.UDPProxyType&&s.udpDeployment.Load()==nil||d.Type==flux.HTTPForwardProxyType&&s.forwardDeployment.Load()==nil){return FluxRecord{},flux.ErrNetworkUnavailable}
+ if flux.IsNetworkType(d.Type) {if _,e:=flux.NetworkSettingsFor(d);e!=nil{return FluxRecord{},e}}
  // Non-embedded desired state is allowed only for the explicit staged worker capability.
  if d.Runtime != flux.Embedded && (!s.workerExecution.Load()||!flux.IsWorkerRuntime(d.Runtime)){return FluxRecord{},flux.ErrPlacement}
  if expected >= 1<<63-1 {
@@ -56,11 +56,11 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 		}
 	}
 	if d.Runtime!=flux.Embedded{if e:=validateWorkerExecutionTx(ctx,tx,d,true);e!=nil{return FluxRecord{},e}}
- if (d.Type==flux.TCPProxyType||d.Type==flux.UDPProxyType)&&d.Enabled{
+ if flux.IsNetworkType(d.Type)&&d.Enabled{
   if _,e:=validateNetworkDraft(ctx,tx,d);e!=nil{return FluxRecord{},e}
   cfg,_:=flux.NetworkSettingsFor(d)
   r,e:=getConnectivity(ctx,tx,cfg.ListenerID);if e!=nil{return FluxRecord{},e}
-  if d.Type==flux.TCPProxyType&&!s.TCPListenerApproved(*r.Definition.Listener)||d.Type==flux.UDPProxyType&&!s.UDPListenerApproved(*r.Definition.Listener){return FluxRecord{},flux.ErrNetworkUnavailable}
+  if d.Type==flux.TCPProxyType&&!s.TCPListenerApproved(*r.Definition.Listener)||d.Type==flux.UDPProxyType&&!s.UDPListenerApproved(*r.Definition.Listener)||d.Type==flux.HTTPForwardProxyType&&!s.ForwardListenerApproved(*r.Definition.Listener){return FluxRecord{},flux.ErrNetworkUnavailable}
  }
  // Only a trusted runtime owner can enable the HTTPS implementation.
 	if flux.IsFileServiceType(d.Type) && d.Enabled {

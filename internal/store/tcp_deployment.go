@@ -20,7 +20,7 @@ func (s *Store) EnableTCPProxy(ctx context.Context, addresses, protected []netip
 	for _, a := range addresses {
 		l := connectivity.Listener{Protocol: connectivity.TCPProtocol, Address: a.String(), Network: &connectivity.NetworkListener{FluxID: "probe", SourceCIDRs: []string{"127.0.0.1/32"}}}
 		b := connectivity.NetworkBind{Protocol: l.Protocol, Address: l.Address}
-		if !connectivity.NetworkBindApproved(l, []connectivity.NetworkBind{b}, protected) {
+		if s.ForwardBindReserved(l)||!connectivity.NetworkBindApproved(l, []connectivity.NetworkBind{b}, protected) {
 			return connectivity.ErrInvalid
 		}
 		for _, other := range d.approved {

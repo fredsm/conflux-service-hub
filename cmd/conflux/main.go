@@ -79,7 +79,8 @@ func run() (resultErr error) {
 	cert := flag.String("tls-cert", os.Getenv("CONFLUX_TLS_CERT"), "management TLS certificate")
 	key := flag.String("tls-key", os.Getenv("CONFLUX_TLS_KEY"), "management TLS private key")
 	database := flag.String("database", startup.Env(startup.DatabaseEnv, "data/conflux.db"), "local SQLite database path")
-	udpBinds := flag.String("udp-binds",os.Getenv("CONFLUX_UDP_BINDS"),"comma-separated exact deployment-approved UDP Relay addresses (default none)")
+	forwardBinds := flag.String("forward-proxy-binds",os.Getenv("CONFLUX_FORWARD_PROXY_BINDS"),"comma-separated exact deployment-approved Forward Proxy addresses (default none)")
+ udpBinds := flag.String("udp-binds",os.Getenv("CONFLUX_UDP_BINDS"),"comma-separated exact deployment-approved UDP Relay addresses (default none)")
  tcpBinds := flag.String("tcp-binds",os.Getenv("CONFLUX_TCP_BINDS"),"comma-separated exact deployment-approved TCP Proxy addresses (default none)")
  sftpBinds := flag.String("sftp-binds", os.Getenv("CONFLUX_SFTP_BINDS"), "comma-separated exact deployment-approved SFTP IP:port addresses (default none)")
 	softwareDeployment := flag.Bool("enable-software-deployment",os.Getenv("CONFLUX_ENABLE_SOFTWARE_DEPLOYMENT")=="true","enable external deployment planning (default false)")
@@ -248,7 +249,11 @@ func run() (resultErr error) {
  if *udpBinds!=""{
   for _,value:=range strings.Split(*udpBinds,","){raw:=strings.TrimSpace(value);a,e:=netip.ParseAddrPort(raw);if e!=nil||a.String()!=raw{cancelStartup();return errors.New("invalid UDP Relay bind")};udpAddresses=append(udpAddresses,a)}
  }
- app, err := core.OpenWithNetwork(startup, *database, *keyDir, protected, approved, excluded, *fileServices, writable, sshAddresses,tcpAddresses,udpAddresses)
+ var forwardAddresses []netip.AddrPort
+ if *forwardBinds!=""{
+  for _,value:=range strings.Split(*forwardBinds,","){raw:=strings.TrimSpace(value);a,e:=netip.ParseAddrPort(raw);if e!=nil||a.String()!=raw{cancelStartup();return errors.New("invalid Forward Proxy bind")};forwardAddresses=append(forwardAddresses,a)}
+ }
+ app, err := core.OpenWithForwardProxy(startup, *database, *keyDir, protected, approved, excluded, *fileServices, writable, sshAddresses,tcpAddresses,udpAddresses,forwardAddresses)
 	cancelStartup()
 	if err != nil {
 		return err
