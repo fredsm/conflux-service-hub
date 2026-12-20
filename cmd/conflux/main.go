@@ -197,7 +197,7 @@ func run() (resultErr error) {
 	}
 	startup, cancelStartup := context.WithTimeout(context.Background(), 15*time.Second)
 	var approved, excluded, writable []string
- if *softwareDeployment {if !*softwareAcquisition {cancelStartup();return errors.New("software deployment planning requires software acquisition")};if _,e:=software.CheckDeploymentHost();e!=nil{cancelStartup();return fmt.Errorf("software targets invalid: %w",e)};excluded=append(excluded,software.InstallRoot,software.TargetConfigDir)}
+ if *softwareDeployment {if !*softwareAcquisition {cancelStartup();return errors.New("software deployment planning requires software acquisition")};if _,e:=software.CheckDeploymentHost();e!=nil{cancelStartup();return fmt.Errorf("software targets invalid: %w",e)};excluded=append(excluded,software.InstallRoot,software.TargetConfigDir,software.ActiveRoot,software.LifecycleKeyDir)}
 	if *storageRoots != "" {
 		for _, root := range strings.Split(*storageRoots, ",") {
 			approved = append(approved, strings.TrimSpace(root))

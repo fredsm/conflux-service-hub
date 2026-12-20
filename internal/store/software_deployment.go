@@ -22,7 +22,7 @@ func (s *Store) EnableSoftwareDeployment(ctx context.Context) error {
 	if _, e := software.CheckDeploymentHost(); e != nil {
 		return e
 	}
-	_, e := s.db.ExecContext(ctx, "INSERT INTO permissions(role_id,permission) VALUES('administrator','management.software.deployment.execute') ON CONFLICT DO NOTHING")
+	_, e := s.db.ExecContext(ctx, "INSERT INTO permissions(role_id,permission) VALUES('administrator','management.software.deployment.execute'),('administrator','management.software.deployment.rollback') ON CONFLICT DO NOTHING")
 	return e
 }
 

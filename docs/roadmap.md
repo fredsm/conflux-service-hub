@@ -117,3 +117,5 @@ Stage 10G–10I: [protected acquisition and verification](stage-10-acquisition.m
 Stage 10J–10L: [private publication, authorized HTTP artifact delivery and reference-aware retention](stage-10-distribution.md), unchanged schema 17. Dedicated machine-scoped HTTPS route; no generic CDN exposure, external installation or automatic pruning. 10M–10O adds deployment targets and installation adapters.
 
 Stage 10M–10O: [host-provisioned targets, pinned deployment revisions and offline inactive ELF staging adapter](stage-10-deployment.md), unchanged schema 17. Core never invokes the installer; manual isolated host account execution only. 10P–10R adds lifecycle, health and rollback.
+
+Stage 10P–10R: [durable external lifecycle requests, host-only activation and signed health/rollback receipts](stage-10-lifecycle.md), unchanged schema 17. Manual offline handoff, no Core root or systemd access; native lifecycle acceptance remains required. 10S–10U adds automation, security and observability.

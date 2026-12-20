@@ -164,7 +164,7 @@ func InstallAgent(ctx context.Context, id string, p InstallPlan, body io.Reader)
 			return e
 		}
 		latest, e := FindInstallTarget(current, id)
-		if e != nil || latest != target {
+		if e != nil || latest.Fingerprint() != target.Fingerprint() {
 			return ErrInvalid
 		}
 		return nil

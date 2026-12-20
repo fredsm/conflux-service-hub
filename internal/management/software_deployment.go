@@ -10,6 +10,7 @@ import (
 
 func (h *HumanAuth) EnableSoftwareDeployment() { h.softwareDeployment = true }
 func (h *HumanAuth) registerSoftwareDeployment(mux *http.ServeMux, protect protectFunc, root string) {
+	h.registerSoftwareLifecycle(mux, protect, root)
 	read := func(fn http.HandlerFunc) http.HandlerFunc { return protect(security.SoftwareRead, fn) }
 	mutate := func(fn http.HandlerFunc) http.HandlerFunc {
 		return protect(security.SoftwareDeploy, func(w http.ResponseWriter, r *http.Request) {

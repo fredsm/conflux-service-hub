@@ -20,18 +20,22 @@ const RawBinaryAdapter = "raw-elf"
 // Targets are provisioned outside Core by the host administrator. No request
 // may supply a path, command, service name or user to the installer.
 type InstallTarget struct {
-	ID           string   `json:"id"`
-	SoftwareID   string   `json:"software_id"`
-	Platform     Platform `json:"platform"`
-	Adapter      string   `json:"adapter"`
-	InstallerUID uint32   `json:"installer_uid"`
-	AppUID       uint32   `json:"app_uid"`
-	SHA256       string   `json:"sha256,omitempty"`
-	PublicKey    string   `json:"public_key,omitempty"`
+	ID           string           `json:"id"`
+	SoftwareID   string           `json:"software_id"`
+	Platform     Platform         `json:"platform"`
+	Adapter      string           `json:"adapter"`
+	InstallerUID uint32           `json:"installer_uid"`
+	AppUID       uint32           `json:"app_uid"`
+	SHA256       string           `json:"sha256,omitempty"`
+	PublicKey    string           `json:"public_key,omitempty"`
+	Lifecycle    *LifecycleTarget `json:"lifecycle,omitempty"`
 }
 
 func (t InstallTarget) Valid() bool {
 	if !ValidID(t.ID) || !ValidID(t.SoftwareID) || !t.Platform.Valid() || t.Adapter != RawBinaryAdapter || t.InstallerUID < 100 || t.AppUID < 100 || t.InstallerUID == t.AppUID {
+		return false
+	}
+	if t.Lifecycle != nil && !t.Lifecycle.Valid(t) {
 		return false
 	}
 	if t.PublicKey == "" {
