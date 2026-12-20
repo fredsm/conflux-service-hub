@@ -73,13 +73,14 @@ type Manager struct{
 	closed bool
  independent bool
  tcpSlots chan struct{}
+ udpSlots chan struct{}
  retries map[string]listenerRetry
 }
 
 func New(v *store.Vault,d Dispatcher,j *diagnostics.Journal,protected []netip.AddrPort)(*Manager,error){
 	if v==nil||d==nil||len(protected)<2||len(protected)>64{return nil,connectivity.ErrInvalid}
 	for _,a:=range protected{if !a.IsValid()||a.Port()==0||a.Addr().Zone()!=""||a.Addr().Is4In6(){return nil,connectivity.ErrInvalid}}
-	return &Manager{vault:v,dispatch:d,events:j,protected:append([]netip.AddrPort(nil),protected...),live:map[string]*liveListener{},status:map[string]Status{},metrics:map[string]*listenerCounters{},startedAt:time.Now().UTC(),wake:make(chan struct{},1),tcpSlots:make(chan struct{},256),retries:map[string]listenerRetry{}},nil
+	return &Manager{vault:v,dispatch:d,events:j,protected:append([]netip.AddrPort(nil),protected...),live:map[string]*liveListener{},status:map[string]Status{},metrics:map[string]*listenerCounters{},startedAt:time.Now().UTC(),wake:make(chan struct{},1),tcpSlots:make(chan struct{},256),udpSlots:make(chan struct{},256),retries:map[string]listenerRetry{}},nil
 }
 
 // EnableIndependentIngress is a deployment-owned, in-process opt-in. No
@@ -92,7 +93,7 @@ func(m *Manager) EnableIndependentIngress()error{
  return nil
 }
 func(m *Manager) ownership()string{if m.independent{return "independent"};return "embedded"}
-func(m *Manager) planOwner(p store.ListenerPlan)string{if p.Listener.Protocol==connectivity.TCPProtocol{return "embedded"};return m.ownership()}
+func(m *Manager) planOwner(p store.ListenerPlan)string{if connectivity.IsNetworkProtocol(p.Listener.Protocol){return "embedded"};return m.ownership()}
 func(m *Manager) failedOwner(p store.ListenerPlan,code string,now time.Time){
  r:=m.retries[p.ID]
  if r.generation!=p.Generation{r=listenerRetry{generation:p.Generation}}
@@ -152,6 +153,10 @@ func(m *Manager) Reconcile(ctx context.Context)(result error){
    checker,ok:=m.dispatch.(interface{StreamReady(context.Context,string,uint64)bool})
    if !ok||!checker.StreamReady(ctx,p.TCP.FluxID,p.TCP.Revision){p.Code="flux_unavailable";plans[i]=p}
   }
+  if p.UDP!=nil&&p.Code=="ready" {
+   checker,ok:=m.dispatch.(interface{StreamReady(context.Context,string,uint64)bool})
+   if !ok||!checker.StreamReady(ctx,p.UDP.FluxID,p.UDP.Revision){p.Code="flux_unavailable";plans[i]=p}
+  }
   desired[p.ID]=p
  }
  for id,r:=range m.retries{p,ok:=desired[id];if !ok||p.Code!="ready"||p.Generation!=r.generation||m.Reserved(p.Listener){delete(m.retries,id)}}
@@ -198,6 +203,7 @@ func(m *Manager) Reconcile(ctx context.Context)(result error){
 
 func(m *Manager) start(ctx context.Context,p store.ListenerPlan,counter *listenerCounters)error{
 	if p.Listener.Protocol==connectivity.TCPProtocol{return m.startTCP(ctx,p,counter)}
+ if p.Listener.Protocol==connectivity.UDPProtocol{return m.startUDP(ctx,p,counter)}
  if !connectivity.IsHTTPListener(p.Listener.Protocol){return connectivity.ErrInvalid}
  address,err:=netip.ParseAddrPort(p.Listener.Address);if err!=nil{return err}
 	network:="tcp4";if address.Addr().Is6(){network="tcp6"}

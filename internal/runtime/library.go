@@ -27,6 +27,8 @@ type Library struct {
 	httpResolver     HTTPDependencyResolver
  tcpPrepare func(context.Context,flux.Definition)error
  tcpFactory func(flux.Definition)(Instance,error)
+ udpPrepare func(context.Context,flux.Definition)error
+ udpFactory func(flux.Definition)(Instance,error)
 	httpFactories    map[string]HTTPFactory
 	pipelineResolver PipelineResolver
 	cryptoPrepare    CryptoPreparation
@@ -92,8 +94,8 @@ func (l *Library) PrepareContext(ctx context.Context, d flux.Definition) (Instan
 		return nil, fmt.Errorf("%w: runtime not implemented: %s", flux.ErrPlacement,d.Runtime)
 	}
 	if flux.IsNetworkType(d.Type){
-  if d.Type!=flux.TCPProxyType{return nil,flux.ErrNetworkUnavailable}
-  l.mu.RLock();prepare,factory:=l.tcpPrepare,l.tcpFactory;l.mu.RUnlock()
+  if d.Type==flux.HTTPForwardProxyType{return nil,flux.ErrNetworkUnavailable}
+  l.mu.RLock();prepare,factory:=l.tcpPrepare,l.tcpFactory;if d.Type==flux.UDPProxyType{prepare,factory=l.udpPrepare,l.udpFactory};l.mu.RUnlock()
   if factory==nil||prepare==nil{
    if !d.Enabled {if _,err:=flux.NetworkSettingsFor(d);err==nil{return stoppedNetwork{},nil}}
    return nil,flux.ErrNetworkUnavailable

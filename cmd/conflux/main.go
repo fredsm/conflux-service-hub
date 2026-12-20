@@ -79,7 +79,8 @@ func run() (resultErr error) {
 	cert := flag.String("tls-cert", os.Getenv("CONFLUX_TLS_CERT"), "management TLS certificate")
 	key := flag.String("tls-key", os.Getenv("CONFLUX_TLS_KEY"), "management TLS private key")
 	database := flag.String("database", startup.Env(startup.DatabaseEnv, "data/conflux.db"), "local SQLite database path")
-	tcpBinds := flag.String("tcp-binds",os.Getenv("CONFLUX_TCP_BINDS"),"comma-separated exact deployment-approved TCP Proxy addresses (default none)")
+	udpBinds := flag.String("udp-binds",os.Getenv("CONFLUX_UDP_BINDS"),"comma-separated exact deployment-approved UDP Relay addresses (default none)")
+ tcpBinds := flag.String("tcp-binds",os.Getenv("CONFLUX_TCP_BINDS"),"comma-separated exact deployment-approved TCP Proxy addresses (default none)")
  sftpBinds := flag.String("sftp-binds", os.Getenv("CONFLUX_SFTP_BINDS"), "comma-separated exact deployment-approved SFTP IP:port addresses (default none)")
 	softwareDeployment := flag.Bool("enable-software-deployment",os.Getenv("CONFLUX_ENABLE_SOFTWARE_DEPLOYMENT")=="true","enable external deployment planning (default false)")
  softwareAcquisition := flag.Bool("enable-software-acquisition",os.Getenv("CONFLUX_ENABLE_SOFTWARE_ACQUISITION")=="true","enable protected software acquisition (default false)")
@@ -243,7 +244,11 @@ func run() (resultErr error) {
  if *tcpBinds!=""{
   for _,value:=range strings.Split(*tcpBinds,","){raw:=strings.TrimSpace(value);a,e:=netip.ParseAddrPort(raw);if e!=nil||a.String()!=raw{cancelStartup();return errors.New("invalid TCP Proxy bind")};tcpAddresses=append(tcpAddresses,a)}
  }
- app, err := core.OpenWithTCP(startup, *database, *keyDir, protected, approved, excluded, *fileServices, writable, sshAddresses,tcpAddresses)
+ var udpAddresses []netip.AddrPort
+ if *udpBinds!=""{
+  for _,value:=range strings.Split(*udpBinds,","){raw:=strings.TrimSpace(value);a,e:=netip.ParseAddrPort(raw);if e!=nil||a.String()!=raw{cancelStartup();return errors.New("invalid UDP Relay bind")};udpAddresses=append(udpAddresses,a)}
+ }
+ app, err := core.OpenWithNetwork(startup, *database, *keyDir, protected, approved, excluded, *fileServices, writable, sshAddresses,tcpAddresses,udpAddresses)
 	cancelStartup()
 	if err != nil {
 		return err

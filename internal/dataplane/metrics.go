@@ -15,6 +15,7 @@ type listenerCounters struct {
 	connections, activeConnections, peakConnections atomic.Uint64
 	tlsGuardRejected atomic.Uint64
  tcpOut,tcpIn atomic.Uint64
+ udpPacketsOut,udpPacketsIn,udpBytesOut,udpBytesIn,udpDrops,udpSessions,udpActive,udpPeak atomic.Uint64
 }
 
 type ListenerCounters struct {
@@ -34,6 +35,14 @@ type ListenerCounters struct {
 	TLSGuardRejected uint64 `json:"tls_guard_rejected"`
  TCPBytesToDestination uint64 `json:"tcp_bytes_to_destination"`
  TCPBytesToClient uint64 `json:"tcp_bytes_to_client"`
+ UDPPacketsToDestination uint64 `json:"udp_packets_to_destination"`
+ UDPPacketsToClient uint64 `json:"udp_packets_to_client"`
+ UDPBytesToDestination uint64 `json:"udp_bytes_to_destination"`
+ UDPBytesToClient uint64 `json:"udp_bytes_to_client"`
+ UDPDropped uint64 `json:"udp_dropped"`
+ UDPSessions uint64 `json:"udp_sessions"`
+ UDPActiveSessions uint64 `json:"udp_active_sessions"`
+ UDPPeakSessions uint64 `json:"udp_peak_sessions"`
 }
 
 func peak(active, high *atomic.Uint64){
@@ -59,6 +68,7 @@ func(c *listenerCounters) snapshot()ListenerCounters{
 		AuthenticationDenied:c.authDenied.Load(),PolicyDenied:c.policyDenied.Load(),NoRoute:c.noRoute.Load(),Unavailable:c.unavailable.Load(),
 		ActiveRequests:c.activeRequests.Load(),PeakRequests:c.peakRequests.Load(),Connections:c.connections.Load(),ActiveConnections:c.activeConnections.Load(),
 		PeakConnections:c.peakConnections.Load(),TLSGuardRejected:c.tlsGuardRejected.Load(),TCPBytesToDestination:c.tcpOut.Load(),TCPBytesToClient:c.tcpIn.Load(),
+ UDPPacketsToDestination:c.udpPacketsOut.Load(),UDPPacketsToClient:c.udpPacketsIn.Load(),UDPBytesToDestination:c.udpBytesOut.Load(),UDPBytesToClient:c.udpBytesIn.Load(),UDPDropped:c.udpDrops.Load(),UDPSessions:c.udpSessions.Load(),UDPActiveSessions:c.udpActive.Load(),UDPPeakSessions:c.udpPeak.Load(),
 	}
 }
 

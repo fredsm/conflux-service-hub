@@ -27,6 +27,7 @@ type Store struct {
 	httpsFiles atomic.Bool
  workerExecution atomic.Bool
  tcpDeployment atomic.Pointer[tcpDeployment]
+ udpDeployment atomic.Pointer[udpDeployment]
 	sftpFiles atomic.Bool
  davFiles atomic.Bool
 }

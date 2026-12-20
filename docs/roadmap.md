@@ -128,4 +128,6 @@ Stage 10V–10X: [typed Software Management console, separately signed native co
 Stage 11A–11C: [Network service configuration foundation](stage-11-foundation.md) on schema **18**. Typed TCP/UDP/Forward Proxy drafts, network endpoints, destination policies and protocol-aware listener metadata are configuration-only. No new service sockets, DNS resolution, destinations or execution are enabled; existing services retain their current behavior. 11D–11F introduces TCP execution.
 
 
-Stage 11D–11F: [Embedded TCP Proxy](stage-11-tcp.md) on schema 18. Deployment-approved TCP listeners, exact-revision destination transport, bounded bidirectional forwarding, TLS modes and source/mTLS admission are executable. UDP Relay and HTTP Forward Proxy remain unavailable.
+Stage 11D–11F: [Embedded TCP Proxy](stage-11-tcp.md) on schema 18. Deployment-approved TCP listeners, exact-revision destination transport, bounded bidirectional forwarding, TLS modes and source/mTLS admission are executable. UDP Relay and HTTP Forward Proxy remained unavailable at that checkpoint.
+
+Stage 11G–11I: [Embedded UDP Relay](stage-11-udp.md) on schema 18. Independently approved UDP listeners, scoped connected upstream transport, bounded per-source sessions, packet/byte/rate limits and generation-aware retirement. Forward Proxy remains unavailable.

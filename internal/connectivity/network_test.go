@@ -40,7 +40,7 @@ func TestNetworkMetadataAndSocketNamespaces(t *testing.T) {
 		t.Fatal("protected bind approved")
 	}
 	udp.Listener.Enabled = true
- if udp.Validate()==nil{t.Fatal("UDP listener enabled")}
+ if udp.Validate()!=nil{t.Fatal("UDP enabled metadata rejected")}
  tcp.Listener.Enabled = true
  if tcp.Validate()!=nil{t.Fatal("TCP enabled metadata rejected")}
 	tcp.Listener.Enabled = false

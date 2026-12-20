@@ -29,6 +29,22 @@ func AdmittedStream(ctx context.Context,lease NetworkLease)(StreamAdmission,bool
  return a,ok&&a.Lease==lease&&lease.Revision!=0&&a.Dial!=nil&&a.Check!=nil
 }
 
+type datagramAdmissionKey struct{}
+type DatagramAdmission struct{
+ Lease NetworkLease
+ Source netip.AddrPort
+ Dial func(context.Context)(net.Conn,error)
+ Check func(context.Context)error
+ Reply func([]byte)error
+ Reserve func()(func(),bool)
+ Report func(string,uint64)
+}
+func WithDatagramAdmission(ctx context.Context,a DatagramAdmission)context.Context{return context.WithValue(ctx,datagramAdmissionKey{},a)}
+func AdmittedDatagram(ctx context.Context,lease NetworkLease,source netip.AddrPort)(DatagramAdmission,bool){
+ a,ok:=ctx.Value(datagramAdmissionKey{}).(DatagramAdmission)
+ return a,ok&&a.Lease==lease&&a.Source==source&&lease.Revision!=0&&a.Dial!=nil&&a.Check!=nil&&a.Reply!=nil&&a.Reserve!=nil&&a.Report!=nil
+}
+
 // StreamDispatcher and DatagramDispatcher define optional execution
 // boundaries without changing ServiceExecutor or enabling any adapter.
 // The stream caller owns the connection and cancels context on retirement.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+ "net/netip"
 	"path/filepath"
 	"testing"
 	"time"
@@ -96,4 +97,21 @@ func TestSchema18MigrationAndNetworkDraftFence(t *testing.T) {
 	if read, e := s.ManagedDraft(ctx, d.ID); e != nil || read.Token != draft.Token {
 		t.Fatal(read, e)
 	}
+}
+
+func TestUDPDeploymentGate(t *testing.T){
+ ctx:=context.Background()
+ s,e:=Open(ctx,filepath.Join(t.TempDir(),"db"));if e!=nil{t.Fatal(e)};defer s.Close()
+ now:=time.Now()
+ if e=s.BootstrapAdmin(ctx,"admin-id","admin","hash");e!=nil{t.Fatal(e)}
+ admin,e:=s.CredentialByName(ctx,"admin");if e!=nil{t.Fatal(e)}
+ a:=SessionActor{UserID:admin.UserID,TokenHash:[]byte("udp-deployment")}
+ if _,e=s.CompleteLogin(ctx,admin,"udp-deployment",a.TokenHash,now);e!=nil{t.Fatal(e)}
+ l:=connectivity.Definition{ID:"udp-edge",Name:"UDP Edge",Kind:connectivity.ListenerKind,Configuration:connectivity.Configuration{Listener:&connectivity.Listener{Address:"127.0.0.1:19999",Protocol:"udp",Enabled:true,Network:&connectivity.NetworkListener{FluxID:"udp",SourceCIDRs:[]string{"127.0.0.1/32"}}}}}
+ if _,e=s.PutConnectivity(ctx,a,l,0,now);!errors.Is(e,connectivity.ErrInvalid){t.Fatal("unapproved enabled listener",e)}
+ protected:=[]netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:8443"),netip.MustParseAddrPort("127.0.0.1:8444")}
+ if e=s.EnableUDPProxy(ctx,[]netip.AddrPort{protected[0]},protected);!errors.Is(e,connectivity.ErrInvalid){t.Fatal("approved management bind",e)}
+ if e=s.EnableUDPProxy(ctx,[]netip.AddrPort{netip.MustParseAddrPort(l.Listener.Address)},protected);e!=nil{t.Fatal(e)}
+ if !s.UDPListenerApproved(*l.Listener)||s.TCPListenerApproved(*l.Listener){t.Fatal("protocol gates not independent")}
+ if _,e=s.PutConnectivity(ctx,a,l,0,now);e!=nil{t.Fatal(e)}
 }

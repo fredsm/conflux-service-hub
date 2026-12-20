@@ -27,6 +27,7 @@ type ListenerPlan struct {
 	Generation string `json:"-"`
 	TLS *tls.Config `json:"-"`
  TCP *TCPPlan `json:"-"`
+ UDP *UDPPlan `json:"-"`
 	Code string
 }
 
@@ -83,6 +84,17 @@ func(v *Vault) ActiveListenerPlans(ctx context.Context,now time.Time)([]Listener
       _,e=t.tcpDialer(ctx,s,gate.protected)
       if e==nil&&d.Listener.CertificateProfileID!=""{p.TLS,e=t.inboundTLS(ctx,id)}
       if e==nil{p.Code="ready"}else{p.TLS=nil;p.TCP=nil}
+     }
+    }
+   }
+   if d.Listener.Protocol==connectivity.UDPProtocol&&v.s.UDPListenerApproved(*d.Listener){
+    p.Code="disabled"
+    if d.Listener.Enabled{
+     p.Code="network_unavailable"
+     s,e:=t.udpSnapshot(ctx,id)
+     if e==nil{
+      _,e=t.udpDialer(s,v.s.udpDeployment.Load().protected)
+      if e==nil{p.Generation=s.generation;p.UDP=&s.plan;p.Code="ready"}
      }
     }
    }
