@@ -23,6 +23,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/ingress"
 	"github.com/fredsm/conflux-service-hub/internal/management"
 	"github.com/fredsm/conflux-service-hub/internal/schema"
+ "github.com/fredsm/conflux-service-hub/internal/software"
 	"github.com/fredsm/conflux-service-hub/internal/startup"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
@@ -79,7 +80,8 @@ func run() (resultErr error) {
 	key := flag.String("tls-key", os.Getenv("CONFLUX_TLS_KEY"), "management TLS private key")
 	database := flag.String("database", startup.Env(startup.DatabaseEnv, "data/conflux.db"), "local SQLite database path")
 	sftpBinds := flag.String("sftp-binds", os.Getenv("CONFLUX_SFTP_BINDS"), "comma-separated exact deployment-approved SFTP IP:port addresses (default none)")
-	softwareAcquisition := flag.Bool("enable-software-acquisition",os.Getenv("CONFLUX_ENABLE_SOFTWARE_ACQUISITION")=="true","enable protected software acquisition (default false)")
+	softwareDeployment := flag.Bool("enable-software-deployment",os.Getenv("CONFLUX_ENABLE_SOFTWARE_DEPLOYMENT")=="true","enable external deployment planning (default false)")
+ softwareAcquisition := flag.Bool("enable-software-acquisition",os.Getenv("CONFLUX_ENABLE_SOFTWARE_ACQUISITION")=="true","enable protected software acquisition (default false)")
 	fileServices := flag.Bool("enable-file-services", os.Getenv("CONFLUX_ENABLE_FILE_SERVICES") == "true", "enable HTTPS File Service, WebDAV and approved SFTP runtimes (default false)")
 	writableRoots := flag.String("writable-storage-roots", os.Getenv("CONFLUX_WRITABLE_STORAGE_ROOTS"), "comma-separated explicitly writable subset of storage roots")
 	storageRoots := flag.String("storage-roots", os.Getenv("CONFLUX_STORAGE_ROOTS"), "comma-separated exact operator-approved CDN storage roots (default: none)")
@@ -195,6 +197,7 @@ func run() (resultErr error) {
 	}
 	startup, cancelStartup := context.WithTimeout(context.Background(), 15*time.Second)
 	var approved, excluded, writable []string
+ if *softwareDeployment {if !*softwareAcquisition {cancelStartup();return errors.New("software deployment planning requires software acquisition")};if _,e:=software.CheckDeploymentHost();e!=nil{cancelStartup();return fmt.Errorf("software targets invalid: %w",e)};excluded=append(excluded,software.InstallRoot,software.TargetConfigDir)}
 	if *storageRoots != "" {
 		for _, root := range strings.Split(*storageRoots, ",") {
 			approved = append(approved, strings.TrimSpace(root))
@@ -271,6 +274,7 @@ func run() (resultErr error) {
 	human.AttachStorageCheck(app.CheckStorage)
 	human.AttachFileTransfers(app.Transfers)
  human.AttachSoftwareAcquisition(app.SoftwareAcquisition)
+ if *softwareDeployment {call,cancel:=context.WithTimeout(context.Background(),10*time.Second);err=app.Store.EnableSoftwareDeployment(call);cancel();if err!=nil{return err};human.EnableSoftwareDeployment()}
 	managementServer := server(ingress.Wrap(management.HandlerWithHumanSecurity(version, app.Health, app.Library.Catalog, app.Orchestrator.List, human, app.Orchestrator.Events)))
 	probeServer := server(management.ProbeHandler(version, app.Health))
 	if *cert != "" {

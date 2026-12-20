@@ -41,7 +41,7 @@ func migrateSoftware(ctx context.Context, tx *sql.Tx) error {
 	for _, role := range security.Roles() {
 		for _, p := range role.Permissions {
 			switch p {
-			case security.SoftwareRead, security.SoftwareRegistryWrite, security.SoftwareTrustWrite, security.SoftwareAcquire, security.SoftwarePublish:
+			case security.SoftwareRead, security.SoftwareRegistryWrite, security.SoftwareTrustWrite, security.SoftwareAcquire, security.SoftwarePublish, security.SoftwareDeploy:
 			default:
 				continue
 			}

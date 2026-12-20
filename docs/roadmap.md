@@ -115,3 +115,5 @@ Stage 10D–10F: [release providers and discovery](stage-10-discovery.md), uncha
 Stage 10G–10I: [protected acquisition and verification](stage-10-acquisition.md), unchanged schema 17. Opt-in Linux repository, bounded asynchronous downloads, sequential manual import, scoped digest/Ed25519 evidence and fail-closed recovery. 10J–10L adds private artifact distribution and retention.
 
 Stage 10J–10L: [private publication, authorized HTTP artifact delivery and reference-aware retention](stage-10-distribution.md), unchanged schema 17. Dedicated machine-scoped HTTPS route; no generic CDN exposure, external installation or automatic pruning. 10M–10O adds deployment targets and installation adapters.
+
+Stage 10M–10O: [host-provisioned targets, pinned deployment revisions and offline inactive ELF staging adapter](stage-10-deployment.md), unchanged schema 17. Core never invokes the installer; manual isolated host account execution only. 10P–10R adds lifecycle, health and rollback.

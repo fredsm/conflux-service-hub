@@ -114,6 +114,7 @@ func (h *HumanAuth) registerSoftware(mux *http.ServeMux, protect protectFunc) {
 	h.registerSoftwareDiscovery(mux, protect, root+"/definitions/{id}")
  h.registerSoftwareAcquisition(mux,protect,root+"/acquisitions")
  h.registerSoftwareDistribution(mux,protect,root)
+ h.registerSoftwareDeployment(mux,protect,root)
 	mux.HandleFunc("PUT "+root+"/registries/{id}/credential-grant", protect(security.SoftwareTrustWrite, func(w http.ResponseWriter, r *http.Request) {
 		if !csrf(w, r) {
 			return
