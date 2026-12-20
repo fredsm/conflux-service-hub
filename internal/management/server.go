@@ -149,7 +149,10 @@ func middleware(mux *http.ServeMux) http.Handler {
 		if _,err:=rand.Read(id[:]);err!=nil {writeError(w,r,503,"request_unavailable");return}
 		w.Header().Set("X-Request-ID",hex.EncodeToString(id[:]))
 		r.Body=http.MaxBytesReader(w,r.Body,1<<20)
-		ctx,cancel:=context.WithTimeout(r.Context(),10*time.Second)
+		_,route:=mux.Handler(r)
+  timeout:=10*time.Second
+  if route=="GET /management/v1/software/distribution/{id}" {timeout=4*time.Minute}
+  ctx,cancel:=context.WithTimeout(r.Context(),timeout)
 		defer cancel()
 		r=r.WithContext(ctx)
 		_,pattern:=mux.Handler(r)

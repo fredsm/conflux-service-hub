@@ -5,6 +5,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"io"
 	"path/filepath"
 	"testing"
 	"time"
@@ -89,6 +90,57 @@ func TestManualAcquisitionAndRecovery(t *testing.T) {
 	if e = s.db.QueryRow("SELECT outcome FROM software_verifications WHERE id=?", job.ID).Scan(&outcome); e != nil || outcome != software.OutcomeIntegrity {
 		t.Fatal(outcome, e)
 	}
+	p := software.Publication{ID: "app-release", Revision: 1, SoftwareID: d.ID, SoftwareRevision: 1, ReleaseID: release.Selected, AssetID: "app", VerificationID: job.ID, Digest: digest, Enabled: true}
+	badPub := p
+	badPub.VerificationID = digest
+	if _, e = m.PutPublication(ctx, a, badPub, 0); e == nil {
+		t.Fatal("unrelated verification accepted")
+	}
+	if _, e = m.PutPublication(ctx, a, p, 0); e != nil {
+		t.Fatal(e)
+	}
+	download, e := m.OpenDownload(ctx, p.ID, func() error { return nil })
+	if e != nil {
+		t.Fatal(e)
+	}
+	got, e := io.ReadAll(download)
+	if e != nil || !bytes.Equal(got, data) {
+		download.Close()
+		t.Fatal(string(got), e)
+	}
+	if e = m.DetachArtifact(ctx, a, p.ReleaseID, p.AssetID, digest); e == nil {
+		download.Close()
+		t.Fatal("published artifact detached")
+	}
+	p.Enabled = false
+	p.Revision++
+	if _, e = m.PutPublication(ctx, a, p, 1); e != nil {
+		download.Close()
+		t.Fatal(e)
+	}
+	if e = download.Guard(); e == nil {
+		download.Close()
+		t.Fatal("active reader ignored disable")
+	}
+	download.Close()
+	if unexpected, err := m.OpenDownload(ctx, p.ID, func() error { return nil }); err == nil {
+		unexpected.Close()
+		t.Fatal("disabled publication served")
+	}
+	if e = m.DetachArtifact(ctx, a, p.ReleaseID, p.AssetID, digest); e == nil {
+		t.Fatal("disabled publication did not pin")
+	}
+	if e = m.RetirePublication(ctx, a, p.ID, p.Revision); e != nil {
+		t.Fatal(e)
+	}
+	p.Revision = 1
+	p.Enabled = true
+	if _, e = m.PutPublication(ctx, a, p, 0); e == nil {
+		t.Fatal("retired ID reused")
+	}
+	if e = m.DetachArtifact(ctx, a, p.ReleaseID, p.AssetID, digest); e != nil {
+		t.Fatal(e)
+	}
 	// New observation with the same approved digest but another asset ID;
 	// a completed mismatching body is quarantined, never linked.
 	c.SourceID = "changed"
@@ -111,6 +163,21 @@ func TestManualAcquisitionAndRecovery(t *testing.T) {
 	var count int
 	if e = s.db.QueryRow("SELECT count(*) FROM software_release_artifacts WHERE release_id=? AND digest IS NULL", rel.Selected).Scan(&count); e != nil || count != 1 {
 		t.Fatal(count, e)
+	}
+	// Both detached and quarantined blobs are eligible after their minimum age.
+	if _, e = s.db.ExecContext(ctx, "UPDATE software_artifacts SET created_at=?", now.Add(-8*24*time.Hour).Unix()); e != nil {
+		t.Fatal(e)
+	}
+	policy, candidates, e := s.RetentionPreview(ctx, now)
+	if e != nil || len(candidates) != 2 {
+		t.Fatal(policy, candidates, e)
+	}
+	if e = m.PruneArtifacts(ctx, a, policy.Revision, []string{digest}); e != nil {
+		t.Fatal(e)
+	}
+	if unexpected, err := m.repo.OpenObject(ctx, digest, n); err == nil {
+		unexpected.Close()
+		t.Fatal("pruned bytes remain")
 	}
 	c.SourceID = "interrupted"
 	c.Assets[0].ID = "third"

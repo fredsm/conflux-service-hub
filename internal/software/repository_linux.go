@@ -195,3 +195,30 @@ func (r *Repository) Recover(referenced map[string]int64) error {
 	}
 	return nil
 }
+
+// OpenObject verifies the immutable object's exact bytes before exposing a descriptor.
+func (r *Repository) OpenObject(ctx context.Context, digest string, size int64) (*os.File, error) {
+	if !ValidDigest(digest) || size < 1 || size > MaxAcquisitionBytes {
+		return nil, ErrInvalid
+	}
+	f, e := r.file(digest, false)
+	if e != nil {
+		return nil, e
+	}
+	got, n, e := ArtifactDigest(ContextReader{Context: ctx, Reader: f}, size)
+	if e != nil || got != digest || n != size {
+		f.Close()
+		return nil, ErrInvalid
+	}
+	if _, e = f.Seek(0, io.SeekStart); e != nil {
+		f.Close()
+		return nil, e
+	}
+	return f, nil
+}
+func (r *Repository) RemoveObject(digest string) error {
+	if !ValidDigest(digest) {
+		return ErrInvalid
+	}
+	return r.remove(digest)
+}

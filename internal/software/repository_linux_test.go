@@ -61,3 +61,49 @@ func TestRepositoryPublishRecover(t *testing.T) {
 		t.Fatal("unsafe entry accepted")
 	}
 }
+
+func TestRepositoryDownloadVerifiesBytes(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "objects")
+	r, e := OpenRepository(root)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer r.Close()
+	data := []byte("original")
+	digest, size, e := ArtifactDigest(bytes.NewReader(data), 100)
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := strings.Repeat("d", 64)
+	f, e := r.Stage(id, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = f.Write(data); e != nil {
+		f.Close()
+		t.Fatal(e)
+	}
+	f.Close()
+	if e = r.Promote(ctx, id, digest, size); e != nil {
+		t.Fatal(e)
+	}
+	obj, e := r.OpenObject(ctx, digest, size)
+	if e != nil {
+		t.Fatal(e)
+	}
+	obj.Close()
+	if e = os.WriteFile(filepath.Join(root, digest), []byte("modified"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if obj, e = r.OpenObject(ctx, digest, size); e == nil {
+		obj.Close()
+		t.Fatal("same-size corruption accepted")
+	}
+	if e = r.RemoveObject(digest); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = os.Stat(filepath.Join(root, digest)); !os.IsNotExist(e) {
+		t.Fatal("object still present")
+	}
+}

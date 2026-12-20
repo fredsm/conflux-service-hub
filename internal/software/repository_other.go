@@ -16,3 +16,8 @@ func (*Repository) RemoveStage(string) error                             { retur
 func (*Repository) Reserve(int64) error                                  { return ErrProvider }
 func (*Repository) Promote(context.Context, string, string, int64) error { return ErrProvider }
 func (*Repository) Recover(map[string]int64) error                       { return ErrProvider }
+
+func (*Repository) OpenObject(context.Context, string, int64) (*os.File, error) {
+	return nil, ErrProvider
+}
+func (*Repository) RemoveObject(string) error { return ErrProvider }

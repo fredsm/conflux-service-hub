@@ -36,3 +36,10 @@ func TestMachineTokenIsolationAndLimit(t *testing.T){
 	if l.Allow(now,"peer"){t.Fatal("peer limit bypass")}
 	if !l.Allow(now.Add(time.Minute),"peer"){t.Fatal("limit did not reset")}
 }
+
+func TestPublicationScope(t *testing.T){
+ scope:=Scope{Resource:"software-publication:release-one",Action:"read"}
+ if !scope.Valid()|| (Scope{Resource:"software-publication:*",Action:"read"}).Valid()||(Scope{Resource:scope.Resource,Action:"write"}).Valid(){t.Fatal("publication scope validation")}
+ policies:=[]PolicyDefinition{{Name:"download",Rules:[]Rule{{Effect:"allow",Scope:scope,Methods:[]string{"GET","HEAD"}}}}}
+ if !Evaluate(policies,AccessRequest{Scope:scope,Method:"HEAD"}).Allowed||Evaluate(policies,AccessRequest{Scope:Scope{Resource:"software-publication:release-two",Action:"read"},Method:"GET"}).Allowed{t.Fatal("publication scope isolation")}
+}

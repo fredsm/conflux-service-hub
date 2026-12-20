@@ -22,6 +22,7 @@ type AcquisitionManager struct {
 	cancel        context.CancelFunc
 	wg            sync.WaitGroup
 	closed, dirty bool
+	readers       int
 }
 
 func OpenAcquisitionManager(ctx context.Context, s *Store, v *Vault, root string) (*AcquisitionManager, error) {
@@ -38,7 +39,7 @@ func OpenAcquisitionManager(ctx context.Context, s *Store, v *Vault, root string
 	}
 	// Schema 17 already exists on installed systems. Enable the reserved action
 	// only for the explicit administrator role when the runtime is opted in.
-	if _, e = s.db.ExecContext(ctx, "INSERT INTO permissions(role_id,permission) VALUES('administrator','management.software.release.acquire') ON CONFLICT DO NOTHING"); e != nil {
+	if _, e = s.db.ExecContext(ctx, "INSERT INTO permissions(role_id,permission) VALUES('administrator','management.software.release.acquire'),('administrator','management.software.artifact.publish') ON CONFLICT DO NOTHING"); e != nil {
 		repo.Close()
 		return nil, e
 	}
