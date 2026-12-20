@@ -2,7 +2,8 @@
 # Disposable Linux CI host only; installs inert helper binaries, no enabled units.
 set -euo pipefail
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+ci_root=
+trap 'if [[ -n "$ci_root" && "$ci_root" == /var/lib/conflux-software-tools-ci.* ]]; then sudo rm -rf -- "$ci_root"; fi; rm -rf "$work"' EXIT
 version=v0.0.0-stage10-test
 bash deployments/package-release.sh "$version" "$(git rev-parse HEAD)" "$work"
 openssl genpkey -algorithm ED25519 -out "$work/private.pem"
@@ -26,14 +27,44 @@ if python3 deployments/install-software-tools.py --bundle "$work" --public-key "
   echo "Wrong signature key accepted"; exit 1
 fi
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  # Hosted runners may have a group-writable /opt. Do not relax the
+  # production installer's ancestor checks or change shared runner permissions.
+  ci_root=$(sudo mktemp -d /var/lib/conflux-software-tools-ci.XXXXXXXX)
+  sudo chmod 0755 "$ci_root"
+  install_fixture() {
+    sudo python3 - "$ci_root/software-tools" "$work" <<'PY'
+import importlib.util
+import pathlib
+import sys
+
+# Override the install root only inside this isolated test process. The
+# production CLI still has a fixed /opt root and checks every ancestor.
+sys.dont_write_bytecode = True
+root, bundle = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("companion_installer", "deployments/install-software-tools.py")
+installer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(installer)
+installer.ROOT = pathlib.Path(root)
+sys.argv = ["install-software-tools.py", "--bundle", bundle, "--public-key", bundle + "/public.pem"]
+installer.main()
+PY
+  }
+  # An insecure ancestor must fail closed, including on CI.
+  sudo chmod 0775 "$ci_root"
+  if install_fixture; then
+    echo "Writable installation ancestor accepted"; exit 1
+  fi
+  test ! -e "$ci_root/software-tools"
+  sudo chmod 0755 "$ci_root"
+  install_fixture
+  install_fixture
+  installed="$ci_root/software-tools/current"
+  test "$(readlink "$installed")" = "releases/$version"
+  test "$(stat -c '%u:%a' "$installed/conflux-install-agent")" = "0:755"
+  test "$(stat -c '%u:%a' "$installed/conflux-app-lifecycle")" = "0:755"
+  if sudo "$installed/conflux-install-agent" --target unprovisioned --plan /dev/null; then exit 1; fi
+  if "$installed/conflux-app-lifecycle" --target unprovisioned --online; then exit 1; fi
+  if sudo "$installed/conflux-app-lifecycle" --target unprovisioned --online; then exit 1; fi
   test ! -e /opt/conflux-software-tools
-  sudo python3 deployments/install-software-tools.py --bundle "$work" --public-key "$work/public.pem"
-  sudo python3 deployments/install-software-tools.py --bundle "$work" --public-key "$work/public.pem"
-  test "$(readlink /opt/conflux-software-tools/current)" = "releases/$version"
-  test "$(stat -c '%u:%a' /opt/conflux-software-tools/current/conflux-install-agent)" = "0:755"
-  test "$(stat -c '%u:%a' /opt/conflux-software-tools/current/conflux-app-lifecycle)" = "0:755"
-  if sudo /opt/conflux-software-tools/current/conflux-install-agent --target unprovisioned --plan /dev/null; then exit 1; fi
-  if /opt/conflux-software-tools/current/conflux-app-lifecycle --target unprovisioned --online; then exit 1; fi
-  if sudo /opt/conflux-software-tools/current/conflux-app-lifecycle --target unprovisioned --online; then exit 1; fi
   test ! -e /etc/systemd/system/conflux-software-agent@.timer
 fi
