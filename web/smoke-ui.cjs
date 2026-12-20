@@ -17,7 +17,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    ["private-trust",{revision:1,definition:{id:"private-trust",name:"Private trust",kind:"trust",trust:{mode:"custom",authorities:[{ref:"vault://ca",version:1}]}}}],
    ["edge-cert",{revision:1,definition:{id:"edge-cert",name:"Edge certificate",kind:"certificate-profile",certificate:{material:{ref:"vault://pair",version:1},trust_profile_id:"private-trust",usage:"server",names:["maps.home"]}}}]
   ]);
-  let workerGroup=null,workerDraft=null;const workerHistory=new Map();
+  let softwareRegistry=null;let workerGroup=null,workerDraft=null;const workerHistory=new Map();
   let updateChecks=0,updateJob={},pipelineDraft=null,pipelinePublished=null;
   const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:true},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true},{id:"file-service",name:"HTTPS File Service",available:true},{id:"sftp",name:"SFTP",available:true},{id:"webdav",name:"WebDAV",available:true},{id:"direct-handler",name:"Direct Handler",available:true}];
   const session={id:"mock-session",expires_at:Math.floor(Date.now()/1000)+3600};
@@ -45,6 +45,14 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/pipelines/smoke-hash/revisions/1/consumers")return respond({items:[],possibly_truncated:false});
    if(p==="/fluxes")return respond([httpActive,cdnActive].filter(Boolean));
    if(p==="/events")return respond([]);
+   if(p==="/software/registries")return respond({items:softwareRegistry?[softwareRegistry]:[]});
+   if(p==="/software/registries/manual"&&method==="PUT"){assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.expected_revision,0);assert.deepEqual(b.definition,{id:"manual",name:"Manual registry",provider:"manual",enabled:true});softwareRegistry={revision:1,definition:b.definition};return respond(softwareRegistry)}
+   if(p==="/software/definitions")return respond({items:[]});
+   if(p==="/software/acquisitions")return respond({items:[],acquisition_available:false});
+   if(p==="/software/targets")return respond({items:[],planning_available:false});
+   if(p==="/software/deployments")return respond({items:[]});
+   if(p==="/software/publications")return respond({items:[],distribution_available:false});
+   if(p==="/software/diagnostics")return respond({inventory:{},repository:{},target_catalog:"disabled",observations_live:false});
    if(p==="/worker-groups")return respond({items:workerGroup?[workerGroup]:[],next_cursor:"",execution_available:false});
    if(p==="/worker-diagnostics")return respond({sampled_at:new Date().toISOString(),supervisor_configured:false,execution_available:false,reconcile_busy:false,reconcile_attempts:0,reconcile_errors:0,max_processes:64,resource_limits_enforced:false,workers:[],retries:[],dispatch:{attempts:0,active:0,completed:0,failed:0,aborted:0}});
    if(p==="/worker-groups/api"&&method==="PUT"){assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.expected_revision,workerGroup?.revision||0);assert.equal(b.definition.id,"api");assert.equal(b.definition.memory_bytes,0);workerGroup={definition:b.definition,revision:b.expected_revision+1};workerHistory.set(workerGroup.revision,workerGroup);return respond(workerGroup)}
@@ -403,6 +411,20 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"Save",exact:true}).click();
   await workerRow.getByText(/Shared · api @r2/).waitFor();
   await page.getByRole("button",{name:"Overview",exact:true}).click();
+  // Stage 10: typed registry creation, disabled runtime and diagnostics.
+  await page.getByRole("button",{name:"Software management",exact:true}).click();
+  await page.getByRole("button",{name:"New registry",exact:true}).click();
+  await page.getByLabel("ID",{exact:true}).fill("manual");
+  await page.getByLabel("Name",{exact:true}).fill("Manual registry");
+  await page.getByLabel("Enabled",{exact:true}).check();
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByText("Manual registry · manual",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Deployments",exact:true}).click();
+  await page.getByText("Planning unavailable or disabled.",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"New deployment",exact:true}).count(),0);
+  await page.getByRole("button",{name:"Diagnostics",exact:true}).click();
+  await page.getByText("Last reported, not live",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Overview",exact:true}).click();
   if(process.env.UI_SCREENSHOT)await page.screenshot({path:process.env.UI_SCREENSHOT});
   await page.getByRole("button",{name:"Sign out",exact:true}).click();
   await page.getByRole("heading",{name:"Sign in",exact:true}).waitFor();
@@ -454,6 +476,9 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"Pipelines",exact:true}).click();
   await page.getByRole("cell",{name:"Smoke hash · smoke-hash",exact:true}).waitFor();
   assert.equal(await page.getByRole("button",{name:"New pipeline",exact:true}).count(),0);
+  await page.getByRole("button",{name:"Software management",exact:true}).click();
+  await page.getByText("Manual registry · manual",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"New registry",exact:true}).count(),0);
   assert.deepEqual(errors,[]);
   console.log("Management React browser smoke passed.");
  } finally {await browser.close()}

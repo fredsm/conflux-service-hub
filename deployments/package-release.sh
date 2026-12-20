@@ -19,6 +19,12 @@ for arch in amd64 arm64; do
   cp deployments/install.sh deployments/conflux.env "$work/$arch/deployments/"
   cp deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service "$work/$arch/deployments/systemd/"
   tar -C "$work/$arch" -czf "$out/conflux-$version-linux-$arch.tar.gz" conflux conflux-updater deployments
+  mkdir -p "$work/$arch/software-tools"
+  for tool in conflux-install-agent conflux-app-lifecycle; do
+    CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$work/$arch/software-tools/$tool" "./cmd/$tool"
+  done
+  cp deployments/systemd/conflux-software-agent@.{service,timer} "$work/$arch/software-tools/"
+  tar -C "$work/$arch/software-tools" -czf "$out/conflux-software-tools-$version-linux-$arch.tar.gz" conflux-install-agent conflux-app-lifecycle conflux-software-agent@.service conflux-software-agent@.timer
 done
 schema=$(go run ./cmd/conflux -schema-version)
 python3 - "$out" "$version" "$commit" "$date" "$schema" "$channel" <<'PY'
@@ -26,9 +32,13 @@ import hashlib, json, pathlib, sys
 out, version, commit, date, schema, channel = sys.argv[1:]
 root = pathlib.Path(out)
 assets = []
+software_tools = []
 for arch in ("amd64", "arm64"):
     name = f"conflux-{version}-linux-{arch}.tar.gz"
     data = (root / name).read_bytes()
     assets.append(dict(name=name, os="linux", arch=arch, size=len(data), sha256=hashlib.sha256(data).hexdigest()))
-(root / "manifest.json").write_text(json.dumps(dict(format=1, version=version, channel=channel, commit=commit, build_date=date, database_schema=int(schema), assets=assets), indent=2) + "\n")
+    name = f"conflux-software-tools-{version}-linux-{arch}.tar.gz"
+    data = (root / name).read_bytes()
+    software_tools.append(dict(name=name, os="linux", arch=arch, size=len(data), sha256=hashlib.sha256(data).hexdigest()))
+(root / "manifest.json").write_text(json.dumps(dict(format=1, version=version, channel=channel, commit=commit, build_date=date, database_schema=int(schema), assets=assets, software_tools=software_tools), indent=2) + "\n")
 PY

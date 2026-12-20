@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll approved CONFLUX software operations (%i)
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=1min
+RandomizedDelaySec=15s
+Unit=conflux-software-agent@%i.service
+
+[Install]
+WantedBy=timers.target

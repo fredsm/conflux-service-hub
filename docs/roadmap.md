@@ -121,3 +121,5 @@ Stage 10M–10O: [host-provisioned targets, pinned deployment revisions and offl
 Stage 10P–10R: [durable external lifecycle requests, host-only activation and signed health/rollback receipts](stage-10-lifecycle.md), unchanged schema 17. Manual offline handoff, no Core root or systemd access; native lifecycle acceptance remains required. 10S–10U adds automation, security and observability.
 
 Stage 10S–10U: [target-scoped approved-operation automation, live admission and software diagnostics](stage-10-automation.md), unchanged schema 17. Opt-in host pull remains separate from Core privileges, inactive artifact staging and self-updates. 10V–10X completes typed console, native integration and acceptance.
+
+Stage 10V–10X: [typed Software Management console, separately signed native companion provisioning and acceptance](stage-10-console.md) on schema 17. Implementation concludes Stage 10 pending both CI workflows and real LXC acceptance. Core self-updates and external software activation remain separate; acquisition/planning and target timers are opt-in. Stage 11 follows.

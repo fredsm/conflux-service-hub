@@ -122,3 +122,7 @@ Stage 10A–10C: [software registry metadata, schema 17, scoped authorization an
 Stage 10D–10F: [bounded release discovery and immutable release observations](docs/stage-10-discovery.md). GitHub, generic manifest, explicit HTTPS and manual metadata are supported on schema 17; no artifact acquisition or application execution.
 
 Stage 10G–10I: [secure artifact acquisition, durable jobs and verification](docs/stage-10-acquisition.md), on schema 17. Linux acquisition is explicit opt-in; no distribution or external execution is enabled.
+
+Stage 10J–10L: [private artifact distribution and retention](docs/stage-10-distribution.md). Stage 10M–10O: [host deployment plans and inactive ELF staging](docs/stage-10-deployment.md). Stage 10P–10R: [external lifecycle and signed rollback receipts](docs/stage-10-lifecycle.md). Stage 10S–10U: [host-pinned automation and diagnostics](docs/stage-10-automation.md).
+
+Stage 10V–10X: [Software Management console, signed companion tools and native acceptance](docs/stage-10-console.md). Schema **17** unchanged. External software lifecycle is separate from the independent CONFLUX Update Manager; native host provisioning, acquisition/planning and timer activation are explicitly opt-in. Both CI workflows and actual LXC validation are separate gates.

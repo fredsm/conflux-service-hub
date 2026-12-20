@@ -33,7 +33,13 @@ bundle() {
 import sys,json,hashlib,pathlib
 d,v,a,schema=sys.argv[1:]
 p=pathlib.Path(d)/f"conflux-{v}-linux-{a}.tar.gz"
-(pathlib.Path(d)/"manifest.json").write_text(json.dumps(dict(format=1,version=v,database_schema=int(schema),assets=[dict(name=p.name,os="linux",arch=a,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())])))
+manifest=dict(format=1,version=v,database_schema=int(schema),assets=[dict(name=p.name,os="linux",arch=a,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())])
+if v == "v0.2.0":
+    # A signed companion catalog must not affect the Core install transaction.
+    companion=pathlib.Path(d)/f"conflux-software-tools-{v}-linux-{a}.tar.gz"
+    companion.write_bytes(b"companion fixture; never extracted by updater")
+    manifest["software_tools"]=[dict(name=companion.name,os="linux",arch=a,size=companion.stat().st_size,sha256=hashlib.sha256(companion.read_bytes()).hexdigest())]
+(pathlib.Path(d)/"manifest.json").write_text(json.dumps(manifest))
 PY
     openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$dir/manifest.json" -out "$dir/manifest.sig"
 }
@@ -115,6 +121,15 @@ curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1
 curl --fail --silent --cacert "$cert" "$base/ui/react.js" >/dev/null
 session=$(curl --fail --silent --cacert "$cert" -c "$jar" -H 'Content-Type: application/json' -d '{"username":"admin","password":"native-test password"}' "$base/management/v1/auth/login")
 csrf=$(printf '%s' "$session" | python3 -c 'import json,sys;print(json.load(sys.stdin)["csrf_token"])')
+# Stage 10: signed Core upgrade leaves external software completely opt-in.
+test ! -e /opt/conflux-software-tools
+test ! -e /etc/systemd/system/conflux-software-agent@.timer
+curl --fail --silent --cacert "$cert" "$base/ui/software.js" -o "$work/software-ui.js"
+grep -q "SoftwareManagement" "$work/software-ui.js"
+test "$(curl --silent --cacert "$cert" -o /dev/null -w '%{http_code}' "$base/management/v1/software/registries")" = 401
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/software/targets" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["planning_available"] and not d["execution_available"] and d["items"]==[]'
+curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/software/acquisitions" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert not d["acquisition_available"]'
+
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"apiVersion":"conflux/v1alpha1","id":"native-draft","name":"Native draft","type":"cdn","runtime":"embedded","enabled":false},"base_revision":0,"expected_token":""}' "$base/management/v1/flux-drafts/native-draft" | grep '"token"'
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"id":"native-secret","type":"api-key","name":"Native secret","value":"native-test-value"}' "$base/management/v1/vault" | grep '"version":1'
 # Stage 7A-C: typed CDN resources and drafts remain configuration-only.

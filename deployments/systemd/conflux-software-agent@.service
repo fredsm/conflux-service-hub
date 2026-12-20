@@ -1,0 +1,13 @@
+[Unit]
+Description=CONFLUX approved external application operation (%i)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/opt/conflux-software-tools/current/conflux-app-lifecycle --target %i --online
+NoNewPrivileges=yes
+UMask=0077
+TimeoutStartSec=5min
