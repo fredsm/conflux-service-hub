@@ -120,3 +120,5 @@ Stage 9V–9X: [native process placement opt-in, coordinated shutdown/update and
 Stage 10A–10C: [software registry metadata, schema 17, scoped authorization and configuration contracts](docs/stage-10-foundation.md). No acquisition, publication, deployment or external execution is enabled; existing CONFLUX self-update control remains separate.
 
 Stage 10D–10F: [bounded release discovery and immutable release observations](docs/stage-10-discovery.md). GitHub, generic manifest, explicit HTTPS and manual metadata are supported on schema 17; no artifact acquisition or application execution.
+
+Stage 10G–10I: [secure artifact acquisition, durable jobs and verification](docs/stage-10-acquisition.md), on schema 17. Linux acquisition is explicit opt-in; no distribution or external execution is enabled.

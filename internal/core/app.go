@@ -38,6 +38,7 @@ type App struct {
 	Processing       *processing.Engine
 	CheckStorage     func(context.Context, string) (storage.Status, error)
 	Transfers        *transfer.Manager
+ SoftwareAcquisition *store.AcquisitionManager
 	Workers          *workeripc.Broker
 	workerMu         sync.Mutex
 	workerSupervisor *workerproc.Supervisor
@@ -458,5 +459,6 @@ func (a *App) Close() error {
 	if a.Transfers != nil {
 		result = errors.Join(result, a.Transfers.Close(ctx))
 	}
-	return errors.Join(result, a.Store.Close())
+	if a.SoftwareAcquisition!=nil{result=errors.Join(result,a.SoftwareAcquisition.Close())}
+ return errors.Join(result, a.Store.Close())
 }

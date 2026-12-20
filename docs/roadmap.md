@@ -111,3 +111,5 @@ Stage 9V–9X: [native process placement opt-in, coordinated updates and accepta
 Stage 10A–10C: [software registry foundation](stage-10-foundation.md) on schema 17. 10D–10F release providers and discovery; 10G–10I secure acquisition and verification; 10J–10L artifact repository/distribution; 10M–10O deployment targets/install adapters; 10P–10R lifecycle, health and rollback; 10S–10U automation, security and observability; 10V–10X typed console, deployment integration and acceptance. Metadata only at 10C; no external acquisition or execution.
 
 Stage 10D–10F: [release providers and discovery](stage-10-discovery.md), unchanged schema 17. Revision-scoped GitHub/manifest discovery and explicit HTTPS/manual metadata observations are available. 10G–10I adds secure artifact acquisition and verification; distribution and external deployment remain disabled.
+
+Stage 10G–10I: [protected acquisition and verification](stage-10-acquisition.md), unchanged schema 17. Opt-in Linux repository, bounded asynchronous downloads, sequential manual import, scoped digest/Ed25519 evidence and fail-closed recovery. 10J–10L adds private artifact distribution and retention.

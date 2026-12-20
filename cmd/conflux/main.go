@@ -79,6 +79,7 @@ func run() (resultErr error) {
 	key := flag.String("tls-key", os.Getenv("CONFLUX_TLS_KEY"), "management TLS private key")
 	database := flag.String("database", startup.Env(startup.DatabaseEnv, "data/conflux.db"), "local SQLite database path")
 	sftpBinds := flag.String("sftp-binds", os.Getenv("CONFLUX_SFTP_BINDS"), "comma-separated exact deployment-approved SFTP IP:port addresses (default none)")
+	softwareAcquisition := flag.Bool("enable-software-acquisition",os.Getenv("CONFLUX_ENABLE_SOFTWARE_ACQUISITION")=="true","enable protected software acquisition (default false)")
 	fileServices := flag.Bool("enable-file-services", os.Getenv("CONFLUX_ENABLE_FILE_SERVICES") == "true", "enable HTTPS File Service, WebDAV and approved SFTP runtimes (default false)")
 	writableRoots := flag.String("writable-storage-roots", os.Getenv("CONFLUX_WRITABLE_STORAGE_ROOTS"), "comma-separated explicitly writable subset of storage roots")
 	storageRoots := flag.String("storage-roots", os.Getenv("CONFLUX_STORAGE_ROOTS"), "comma-separated exact operator-approved CDN storage roots (default: none)")
@@ -240,6 +241,12 @@ func run() (resultErr error) {
 		return err
 	}
 	defer func() { resultErr = errors.Join(resultErr, app.Close()) }()
+ if *softwareAcquisition {
+  call,cancel:=context.WithTimeout(context.Background(),10*time.Second)
+  app.SoftwareAcquisition,err=store.OpenAcquisitionManager(call,app.Store,app.Vault,filepath.Join(filepath.Dir(*database),"software-artifacts"))
+  cancel()
+  if err!=nil{return fmt.Errorf("software acquisition activation failed: %w",err)}
+ }
 	if placement.workers {
 		call, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		_, err = app.OpenWorkerSupervisor(call, placement.socket)
@@ -263,6 +270,7 @@ func run() (resultErr error) {
 	human.AttachServicePlane(plane)
 	human.AttachStorageCheck(app.CheckStorage)
 	human.AttachFileTransfers(app.Transfers)
+ human.AttachSoftwareAcquisition(app.SoftwareAcquisition)
 	managementServer := server(ingress.Wrap(management.HandlerWithHumanSecurity(version, app.Health, app.Library.Catalog, app.Orchestrator.List, human, app.Orchestrator.Events)))
 	probeServer := server(management.ProbeHandler(version, app.Health))
 	if *cert != "" {

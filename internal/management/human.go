@@ -20,6 +20,7 @@ import (
 const sessionCookie="__Host-conflux-session"
 
 type HumanAuth struct {
+ softwareAcquisition *store.AcquisitionManager
 	plane *dataplane.Manager
  storageCheck func(context.Context,string)(storage.Status,error)
  transfers *transfer.Manager

@@ -17,7 +17,7 @@ const (
  SoftwareRead Permission = "management.software.read"
  SoftwareRegistryWrite Permission = "management.software.registry.write"
  SoftwareTrustWrite Permission = "management.software.trust.write"
- // Runtime permissions are reserved; no role receives them until the relevant phase.
+ // Runtime permissions are granted only as their respective operations become available.
  SoftwareAcquire Permission = "management.software.release.acquire"
  SoftwarePublish Permission = "management.software.artifact.publish"
  SoftwareDeploy Permission = "management.software.deployment.execute"
@@ -45,7 +45,7 @@ func Roles() []Role {
 		return append(append([]Permission{}, read...), extra...)
 	}
 	return []Role{
-		{Administrator, "Administrator", combine(UserRead, UserWrite, RoleWrite, SessionRead, SessionRevoke, AuditRead, FluxWrite, ClientWrite, PolicyWrite, VaultWrite, SystemWrite, ConnectivityRead, ConnectivityWrite, SoftwareRegistryWrite, SoftwareTrustWrite)},
+		{Administrator, "Administrator", combine(UserRead, UserWrite, RoleWrite, SessionRead, SessionRevoke, AuditRead, FluxWrite, ClientWrite, PolicyWrite, VaultWrite, SystemWrite, ConnectivityRead, ConnectivityWrite, SoftwareRegistryWrite, SoftwareTrustWrite, SoftwareAcquire)},
 		{Operator, "Operator", combine(FluxWrite, ConnectivityRead)},
 		{Viewer, "Viewer", combine()},
 		{SecurityAdministrator, "Security Administrator", combine(UserRead, UserWrite, SessionRead, SessionRevoke, AuditRead, ClientWrite, PolicyWrite, VaultWrite, ConnectivityRead, SoftwareTrustWrite)},
