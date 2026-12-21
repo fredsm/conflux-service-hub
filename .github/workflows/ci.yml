@@ -34,6 +34,8 @@ jobs:
           node --check internal/management/web/file-services.js
           node --check internal/management/web/workers.js
           node --check internal/management/web/software.js
+          node --check internal/management/web/network-services.js
+          node web/network-ui-test.cjs
           node web/software-ui-test.cjs
           node web/pipeline-ui-test.cjs
           node web/cdn-ui-test.cjs

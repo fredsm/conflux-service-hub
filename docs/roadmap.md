@@ -139,3 +139,5 @@ Stage 11M–11O: [Correlated routes, destination policy and optional mTLS SOCKS5
 Stage 11P–11R: [Network execution placement, session supervision and shared resource budgets](stage-11-placement.md) on schema 19. Opt-in independent TCP ingress now supports TCP Proxy and Forward Proxy/SOCKS5 while Core retains TLS, policy and execution. UDP remains embedded; network session and destination setup capacity is centrally bounded. 11S–11U follows.
 
 Stage 11S–11U: [Layered network admission, bounded source abuse controls and redacted diagnostics](stage-11-security.md) on schema 19. Shared Core-owned source/rate/session and TLS handshake budgets apply to the Stage 11 network services. UDP amplification denials and policy recheck/dial failures are counted separately. 11V–11X follows.
+
+Stage 11V–11X: [Typed network service console, native deployment and acceptance](stage-11-console.md) on schema 19. Stage 11 implementation is complete pending both CI workflows and real LXC acceptance. Stage 12 follows.

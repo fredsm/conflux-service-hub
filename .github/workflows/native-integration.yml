@@ -27,3 +27,18 @@ jobs:
       - run: go mod tidy && go mod verify
       - name: Native installation, offline upgrade and rollback
         run: bash deployments/test-native.sh "$GITHUB_WORKSPACE/previous-baseline"
+
+  network:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - run: go mod tidy && go mod verify
+      - name: Stage 11 native network services
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/conflux-network" ./cmd/conflux
+          python3 deployments/test-stage11.py "$RUNNER_TEMP/conflux-network"

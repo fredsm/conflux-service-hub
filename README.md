@@ -132,3 +132,7 @@ Stage 11A–11C: [Network service configuration foundation](docs/stage-11-founda
 
 
 Stage 11D–11F: [Embedded TCP Proxy](docs/stage-11-tcp.md) on schema 18. Deployment-approved TCP listeners, exact-revision destination transport, bounded bidirectional forwarding, TLS modes and source/mTLS admission are executable. UDP Relay and HTTP Forward Proxy remain unavailable.
+
+Stage 11G–11U: [UDP relay](docs/stage-11-udp.md), [mTLS Forward Proxy and CONNECT](docs/stage-11-forward.md), [correlated policy and optional SOCKS5](docs/stage-11-routing.md), [ingress placement and budgets](docs/stage-11-placement.md), and [network security](docs/stage-11-security.md) are implemented on schema 19.
+
+Stage 11V–11X: [Typed network console, native deployment and acceptance](docs/stage-11-console.md). Stage 11 implementation is complete; both CI workflows and real LXC acceptance remain separate verification gates. Network binds are opt-in, embedded Flux execution remains the default, and no additional privileges are introduced.

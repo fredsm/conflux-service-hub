@@ -11,7 +11,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
  try {
   const page = await browser.newPage({viewport:{width:1250,height:850}});
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
-  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,cdnDraft=null,cdnActive=null,purges=0,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[],fileDraft=null,sshKeys=[];
+  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,cdnDraft=null,cdnActive=null,purges=0,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[],fileDraft=null,networkDraft=null,sshKeys=[];
   const registry=new Map([
    ["draft-root",{revision:1,definition:{id:"draft-root",name:"Unapproved root",kind:"storage",storage:{root:"/srv/draft",backend:"local"}}}],
    ["private-trust",{revision:1,definition:{id:"private-trust",name:"Private trust",kind:"trust",trust:{mode:"custom",authorities:[{ref:"vault://ca",version:1}]}}}],
@@ -19,7 +19,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   ]);
   let softwareRegistry=null;let workerGroup=null,workerDraft=null;const workerHistory=new Map();
   let updateChecks=0,updateJob={},pipelineDraft=null,pipelinePublished=null;
-  const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:true},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true},{id:"file-service",name:"HTTPS File Service",available:true},{id:"sftp",name:"SFTP",available:true},{id:"webdav",name:"WebDAV",available:true},{id:"direct-handler",name:"Direct Handler",available:true}];
+  const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:true},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true},{id:"file-service",name:"HTTPS File Service",available:true},{id:"sftp",name:"SFTP",available:true},{id:"webdav",name:"WebDAV",available:true},{id:"direct-handler",name:"Direct Handler",available:true},{id:"tcp-proxy",name:"TCP Proxy",available:true},{id:"udp-proxy",name:"UDP Relay",available:true},{id:"http-forward-proxy",name:"HTTP Forward Proxy",available:true}];
   const session={id:"mock-session",expires_at:Math.floor(Date.now()/1000)+3600};
   await page.route("https://conflux.test/**",async route=>{
    const u=new URL(route.request().url()),method=route.request().method();
@@ -59,8 +59,10 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p.startsWith("/worker-groups/api/revisions/"))return respond(workerHistory.get(Number(p.split("/").at(-1))));
    if(p==="/flux-drafts/worker-smoke"&&method==="PUT"){const b=route.request().postDataJSON(),d=b.definition;assert.equal(d.runtime,"shared-worker");assert.equal(d.workerGroup,"api");assert.equal(d.workerGroupRevision,workerGroup.revision);assert.equal(d.type,"direct-handler");assert.equal(d.settings.mode,"static");assert.equal(b.expected_token,workerDraft?.token||"");workerDraft={definition:d,base_revision:0,token:String(workerGroup.revision).repeat(64)};return respond(workerDraft)}
    if(p==="/flux-drafts/worker-smoke/validate"){assert.equal(route.request().postDataJSON().token,workerDraft.token);return respond({valid:false,configuration_valid:true,activatable:false,execution_available:false,supported_execution:true,code:"runtime_unavailable"})}
-   if(p==="/flux-drafts")return respond({items:[draft,httpDraft,cdnDraft,fileDraft,workerDraft].filter(Boolean),next_cursor:""});
+   if(p==="/flux-drafts")return respond({items:[draft,httpDraft,cdnDraft,fileDraft,workerDraft,networkDraft].filter(Boolean),next_cursor:""});
    if(p==="/flux-drafts/ui-sftp"&&method==="PUT"){const b=route.request().postDataJSON(),d=b.definition;assert.equal(d.type,"sftp");assert.deepEqual(d.resourceRefs,["ui-share"]);assert.deepEqual(d.secretRefs,["vault://host"]);assert.equal(d.settings.host_key_version,1);assert.ok(!d.requestPipeline);fileDraft={definition:d,base_revision:0,token:"s".repeat(64)};return respond(fileDraft)}
+   if(p==="/flux-drafts/ui-tcp"&&method==="PUT"){const b=route.request().postDataJSON(),d=b.definition;assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.equal(d.type,"tcp-proxy");assert.equal(d.runtime,"embedded");assert.deepEqual(d.resourceRefs,["ui-tcp-edge","ui-tcp-target","ui-net-policy"]);assert.deepEqual(d.secretRefs,[]);assert.equal(d.settings.tls_mode,"plain");assert.ok(!("allow_socks5" in d.settings));assert.ok(!("requestPipeline" in d));networkDraft={definition:d,base_revision:0,token:"n".repeat(64)};return respond(networkDraft)}
+   if(p==="/flux-drafts/ui-tcp/validate")return respond({configuration_valid:true,activatable:false,network_tested:false,pins:{listener_revision:1,destination_policy_revision:1,endpoint_revision:1}});
    if(p==="/file-services/status")return respond({runtime:{enabled:true,active_operations:0,active_limit:64,protocols:[{protocol:"sftp",uploads_committed:1}]},ledger:{pending_uploads:0,dirty_shares:0}});
    if(p==="/connectivity/ui-share/file-status")return respond({code:"ready",share_revision:1,storage_revision:1,initialized:true,limits:{max_bytes:1000,max_files:10,max_pending_bytes:500},committed_bytes:10,committed_files:1,pending_bytes:0,pending_files:0});
    if(p==="/clients/watch/ssh-keys"){if(method==="GET")return respond({items:sshKeys});const b=route.request().postDataJSON();assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(b.scopes,[{resource:"flux:ui-sftp",action:"read"}]);sshKeys=[{...b,fingerprint:"c".repeat(64),expires_at:Math.floor(Date.now()/1000)+3600}];return respond(sshKeys[0],201)}
@@ -93,7 +95,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/fluxes/ui-cdn/cache/purge"){assert.equal(role,"administrator");assert.equal(method,"POST");assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(route.request().postDataJSON(),{expected_revision:1});purges++;return respond({purged:true})}
    if(p.endsWith("/storage-status"))return respond({revision:1,backend:"local",available:true,code:"ready",capabilities:{read:true,seek:true,write:false},active_readers:0,reader_limit:64,global_active_readers:1,global_reader_limit:256});
    if(p==="/connectivity")return respond({items:[...registry.values()],next_cursor:"",mode:"managed_service_listeners"});
-   if(p==="/connectivity-diagnostics")return respond({started_at:new Date().toISOString(),sampled_at:new Date().toISOString(),reconcile_attempts:1,reconcile_errors:0,protected_addresses:["127.0.0.1:8443","127.0.0.1:8444"],upstream:{attempts:0,configuration_rejected:0,transport_failed:0,responses_opened:0},listeners:[...registry.values()].filter(x=>x.definition.listener).map(x=>({id:x.definition.id,address:x.definition.listener.address,protocol:x.definition.listener.protocol,desired_revision:x.revision,observed_revision:x.definition.listener.enabled?x.revision:0,desired_enabled:x.definition.listener.enabled,state:x.definition.listener.enabled?"running":"disabled",code:x.definition.listener.enabled?"ready":"disabled",counters:{requests:3,admitted:0,dispatched:0,invalid_requests:0,authentication_denied:1,policy_denied:0,no_route:2,unavailable:0,active_requests:0,peak_requests:1,connections:3,active_connections:0,peak_connections:1,tls_guard_rejected:0}}))});
+   if(p==="/connectivity-diagnostics")return respond({started_at:new Date().toISOString(),sampled_at:new Date().toISOString(),reconcile_attempts:1,reconcile_errors:0,protected_addresses:["127.0.0.1:8443","127.0.0.1:8444"],network_resources:{limits:{sessions:512,buffer_bytes:134217728,destination_setups:32},active_sessions:0,active_streams:0,active_datagrams:0,reserved_buffer_bytes:0,active_destination_setups:0},network_security:{limits:{sources:4096,handshakes:64},tracked_sources:0,active_handshakes:0},upstream:{attempts:0,configuration_rejected:0,transport_failed:0,responses_opened:0},listeners:[...registry.values()].filter(x=>x.definition.listener).map(x=>({id:x.definition.id,address:x.definition.listener.address,protocol:x.definition.listener.protocol,desired_revision:x.revision,observed_revision:x.definition.listener.enabled?x.revision:0,desired_enabled:x.definition.listener.enabled,state:x.definition.listener.enabled?"running":"disabled",code:x.definition.listener.enabled?"ready":"disabled",counters:{requests:3,admitted:0,dispatched:0,invalid_requests:0,authentication_denied:1,policy_denied:0,no_route:2,unavailable:0,active_requests:0,peak_requests:1,connections:3,active_connections:0,peak_connections:1,tls_guard_rejected:0}}))});
    if(p==="/connectivity-route-preview"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.listener_id,"maps-edge");assert.equal(b.host,"maps.home");return respond({code:"matched",matched:true,listener_enabled:true,authentication:"bearer",host_declared:true,route_id:"maps-route",route:{path_prefix:"/maps"},required_scope:{resource:"flux:maps",action:"read"},method_allowed:true,target_desired:"missing"})}
    if(p.endsWith("/tls-status"))return respond({revision:1,valid:true,code:"valid",certificate:{sha256:"a".repeat(64),not_before:Math.floor(Date.now()/1000)-10,not_after:Math.floor(Date.now()/1000)+86400,chain_length:1}});
    if(p.endsWith("/transport-status"))return respond({revision:1,valid:true,network_tested:false,code:"configuration_valid",checked_at:new Date().toISOString()});
@@ -356,6 +358,56 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"Save",exact:true}).click();
   await page.getByRole("dialog").waitFor({state:"hidden"});
   assert.equal(fileDraft.definition.id,"ui-sftp");
+  // Stage 11: typed endpoint, destination policy, listener and TCP draft.
+  await page.getByRole("button",{name:"Network services",exact:true}).click();
+  await page.getByRole("heading",{name:"Network runtime and security",exact:true}).waitFor();
+  await page.getByRole("button",{name:"New network endpoint",exact:true}).click();
+  await page.getByLabel("Network endpoint ID",{exact:true}).fill("ui-tcp-target");
+  await page.getByLabel("Name",{exact:true}).fill("TCP target");
+  await page.getByLabel("Destination host (canonical DNS name or IP)",{exact:true}).fill("127.0.0.1");
+  await page.getByLabel("Destination port",{exact:true}).fill("19004");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByText("TCP target",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"New destination policy",exact:true}).click();
+  await page.getByLabel("Destination policy ID",{exact:true}).fill("ui-net-policy");
+  await page.getByLabel("Name",{exact:true}).fill("Network policy");
+  await page.getByLabel("Allow exact hosts",{exact:true}).fill("127.0.0.1");
+  await page.getByLabel("Allow exact ports",{exact:true}).fill("19004");
+  await page.getByLabel("Allow cidrs",{exact:true}).fill("127.0.0.1/32");
+  await page.getByLabel("Allow explicitly listed loopback destinations",{exact:true}).check();
+  await page.getByRole("button",{name:"Add destination route",exact:true}).click();
+  await page.getByLabel("Destination route 1 ID",{exact:true}).fill("local");
+  await page.getByLabel("Destination route 1 Exact hosts",{exact:true}).fill("127.0.0.1");
+  await page.getByLabel("Destination route 1 Exact ports",{exact:true}).fill("19004");
+  await page.getByLabel("Destination route 1 CIDRs",{exact:true}).fill("127.0.0.1/32");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByText("Network policy",{exact:true}).waitFor();
+  assert.deepEqual(registry.get("ui-net-policy").definition.destination_policy.routes,[{id:"local",protocol:"tcp",hosts:["127.0.0.1"],ports:[19004],cidrs:["127.0.0.1/32"]}]);
+  await page.getByRole("button",{name:"New listener",exact:true}).click();
+  await page.getByLabel("Listener ID",{exact:true}).fill("ui-tcp-edge");
+  await page.getByLabel("Name",{exact:true}).fill("TCP edge");
+  await page.getByLabel("Bind address and port",{exact:true}).fill("127.0.0.1:19001");
+  await page.getByLabel("Exclusive network Flux ID",{exact:true}).fill("ui-tcp");
+  await page.getByLabel("Allowed source CIDRs",{exact:true}).fill("127.0.0.1/32");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByText("TCP edge",{exact:true}).waitFor();
+  assert.deepEqual(registry.get("ui-tcp-edge").definition.listener.network,{flux_id:"ui-tcp",source_cidrs:["127.0.0.1/32"]});
+  await page.getByRole("button",{name:"New TCP Proxy draft",exact:true}).click();
+  await page.getByLabel("Flux ID",{exact:true}).fill("ui-tcp");
+  await page.getByLabel("Name",{exact:true}).fill("UI TCP");
+  await page.getByLabel("Network listener",{exact:true}).selectOption("ui-tcp-edge");
+  await page.getByLabel("Network endpoint",{exact:true}).selectOption("ui-tcp-target");
+  await page.getByLabel("Destination policy",{exact:true}).selectOption("ui-net-policy");
+  assert.equal(await page.getByLabel("Runtime",{exact:true}).count(),0);
+  assert.equal(await page.getByLabel("Request or direct pipeline ID",{exact:true}).count(),0);
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  assert.equal(networkDraft.definition.id,"ui-tcp");
+  await page.getByRole("button",{name:"Fluxes",exact:true}).click();
+  await page.getByRole("row").filter({hasText:"UI TCP"}).getByRole("button",{name:"Validate",exact:true}).click();
+  await page.getByRole("heading",{name:"Network validation · ui-tcp",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+
   await page.getByRole("button",{name:"Clients",exact:true}).click();
   await page.getByRole("button",{name:"SSH keys",exact:true}).click();
   await page.getByRole("button",{name:"Enroll SSH key",exact:true}).click();
@@ -441,6 +493,10 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   assert.equal(await page.getByRole("button",{name:"New file share",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"Check inventory",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"New SFTP draft",exact:true}).count(),1);
+  await page.getByRole("button",{name:"Network services",exact:true}).click();
+  await page.getByText("TCP target",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"New network endpoint",exact:true}).count(),0);
+  assert.equal(await page.getByRole("button",{name:"New TCP Proxy draft",exact:true}).count(),1);
   await page.getByRole("button",{name:"Worker groups",exact:true}).click();
   await page.getByText("API group",{exact:true}).waitFor();
   assert.equal(await page.getByRole("button",{name:"New worker group",exact:true}).count(),0);
@@ -464,6 +520,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   assert.equal(await page.getByRole("button",{name:"Update Manager",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"Listeners",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"File services",exact:true}).count(),0);
+  assert.equal(await page.getByRole("button",{name:"Network services",exact:true}).count(),0);
   await page.getByRole("button",{name:"Fluxes",exact:true}).click();
   assert.equal(await page.getByRole("button",{name:"New draft",exact:true}).count(),0);
   await page.getByRole("row").filter({hasText:"Map CDN"}).getByRole("button",{name:"HTTP activity",exact:true}).click();

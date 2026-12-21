@@ -106,7 +106,7 @@ func managementHandler(version string, health func(context.Context)error, catalo
 		b,err:=ui.ReadFile("auth.js");if err!=nil{writeError(w,r,500,"ui_unavailable");return}
 		w.Header().Set("Content-Type","text/javascript; charset=utf-8");_,_=w.Write(b)
 	})
- for _,asset:=range []struct{name,contentType string}{{"react.js","text/javascript; charset=utf-8"},{"react-dom.js","text/javascript; charset=utf-8"},{"app.js","text/javascript; charset=utf-8"},{"connectivity.js","text/javascript; charset=utf-8"},{"pipelines.js","text/javascript; charset=utf-8"},{"file-services.js","text/javascript; charset=utf-8"},{"workers.js","text/javascript; charset=utf-8"},{"software.js","text/javascript; charset=utf-8"},{"style.css","text/css; charset=utf-8"},{"react.LICENSE.txt","text/plain; charset=utf-8"},{"react-dom.LICENSE.txt","text/plain; charset=utf-8"}}{
+ for _,asset:=range []struct{name,contentType string}{{"react.js","text/javascript; charset=utf-8"},{"react-dom.js","text/javascript; charset=utf-8"},{"app.js","text/javascript; charset=utf-8"},{"connectivity.js","text/javascript; charset=utf-8"},{"pipelines.js","text/javascript; charset=utf-8"},{"file-services.js","text/javascript; charset=utf-8"},{"workers.js","text/javascript; charset=utf-8"},{"software.js","text/javascript; charset=utf-8"},{"network-services.js","text/javascript; charset=utf-8"},{"style.css","text/css; charset=utf-8"},{"react.LICENSE.txt","text/plain; charset=utf-8"},{"react-dom.LICENSE.txt","text/plain; charset=utf-8"}}{
   mux.HandleFunc("GET /ui/"+asset.name,func(w http.ResponseWriter,r *http.Request){
    b,e:=ui.ReadFile("web/"+asset.name);if e!=nil{writeError(w,r,503,"ui_unavailable");return};w.Header().Set("Content-Type",asset.contentType);_,_=w.Write(b)
   })
