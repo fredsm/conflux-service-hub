@@ -143,3 +143,5 @@ Stage 11S–11U: [Layered network admission, bounded source abuse controls and r
 Stage 11V–11X: [Typed network service console, native deployment and acceptance](stage-11-console.md) on schema 19. Stage 11 implementation is complete pending both CI workflows and real LXC acceptance. Stage 12 follows.
 
 Stage 12A–12C: [Blueprint contracts, schema-20 registry and protected management API](stage-12-foundation.md). Configuration-only; no deployment, Git synchronization, remote agent or runtime execution is enabled. 12D–12F follows.
+
+Stage 12D–12F: [Portable Blueprints, resolution, deployment preview and create-only local instantiation](stage-12-deployment.md) on schema 21. Exclusive Flux ownership and atomic desired-state persistence; runtime activation remains independently observed. 12G–12I follows.

@@ -11,6 +11,7 @@ import (
 )
 
 func (h *HumanAuth) registerBlueprints(mux *http.ServeMux, protect protectFunc) {
+ h.registerBlueprintDeployments(mux,protect)
 	mux.HandleFunc("GET /management/v1/blueprints", protect(security.BlueprintRead, h.blueprintList))
 	mux.HandleFunc("GET /management/v1/blueprints/{id}", protect(security.BlueprintRead, h.blueprintGet))
 	mux.HandleFunc("GET /management/v1/blueprints/{id}/revisions", protect(security.BlueprintRead, h.blueprintHistory))
@@ -44,7 +45,7 @@ func (h *HumanAuth) blueprintList(w http.ResponseWriter, r *http.Request) {
 	if len(rows) == limit {
 		next = rows[len(rows)-1].Definition.ID
 	}
-	writeJSON(w, map[string]any{"items": rows, "next_cursor": next, "deployment_available": false})
+	writeJSON(w, map[string]any{"items": rows, "next_cursor": next, "deployment_available": h.orchestrator != nil})
 }
 func (h *HumanAuth) blueprintGet(w http.ResponseWriter, r *http.Request) {
 	out, e := h.db.Blueprint(r.Context(), r.PathValue("id"))

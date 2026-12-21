@@ -34,10 +34,14 @@ func(m *Manager) DeleteManagedDraft(ctx context.Context,a store.SessionActor,id,
  if m.closed{return ErrActivation};return m.store.DeleteManagedDraft(ctx,a,id,token,now)
 }
 func(m *Manager) applyManaged(ctx context.Context,a store.SessionActor,d flux.Definition,expected uint64,now time.Time)(store.FluxRecord,error){
+ return m.applyManagedChange(ctx,a,d,expected,now,false)
+}
+func(m *Manager) applyManagedChange(ctx context.Context,a store.SessionActor,d flux.Definition,expected uint64,now time.Time,stop bool)(store.FluxRecord,error){
  if m.closed{return store.FluxRecord{},ErrActivation}
  if e:=m.store.CheckFluxActor(ctx,a,now);e!=nil{return store.FluxRecord{},e}
  if e:=m.ValidateManaged(ctx,d);e!=nil{return store.FluxRecord{},e}
- rec,e:=m.store.SaveFluxAuthorized(ctx,a,d,expected,now);if e!=nil{return rec,e}
+ var rec store.FluxRecord;var e error
+ if stop{rec,e=m.store.StopFluxAuthorized(ctx,a,d,expected,now)}else{rec,e=m.store.SaveFluxAuthorized(ctx,a,d,expected,now)};if e!=nil{return rec,e}
  e=m.applyRevision(ctx,d,rec.Revision);m.failures[d.ID]=e!=nil;m.Events.Record("orchestrator",d.ID,"apply",e==nil)
  if e!=nil{return rec,ErrActivation};return rec,nil
 }
@@ -58,5 +62,5 @@ func(m *Manager) RollbackManaged(ctx context.Context,a store.SessionActor,id str
 func(m *Manager) SetEnabledManaged(ctx context.Context,a store.SessionActor,id string,enabled bool,expected uint64,now time.Time)(store.FluxRecord,error){
  m.mu.Lock();defer m.mu.Unlock()
  rec,e:=m.store.Flux(ctx,id);if e!=nil{return rec,e};if rec.Revision!=expected{return store.FluxRecord{},store.ErrConflict};rec.Definition.Enabled=enabled
- return m.applyManaged(ctx,a,rec.Definition,expected,now)
+ return m.applyManagedChange(ctx,a,rec.Definition,expected,now,!enabled)
 }

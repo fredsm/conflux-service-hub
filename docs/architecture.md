@@ -54,3 +54,7 @@ Stage 11A–11C: [Network service configuration foundation](stage-11-foundation.
 ## Stage 12A–12C checkpoint
 
 [Blueprint foundation](stage-12-foundation.md) adds versioned, typed reusable Flux templates, named parameters/resource requirements, dependency validation and schema 20. A Blueprint is not a Flux or runtime assignment; deployment ownership, parameter resolution and live dependency admission remain later checkpoints. Existing execution and security boundaries are unchanged.
+
+## Stage 12D–12F checkpoint
+
+[Local Blueprint deployments](stage-12-deployment.md) resolve typed inputs and existing resource bindings, preview transactionally, then instantiate exact approved plans under exclusive Flux ownership on schema 21. Runtime application uses the existing orchestrator and is not an atomic multi-service transaction. Reconciliation, Git and remote orchestration remain later checkpoints.

@@ -47,6 +47,7 @@ func (s *Store) SaveDraft(ctx context.Context,d flux.Definition,base uint64)erro
 	b,err:=json.Marshal(d)
 	if err!=nil{return err}
 	tx,err:=s.db.BeginTx(ctx,nil);if err!=nil{return err};defer tx.Rollback()
+ if err=checkUnownedFlux(ctx,tx,d.ID);err!=nil{return err}
  if flux.IsWorkerRuntime(d.Runtime)||flux.IsNetworkType(d.Type){
   if err=validateManagedDraftDependencies(ctx,tx,d,time.Now());err!=nil{return err}
  }else{

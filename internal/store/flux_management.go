@@ -42,6 +42,7 @@ func(s *Store) SaveManagedDraft(ctx context.Context,a SessionActor,d flux.Defini
  b,e:=json.Marshal(d);if e!=nil{return ManagedDraft{},e}
  tx,e:=s.db.BeginTx(ctx,nil);if e!=nil{return ManagedDraft{},e};defer tx.Rollback()
  if _,e=requireActor(ctx,tx,a,security.FluxWrite,true,now);e!=nil{return ManagedDraft{},e}
+ if e=checkUnownedFlux(ctx,tx,d.ID);e!=nil{return ManagedDraft{},e}
  var actual uint64
  e=tx.QueryRowContext(ctx,"SELECT revision FROM fluxes WHERE id=?",d.ID).Scan(&actual);if e!=nil&&!errors.Is(e,sql.ErrNoRows){return ManagedDraft{},e}
  if actual!=base{return ManagedDraft{},ErrConflict}

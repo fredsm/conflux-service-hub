@@ -22,14 +22,42 @@ type FluxRecord struct {
 // SaveFlux uses optimistic concurrency. expected=0 creates a new Flux.
 // Desired state is durable; observed runtime state is not stored here.
 func (s *Store) SaveFlux(ctx context.Context, d flux.Definition, expected uint64) (FluxRecord, error) {
-	return s.saveFlux(ctx, d, expected, nil, time.Now())
+	return s.saveFlux(ctx, d, expected, nil, time.Now(), false)
 }
 
 func (s *Store) SaveFluxAuthorized(ctx context.Context, a SessionActor, d flux.Definition, expected uint64, now time.Time) (FluxRecord, error) {
-	return s.saveFlux(ctx, d, expected, &a, now)
+	return s.saveFlux(ctx, d, expected, &a, now, false)
 }
 
-func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64, a *SessionActor, now time.Time) (FluxRecord, error) {
+// StopFluxAuthorized permits the exact disable transition, including a
+// deployment-owned Flux, without transferring its ownership.
+func(s *Store) StopFluxAuthorized(ctx context.Context,a SessionActor,d flux.Definition,expected uint64,now time.Time)(FluxRecord,error){
+ return s.saveFlux(ctx,d,expected,&a,now,true)
+}
+
+func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64, a *SessionActor, now time.Time, stop bool) (FluxRecord, error) {
+ tx,err:=s.db.BeginTx(ctx,nil);if err!=nil{return FluxRecord{},err};defer tx.Rollback()
+ if a!=nil{if _,err=requireActor(ctx,tx,*a,security.FluxWrite,true,now);err!=nil{return FluxRecord{},err}}
+ if err=checkUnownedFlux(ctx,tx,d.ID);err!=nil{
+  if !stop||!errors.Is(err,ErrConflict)||d.Enabled{return FluxRecord{},err}
+  // Disabling a managed Flux is a safety operation, never a general edit.
+  var old flux.Definition;var raw []byte;var revision uint64
+  if err=tx.QueryRowContext(ctx,"SELECT revision,definition FROM fluxes WHERE id=?",d.ID).Scan(&revision,&raw);err!=nil{return FluxRecord{},err}
+  if json.Unmarshal(raw,&old)!=nil||revision!=expected{return FluxRecord{},ErrConflict}
+  old.Enabled=false
+  want,e:=json.Marshal(old);if e!=nil{return FluxRecord{},e}
+  actual,e:=json.Marshal(d);if e!=nil{return FluxRecord{},e}
+  if string(want)!=string(actual){return FluxRecord{},ErrConflict}
+ }
+ rec,err:=s.saveFluxTx(ctx,tx,d,expected,now);if err!=nil{return rec,err}
+ if a!=nil{if err=audit(ctx,tx,now,"human",a.UserID,"flux.apply",d.ID,"success");err!=nil{return FluxRecord{},err}}
+ if err=tx.Commit();err!=nil{return FluxRecord{},err}
+ return rec,nil
+}
+
+// saveFluxTx is the single desired-state write path, also used for the
+// all-or-nothing create-only Blueprint deployment transaction.
+func(s *Store) saveFluxTx(ctx context.Context,tx *sql.Tx,d flux.Definition,expected uint64,now time.Time)(FluxRecord,error){
 	if err := d.Validate(); err != nil {
 		return FluxRecord{}, err
 	}
@@ -44,16 +72,6 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 	body, err := json.Marshal(d)
 	if err != nil {
 		return FluxRecord{}, err
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return FluxRecord{}, err
-	}
-	defer tx.Rollback()
-	if a != nil {
-		if _, err = requireActor(ctx, tx, *a, security.FluxWrite, true, now); err != nil {
-			return FluxRecord{}, err
-		}
 	}
 	if d.Runtime!=flux.Embedded{if e:=validateWorkerExecutionTx(ctx,tx,d,true);e!=nil{return FluxRecord{},e}}
  if flux.IsNetworkType(d.Type)&&d.Enabled{
@@ -110,15 +128,7 @@ func (s *Store) saveFlux(ctx context.Context, d flux.Definition, expected uint64
 	if _, err := tx.ExecContext(ctx, "INSERT INTO flux_revisions(flux_id,revision,definition) VALUES(?,?,?)", d.ID, expected+1, body); err != nil {
 		return FluxRecord{}, err
 	}
-	if a != nil {
-		if err = audit(ctx, tx, now, "human", a.UserID, "flux.apply", d.ID, "success"); err != nil {
-			return FluxRecord{}, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return FluxRecord{}, err
-	}
-	return FluxRecord{Definition: d, Revision: expected + 1}, nil
+	return FluxRecord{Definition:d,Revision:expected+1},nil
 }
 
 func (s *Store) ListFluxes(ctx context.Context) ([]FluxRecord, error) {

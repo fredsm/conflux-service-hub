@@ -215,6 +215,9 @@ func (s *Store) migrate(ctx context.Context) error {
  if current < 20 {
   if err := migrateBlueprints(ctx,tx);err!=nil{return fmt.Errorf("migration 20: %w",err)}
  }
+ if current < 21 {
+  if err := migrateBlueprintDeployments(ctx,tx);err!=nil{return fmt.Errorf("migration 21: %w",err)}
+ }
  return tx.Commit()
 }
 
