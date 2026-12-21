@@ -14,6 +14,8 @@ const (
 	SystemWrite Permission = "management.system.write"
 	ConnectivityRead Permission = "management.connectivity.read"
 	ConnectivityWrite Permission = "management.connectivity.write"
+ BlueprintRead Permission = "management.blueprints.read"
+ BlueprintWrite Permission = "management.blueprints.write"
  SoftwareRead Permission = "management.software.read"
  SoftwareRegistryWrite Permission = "management.software.registry.write"
  SoftwareTrustWrite Permission = "management.software.trust.write"
@@ -40,12 +42,12 @@ type Role struct {
 // Roles are built-in and explicit. No wildcard permission or custom role
 // editing exists; future actions must be assigned deliberately.
 func Roles() []Role {
-	read := []Permission{SystemRead, LibraryRead, FluxRead, EventsRead, SoftwareRead}
+	read := []Permission{SystemRead, LibraryRead, FluxRead, EventsRead, SoftwareRead, BlueprintRead}
 	combine := func(extra ...Permission) []Permission {
 		return append(append([]Permission{}, read...), extra...)
 	}
 	return []Role{
-		{Administrator, "Administrator", combine(UserRead, UserWrite, RoleWrite, SessionRead, SessionRevoke, AuditRead, FluxWrite, ClientWrite, PolicyWrite, VaultWrite, SystemWrite, ConnectivityRead, ConnectivityWrite, SoftwareRegistryWrite, SoftwareTrustWrite, SoftwareAcquire, SoftwarePublish, SoftwareDeploy, SoftwareRollback)},
+		{Administrator, "Administrator", combine(UserRead, UserWrite, RoleWrite, SessionRead, SessionRevoke, AuditRead, FluxWrite, ClientWrite, PolicyWrite, VaultWrite, SystemWrite, ConnectivityRead, ConnectivityWrite, SoftwareRegistryWrite, SoftwareTrustWrite, SoftwareAcquire, SoftwarePublish, SoftwareDeploy, SoftwareRollback, BlueprintWrite)},
 		{Operator, "Operator", combine(FluxWrite, ConnectivityRead)},
 		{Viewer, "Viewer", combine()},
 		{SecurityAdministrator, "Security Administrator", combine(UserRead, UserWrite, SessionRead, SessionRevoke, AuditRead, ClientWrite, PolicyWrite, VaultWrite, ConnectivityRead, SoftwareTrustWrite)},

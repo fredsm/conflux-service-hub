@@ -141,3 +141,5 @@ Stage 11P–11R: [Network execution placement, session supervision and shared re
 Stage 11S–11U: [Layered network admission, bounded source abuse controls and redacted diagnostics](stage-11-security.md) on schema 19. Shared Core-owned source/rate/session and TLS handshake budgets apply to the Stage 11 network services. UDP amplification denials and policy recheck/dial failures are counted separately. 11V–11X follows.
 
 Stage 11V–11X: [Typed network service console, native deployment and acceptance](stage-11-console.md) on schema 19. Stage 11 implementation is complete pending both CI workflows and real LXC acceptance. Stage 12 follows.
+
+Stage 12A–12C: [Blueprint contracts, schema-20 registry and protected management API](stage-12-foundation.md). Configuration-only; no deployment, Git synchronization, remote agent or runtime execution is enabled. 12D–12F follows.

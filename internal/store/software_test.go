@@ -17,6 +17,7 @@ import (
 // new empty tables in dependency order, rather than retaining future DDL.
 func dropSchema17ForTest(t *testing.T, s *Store) {
 	t.Helper()
+	dropSchema20ForTest(t,s)
 	for _, table := range []string{"software_operations", "software_jobs", "software_deployment_observations", "software_deployment_revisions", "software_deployments", "software_publications", "software_verifications", "software_release_artifacts", "software_artifacts", "software_releases", "software_vault_grants", "software_definition_revisions", "software_definitions", "software_registry_revisions", "software_registries", "software_retention_policies"} {
 		if _, e := s.db.Exec("DROP TABLE " + table); e != nil {
 			t.Fatal(table, e)

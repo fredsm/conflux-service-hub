@@ -39,6 +39,7 @@ func TestSchema18MigrationAndNetworkDraftFence(t *testing.T) {
 	}
 	// 18 and 19 only change schema markers. Removing them reconstructs the actual
 	// pre-18 format before any new network configuration has been written.
+	dropSchema20ForTest(t,s)
 	if _, err = s.db.Exec("DELETE FROM schema_migrations WHERE version>=18; PRAGMA user_version=17"); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +69,7 @@ func TestSchema18MigrationAndNetworkDraftFence(t *testing.T) {
 	}
 	// Reconstruct an actual schema-18 store containing network metadata. 19
     // is marker-only, so nothing other than the marker is removed.
+ dropSchema20ForTest(t,s)
  if _,err=s.db.Exec("DELETE FROM schema_migrations WHERE version=19; PRAGMA user_version=18");err!=nil{t.Fatal(err)}
  if err=s.Close();err!=nil{t.Fatal(err)}
  s,err=Open(ctx,path);if err!=nil{t.Fatal(err)}

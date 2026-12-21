@@ -60,6 +60,17 @@ func TestHumanHTTPSBoundaryAndRBAC(t *testing.T){
 	vc:=w.Result().Cookies()[0]
 	if w=req("GET","/system","",vc,"","",true);w.Code!=200{t.Fatal("viewer cannot view system")}
 	if w=req("GET","/updates","",vc,"","",true);w.Code!=403{t.Fatal("viewer accessed update manager")}
+ blueprintDefinition:=`{"api_version":"conflux/blueprint/v1alpha1","id":"example","name":"Example","services":[{"definition":{"apiVersion":"conflux/v1alpha1","id":"one","name":"One","type":"direct-handler","runtime":"embedded","enabled":true,"settings":{"mode":"static","methods":["GET"],"static_format":"text","static_body":"hello"}}}]}`
+ blueprintBody:=`{"definition":`+blueprintDefinition+`,"expected_revision":0}`
+ if w=req("GET","/blueprints","",nil,"","",true);w.Code!=401{t.Fatal("anonymous blueprint access",w.Code)}
+ if w=req("PUT","/blueprints/example",blueprintBody,vc,proof,"",true);w.Code!=403{t.Fatal("viewer wrote blueprint",w.Code)}
+ if w=req("PUT","/blueprints/example",blueprintBody,c,"","",true);w.Code!=403{t.Fatal("missing CSRF",w.Code)}
+ if w=req("POST","/blueprints/validate",blueprintDefinition,c,proof,"",true);w.Code!=200{t.Fatal("blueprint validation",w.Code,w.Body.String())}
+ if w=req("PUT","/blueprints/example",blueprintBody,c,proof,"",true);w.Code!=200{t.Fatal("blueprint create",w.Code,w.Body.String())}
+ if w=req("PUT","/blueprints/example",blueprintBody,c,proof,"",true);w.Code!=409{t.Fatal("stale blueprint",w.Code)}
+ if w=req("GET","/blueprints", "",vc,"","",true);w.Code!=200||!strings.Contains(w.Body.String(),`"deployment_available":false`){t.Fatal("blueprint read",w.Code,w.Body.String())}
+ if w=req("GET","/blueprints/example/revisions/1","",c,"","",true);w.Code!=200{t.Fatal("blueprint history",w.Code)}
+ if w=req("GET","/blueprints/example/revisions","",c,"","",true);w.Code!=200{t.Fatal("blueprint history list",w.Code)}
  softwareBody:=`{"definition":{"id":"test-registry","name":"Test","provider":"manual","enabled":true},"expected_revision":0}`
  if w=req("GET","/software/registries","",nil,"","",true);w.Code!=401{t.Fatal("anonymous software access",w.Code)}
  if w=req("PUT","/software/registries/test-registry",softwareBody,vc,proof,"",true);w.Code!=403{t.Fatal("viewer wrote registry",w.Code)}

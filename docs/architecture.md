@@ -50,3 +50,7 @@ See [human identity and security](stage-3-human-security.md) for schema 5, HTTPS
 
 
 Stage 11A–11C: [Network service configuration foundation](stage-11-foundation.md) on schema **18**. Typed TCP/UDP/Forward Proxy drafts, network endpoints, destination policies and protocol-aware listener metadata are configuration-only. No new service sockets, DNS resolution, destinations or execution are enabled; existing services retain their current behavior. 11D–11F introduces TCP execution.
+
+## Stage 12A–12C checkpoint
+
+[Blueprint foundation](stage-12-foundation.md) adds versioned, typed reusable Flux templates, named parameters/resource requirements, dependency validation and schema 20. A Blueprint is not a Flux or runtime assignment; deployment ownership, parameter resolution and live dependency admission remain later checkpoints. Existing execution and security boundaries are unchanged.
