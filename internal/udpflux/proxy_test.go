@@ -44,7 +44,7 @@ func TestSessionExpiryAndAmplification(t *testing.T) {
 		Reserve: func() (func(), bool) { return func() { released <- struct{}{} }, true },
 		Reply:   func(b []byte) error { replies <- string(b); return nil },
 		Report: func(code string, n uint64) {
-			if code == "drop" {
+			if code == "amplification" {
 				drops <- struct{}{}
 			}
 		},

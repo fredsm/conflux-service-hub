@@ -3,21 +3,10 @@
 package core
 
 import (
-	"os"
 	"testing"
 
 	"github.com/fredsm/conflux-service-hub/internal/ingress"
 )
-
-func TestMain(m *testing.M) {
-	if len(os.Args) > 1 && os.Args[1] == ingress.ChildArgument {
-		if ingress.RunChild() != nil {
-			os.Exit(1)
-		}
-		os.Exit(0)
-	}
-	os.Exit(m.Run())
-}
 
 func TestIndependentNetworkProxies(t *testing.T) {
 	if !ingress.Supported() {

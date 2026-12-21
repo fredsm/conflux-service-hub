@@ -38,8 +38,14 @@ func (m *Manager) serveTCP(life context.Context, p store.ListenerPlan, dispatche
 			return
 		}
 		t := tls.Server(raw, p.TLS.Clone())
+		handshakeRelease, ok := m.netGuard.ReserveHandshake()
+		if !ok {
+			counter.abuseRejected.Add(1)
+			return
+		}
 		handshake, end := context.WithTimeout(ctx, time.Duration(settings.ConnectTimeoutSeconds)*time.Second)
 		err := t.HandshakeContext(handshake)
+		handshakeRelease()
 		end()
 		if err != nil {
 			counter.tlsGuardRejected.Add(1)
@@ -66,7 +72,11 @@ func (m *Manager) serveTCP(life context.Context, p store.ListenerPlan, dispatche
 				return nil, e
 			}
 			counter.admitted.Add(1)
-			return dialer.Dial(ctx)
+			conn, e := dialer.Dial(ctx)
+			if e != nil {
+				counter.destinationDialFailed.Add(1)
+			}
+			return conn, e
 		},
 		Report: func(toDestination, toClient int64) {
 			counter.tcpOut.Add(uint64(toDestination))
@@ -76,6 +86,9 @@ func (m *Manager) serveTCP(life context.Context, p store.ListenerPlan, dispatche
 			check, end := context.WithTimeout(ctx, 3*time.Second)
 			defer end()
 			_, e := m.vault.TCPAccess(check, p.ID, p.Generation, lease.FluxID, lease.Revision, remote.AddrPort().Addr(), state, false, time.Now())
+			if e != nil {
+				counter.policyRecheckDenied.Add(1)
+			}
 			return e
 		},
 	}

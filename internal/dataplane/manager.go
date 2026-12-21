@@ -17,6 +17,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"github.com/fredsm/conflux-service-hub/internal/ingress"
 	"github.com/fredsm/conflux-service-hub/internal/netbudget"
+	"github.com/fredsm/conflux-service-hub/internal/netguard"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 )
 
@@ -80,6 +81,7 @@ type Manager struct {
 	closed                              bool
 	independent                         bool
 	netBudget                           *netbudget.Pool
+	netGuard                            *netguard.Guard
 	retries                             map[string]listenerRetry
 }
 
@@ -92,7 +94,7 @@ func New(v *store.Vault, d Dispatcher, j *diagnostics.Journal, protected []netip
 			return nil, connectivity.ErrInvalid
 		}
 	}
-	return &Manager{vault: v, dispatch: d, events: j, protected: append([]netip.AddrPort(nil), protected...), live: map[string]*liveListener{}, status: map[string]Status{}, metrics: map[string]*listenerCounters{}, startedAt: time.Now().UTC(), wake: make(chan struct{}, 1), netBudget: netbudget.New(netbudget.DefaultLimits()), retries: map[string]listenerRetry{}}, nil
+	return &Manager{vault: v, dispatch: d, events: j, protected: append([]netip.AddrPort(nil), protected...), live: map[string]*liveListener{}, status: map[string]Status{}, metrics: map[string]*listenerCounters{}, startedAt: time.Now().UTC(), wake: make(chan struct{}, 1), netBudget: netbudget.New(netbudget.DefaultLimits()), netGuard: netguard.New(netguard.DefaultLimits()), retries: map[string]listenerRetry{}}, nil
 }
 
 // EnableIndependentIngress is a deployment-owned, in-process opt-in. No

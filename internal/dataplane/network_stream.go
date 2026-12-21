@@ -79,21 +79,36 @@ func (m *Manager) startNetworkStream(ctx context.Context, p store.ListenerPlan, 
 				conn.Close()
 				return
 			}
+			remote, valid := conn.RemoteAddr().(*net.TCPAddr)
+			if !valid || remote.Port == 0 || !store.TCPSourceAllowed(p.Listener, remote.AddrPort().Addr()) {
+				counter.authDenied.Add(1)
+				conn.Close()
+				continue
+			}
+			sourceRelease, ok := m.netGuard.ReserveStream(remote.AddrPort().Addr(), time.Now())
+			if !ok {
+				counter.abuseRejected.Add(1)
+				conn.Close()
+				continue
+			}
 			release, ok := m.netBudget.Reserve(netbudget.Stream, netbudget.StreamBufferBytes)
 			if !ok {
 				counter.unavailable.Add(1)
+				sourceRelease()
 				conn.Close()
 				continue
 			}
 			if life.Err() != nil || draining.Load() {
 				conn.Close()
 				release()
+				sourceRelease()
 				return
 			}
 			wg.Add(1)
 			go func(c net.Conn) {
 				defer wg.Done()
 				defer release()
+				defer sourceRelease()
 				defer c.Close()
 				stop := context.AfterFunc(life, func() { c.Close() })
 				defer stop()

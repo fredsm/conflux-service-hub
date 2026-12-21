@@ -216,7 +216,11 @@ func (p *Proxy) run(s *session, a runtime.DatagramAdmission) {
 			n := int64(len(b))
 			// No unsolicited or unbounded amplified responses. A session may return
 			// at most one response packet per forwarded request and 4x request bytes.
-			if responses >= requests || received+n > 4*sent || !permit(false) {
+			if responses >= requests || received+n > 4*sent {
+				a.Report("amplification", 1)
+				continue
+			}
+			if !permit(false) {
 				a.Report("drop", 1)
 				continue
 			}

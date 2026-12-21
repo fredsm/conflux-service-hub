@@ -76,6 +76,11 @@ func (m *Manager) startUDP(ctx context.Context, p store.ListenerPlan, c *listene
 				c.udpDrops.Add(1)
 				continue
 			}
+			if !m.netGuard.PermitPacket(remote.Addr(), now) {
+				c.abuseRejected.Add(1)
+				c.udpDrops.Add(1)
+				continue
+			}
 			source := remote
 			a := runtime.DatagramAdmission{Lease: lease, Source: source,
 				Dial: func(ctx context.Context) (net.Conn, error) {
@@ -91,12 +96,19 @@ func (m *Manager) startUDP(ctx context.Context, p store.ListenerPlan, c *listene
 						c.policyDenied.Add(1)
 						return nil, e
 					}
-					return dialer.Dial(ctx)
+					conn, e := dialer.Dial(ctx)
+					if e != nil {
+						c.destinationDialFailed.Add(1)
+					}
+					return conn, e
 				},
 				Check: func(ctx context.Context) error {
 					check, end := context.WithTimeout(ctx, 3*time.Second)
 					defer end()
 					_, e := m.vault.UDPAccess(check, p.ID, p.Generation, lease.FluxID, lease.Revision, source.Addr(), false, time.Now())
+					if e != nil {
+						c.policyRecheckDenied.Add(1)
+					}
 					return e
 				},
 				Reply: func(b []byte) error {
@@ -120,19 +132,26 @@ func (m *Manager) startUDP(ctx context.Context, p store.ListenerPlan, c *listene
 					if !accepting || life.Err() != nil {
 						return nil, false
 					}
+					sourceRelease, ok := m.netGuard.ReserveDatagram(source.Addr(), time.Now())
+					if !ok {
+						c.abuseRejected.Add(1)
+						return nil, false
+					}
 					release, ok := m.netBudget.Reserve(netbudget.Datagram, netbudget.DatagramBufferBytes(settings.MaxDatagramBytes))
 					if !ok {
+						sourceRelease()
 						return nil, false
 					}
 					if life.Err() != nil {
 						release()
+						sourceRelease()
 						return nil, false
 					}
 					sessions.Add(1)
 					c.udpSessions.Add(1)
 					peak(&c.udpActive, &c.udpPeak)
 					var once sync.Once
-					return func() { once.Do(func() { dec(&c.udpActive); release(); sessions.Done() }) }, true
+					return func() { once.Do(func() { dec(&c.udpActive); release(); sourceRelease(); sessions.Done() }) }, true
 				},
 				Report: func(code string, n uint64) {
 					switch code {
@@ -144,6 +163,9 @@ func (m *Manager) startUDP(ctx context.Context, p store.ListenerPlan, c *listene
 						c.udpBytesIn.Add(n)
 					case "drop":
 						c.udpDrops.Add(1)
+					case "amplification":
+						c.udpDrops.Add(1)
+						c.udpAmplificationRejected.Add(1)
 					case "admitted":
 						c.admitted.Add(1)
 					case "failed":

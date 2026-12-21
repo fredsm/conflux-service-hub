@@ -32,8 +32,14 @@ func (m *Manager) serveForward(life context.Context, p store.ListenerPlan, dispa
 	stop := context.AfterFunc(ctx, func() { raw.Close() })
 	defer stop()
 	conn := tls.Server(raw, p.TLS.Clone())
+	handshakeRelease, ok := m.netGuard.ReserveHandshake()
+	if !ok {
+		c.abuseRejected.Add(1)
+		return
+	}
 	handshake, end := context.WithTimeout(ctx, time.Duration(settings.ConnectTimeoutSeconds)*time.Second)
 	e := conn.HandshakeContext(handshake)
+	handshakeRelease()
 	end()
 	if e != nil {
 		c.tlsGuardRejected.Add(1)
@@ -56,12 +62,19 @@ func (m *Manager) serveForward(life context.Context, p store.ListenerPlan, dispa
 				return nil, e
 			}
 			c.admitted.Add(1)
-			return dialer.Dial(ctx)
+			conn, e := dialer.Dial(ctx)
+			if e != nil {
+				c.destinationDialFailed.Add(1)
+			}
+			return conn, e
 		},
 		Check: func(ctx context.Context, target runtime.ForwardTarget, method string, peer netip.AddrPort) error {
 			check, end := context.WithTimeout(ctx, 3*time.Second)
 			defer end()
 			_, e := m.vault.ForwardAccess(check, p.ID, p.Generation, lease.FluxID, lease.Revision, remote.AddrPort().Addr(), state, target.Host, target.Port, method, peer, time.Now())
+			if e != nil {
+				c.policyRecheckDenied.Add(1)
+			}
 			return e
 		},
 		Report: func(out, in int64) { c.forwardOut.Add(uint64(out)); c.forwardIn.Add(uint64(in)) },

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/ingress"
 	"github.com/fredsm/conflux-service-hub/internal/workerproc"
 )
 
@@ -70,6 +71,12 @@ func TestCoreOwnsOptInWorkerSupervisor(t *testing.T) {
 }
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == ingress.ChildArgument {
+		if ingress.RunChild() != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 2 && os.Args[1] == workerproc.ChildArgument {
 		if workerproc.RunChild() != nil {
 			os.Exit(1)

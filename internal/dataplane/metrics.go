@@ -2,6 +2,7 @@ package dataplane
 
 import (
 	"github.com/fredsm/conflux-service-hub/internal/netbudget"
+	"github.com/fredsm/conflux-service-hub/internal/netguard"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -15,6 +16,7 @@ type listenerCounters struct {
 	activeRequests, peakRequests                                                                    atomic.Uint64
 	connections, activeConnections, peakConnections                                                 atomic.Uint64
 	tlsGuardRejected                                                                                atomic.Uint64
+	abuseRejected, policyRecheckDenied, destinationDialFailed, udpAmplificationRejected             atomic.Uint64
 	tcpOut, tcpIn                                                                                   atomic.Uint64
 	forwardOut, forwardIn                                                                           atomic.Uint64
 	udpPacketsOut, udpPacketsIn, udpBytesOut, udpBytesIn, udpDrops, udpSessions, udpActive, udpPeak atomic.Uint64
@@ -22,6 +24,10 @@ type listenerCounters struct {
 
 type ListenerCounters struct {
 	Requests                  uint64 `json:"requests"`
+	AbuseRejected             uint64 `json:"abuse_rejected"`
+	PolicyRecheckDenied       uint64 `json:"policy_recheck_denied"`
+	DestinationDialFailed     uint64 `json:"destination_dial_failed"`
+	UDPAmplificationRejected  uint64 `json:"udp_amplification_rejected"`
 	Admitted                  uint64 `json:"admitted"`
 	Dispatched                uint64 `json:"dispatched"`
 	InvalidRequests           uint64 `json:"invalid_requests"`
@@ -85,7 +91,7 @@ func (c *listenerCounters) snapshot() ListenerCounters {
 		return ListenerCounters{}
 	}
 	return ListenerCounters{
-		Requests: c.requests.Load(), Admitted: c.admitted.Load(), Dispatched: c.dispatched.Load(), InvalidRequests: c.invalid.Load(),
+		AbuseRejected: c.abuseRejected.Load(), PolicyRecheckDenied: c.policyRecheckDenied.Load(), DestinationDialFailed: c.destinationDialFailed.Load(), UDPAmplificationRejected: c.udpAmplificationRejected.Load(), Requests: c.requests.Load(), Admitted: c.admitted.Load(), Dispatched: c.dispatched.Load(), InvalidRequests: c.invalid.Load(),
 		AuthenticationDenied: c.authDenied.Load(), PolicyDenied: c.policyDenied.Load(), NoRoute: c.noRoute.Load(), Unavailable: c.unavailable.Load(),
 		ActiveRequests: c.activeRequests.Load(), PeakRequests: c.peakRequests.Load(), Connections: c.connections.Load(), ActiveConnections: c.activeConnections.Load(),
 		PeakConnections: c.peakConnections.Load(), TLSGuardRejected: c.tlsGuardRejected.Load(), TCPBytesToDestination: c.tcpOut.Load(), TCPBytesToClient: c.tcpIn.Load(), ForwardBytesToDestination: c.forwardOut.Load(), ForwardBytesToClient: c.forwardIn.Load(),
@@ -114,6 +120,7 @@ type Diagnostics struct {
 	Listeners            []ListenerDiagnostics `json:"listeners"`
 	Upstream             UpstreamCounters      `json:"upstream"`
 	NetworkResources     netbudget.Snapshot    `json:"network_resources"`
+	NetworkSecurity      netguard.Snapshot     `json:"network_security"`
 }
 type upstreamCounters struct {
 	attempts, configRejected, transportFailed, responsesOpened atomic.Uint64
@@ -142,6 +149,9 @@ func (m *Manager) Diagnostics() Diagnostics {
 	sort.Slice(d.Listeners, func(i, j int) bool { return d.Listeners[i].ID < d.Listeners[j].ID })
 	if m.netBudget != nil {
 		d.NetworkResources = m.netBudget.Snapshot()
+	}
+	if m.netGuard != nil {
+		d.NetworkSecurity = m.netGuard.Snapshot(d.SampledAt)
 	}
 	d.Upstream = UpstreamCounters{Attempts: m.upstream.attempts.Load(), ConfigurationRejected: m.upstream.configRejected.Load(), TransportFailed: m.upstream.transportFailed.Load(), ResponsesOpened: m.upstream.responsesOpened.Load()}
 	return d

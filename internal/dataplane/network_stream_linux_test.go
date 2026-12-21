@@ -69,6 +69,9 @@ func TestIndependentNetworkIngressOwnerExit(t *testing.T) {
 			if e = l.process.Wait(ctx); e != nil {
 				t.Fatal(e)
 			}
+			if s := m.netGuard.Snapshot(time.Now()); s.ActiveStreams != 0 {
+				t.Fatal(s)
+			}
 			if s := m.netBudget.Snapshot(); s.ActiveSessions != 0 || s.ReservedBufferBytes != 0 {
 				t.Fatal(s)
 			}

@@ -137,3 +137,5 @@ Stage 11J–11L: [HTTP Forward Proxy and CONNECT](stage-11-forward.md) on schema
 Stage 11M–11O: [Correlated routes, destination policy and optional mTLS SOCKS5 CONNECT](stage-11-routing.md) on schema 19 (compatibility marker only). Existing exact policies remain valid; deny precedence and route tuples apply to all network transports. SOCKS5 is a separately authorized TLS ALPN on the existing Forward Proxy, disabled by default. 11P–11R follows.
 
 Stage 11P–11R: [Network execution placement, session supervision and shared resource budgets](stage-11-placement.md) on schema 19. Opt-in independent TCP ingress now supports TCP Proxy and Forward Proxy/SOCKS5 while Core retains TLS, policy and execution. UDP remains embedded; network session and destination setup capacity is centrally bounded. 11S–11U follows.
+
+Stage 11S–11U: [Layered network admission, bounded source abuse controls and redacted diagnostics](stage-11-security.md) on schema 19. Shared Core-owned source/rate/session and TLS handshake budgets apply to the Stage 11 network services. UDP amplification denials and policy recheck/dial failures are counted separately. 11V–11X follows.
