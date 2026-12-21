@@ -107,9 +107,9 @@ func (p *Proxy) DispatchDatagram(ctx context.Context, lease runtime.NetworkLease
 			defer func() {
 				cancel()
 				stop()
-				release()
 				p.mu.Lock()
 				delete(p.sessions, k)
+				release()
 				if len(p.sessions) == 0 {
 					close(p.idle)
 				}
@@ -243,6 +243,10 @@ func readReplies(ctx context.Context, c net.Conn, max int, replies chan<- []byte
 			return
 		}
 		if n == 0 || n > max {
+			report("drop", 1)
+			continue
+		}
+		if len(replies) >= cap(replies) {
 			report("drop", 1)
 			continue
 		}

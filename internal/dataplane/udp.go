@@ -3,6 +3,7 @@ package dataplane
 import (
 	"context"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
+	"github.com/fredsm/conflux-service-hub/internal/netbudget"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 	"net"
@@ -30,8 +31,10 @@ func (m *Manager) startUDP(ctx context.Context, p store.ListenerPlan, c *listene
 	}
 	raw := pc.(*net.UDPConn)
 	life, cancel := context.WithCancel(context.Background())
-	stop := func() { cancel(); raw.Close() }
-	live := &liveListener{plan: p, done: make(chan struct{}), owner: "embedded", tcpStop: stop, started: time.Now().UTC()}
+	var sessionMu sync.Mutex
+	accepting := true
+	stop := func() { sessionMu.Lock(); accepting = false; sessionMu.Unlock(); cancel(); raw.Close() }
+	live := &liveListener{plan: p, done: make(chan struct{}), owner: "embedded", stopNetwork: stop, started: time.Now().UTC()}
 	m.live[p.ID] = live
 	lease := runtime.NetworkLease{FluxID: p.UDP.FluxID, Revision: p.UDP.Revision, ListenerID: p.ID, ListenerGeneration: p.Generation}
 	settings := p.UDP.Settings
@@ -76,6 +79,11 @@ func (m *Manager) startUDP(ctx context.Context, p store.ListenerPlan, c *listene
 			source := remote
 			a := runtime.DatagramAdmission{Lease: lease, Source: source,
 				Dial: func(ctx context.Context) (net.Conn, error) {
+					release, ok := m.netBudget.ReserveSetup()
+					if !ok {
+						return nil, flux.ErrNetworkUnavailable
+					}
+					defer release()
 					check, end := context.WithTimeout(ctx, 3*time.Second)
 					dialer, e := m.vault.UDPAccess(check, p.ID, p.Generation, lease.FluxID, lease.Revision, source.Addr(), true, time.Now())
 					end()
@@ -107,18 +115,24 @@ func (m *Manager) startUDP(ctx context.Context, p store.ListenerPlan, c *listene
 					return e
 				},
 				Reserve: func() (func(), bool) {
+					sessionMu.Lock()
+					defer sessionMu.Unlock()
+					if !accepting || life.Err() != nil {
+						return nil, false
+					}
+					release, ok := m.netBudget.Reserve(netbudget.Datagram, netbudget.DatagramBufferBytes(settings.MaxDatagramBytes))
+					if !ok {
+						return nil, false
+					}
 					if life.Err() != nil {
+						release()
 						return nil, false
 					}
-					select {
-					case m.udpSlots <- struct{}{}:
-						sessions.Add(1)
-						c.udpSessions.Add(1)
-						peak(&c.udpActive, &c.udpPeak)
-						return func() { dec(&c.udpActive); <-m.udpSlots; sessions.Done() }, true
-					default:
-						return nil, false
-					}
+					sessions.Add(1)
+					c.udpSessions.Add(1)
+					peak(&c.udpActive, &c.udpPeak)
+					var once sync.Once
+					return func() { once.Do(func() { dec(&c.udpActive); release(); sessions.Done() }) }, true
 				},
 				Report: func(code string, n uint64) {
 					switch code {

@@ -14,7 +14,8 @@ import (
 	"time"
 )
 
-func TestEmbeddedUDPRelay(t *testing.T) {
+func TestEmbeddedUDPRelay(t *testing.T) { testUDPRelay(t, false) }
+func testUDPRelay(t *testing.T, independent bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	listen := func() *net.UDPConn {
@@ -39,6 +40,11 @@ func TestEmbeddedUDPRelay(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer app.Close()
+	if independent {
+		if e = app.EnableIndependentIngress(); e != nil {
+			t.Fatal(e)
+		}
+	}
 	now := time.Now()
 	if e = app.Store.BootstrapAdmin(ctx, "admin-id", "admin", "hash"); e != nil {
 		t.Fatal(e)
@@ -74,7 +80,7 @@ func TestEmbeddedUDPRelay(t *testing.T) {
 	if e = app.Plane.Reconcile(ctx); e != nil {
 		t.Fatal(e)
 	}
-	if st, _ := app.Plane.Status("edge"); st.State != "running" {
+	if st, _ := app.Plane.Status("edge"); st.State != "running" || (independent && st.Ownership != "embedded") {
 		t.Fatal(st)
 	}
 	target.SetDeadline(time.Now().Add(5 * time.Second))
@@ -133,6 +139,9 @@ func TestEmbeddedUDPRelay(t *testing.T) {
 	}
 	if st, _ := app.Plane.Status("edge"); st.State == "running" {
 		t.Fatal("disabled listener still running")
+	}
+	if s := app.Plane.Diagnostics().NetworkResources; s.ActiveDatagrams != 0 || s.ReservedBufferBytes != 0 || s.PeakSessions < 1 {
+		t.Fatal(s)
 	}
 	for _, l := range app.Plane.Diagnostics().Listeners {
 		if l.ID == "edge" && (l.Counters.UDPActiveSessions != 0 || l.Counters.UDPPacketsToClient != 2 || l.Counters.UDPDropped == 0) {

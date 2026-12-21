@@ -20,10 +20,10 @@ import (
 )
 
 func TestEmbeddedTCPProxy(t *testing.T) {
-	t.Run("plain", func(t *testing.T) { testTCPProxy(t, false) })
-	t.Run("mutual_tls_termination", func(t *testing.T) { testTCPProxy(t, true) })
+	t.Run("plain", func(t *testing.T) { testTCPProxy(t, false, false) })
+	t.Run("mutual_tls_termination", func(t *testing.T) { testTCPProxy(t, true, false) })
 }
-func testTCPProxy(t *testing.T, mutual bool) {
+func testTCPProxy(t *testing.T, mutual, independent bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	target, e := net.Listen("tcp4", "127.0.0.1:0")
@@ -47,6 +47,11 @@ func testTCPProxy(t *testing.T, mutual bool) {
 		t.Fatal(e)
 	}
 	defer app.Close()
+	if independent {
+		if e = app.EnableIndependentIngress(); e != nil {
+			t.Fatal(e)
+		}
+	}
 	now := time.Now()
 	if e = app.Store.BootstrapAdmin(ctx, "admin-id", "admin", "hash"); e != nil {
 		t.Fatal(e)
@@ -130,7 +135,7 @@ func testTCPProxy(t *testing.T, mutual bool) {
 	if e = app.Plane.Reconcile(ctx); e != nil {
 		t.Fatal(e)
 	}
-	if st, _ := app.Plane.Status("edge"); st.State != "running" {
+	if st, _ := app.Plane.Status("edge"); st.State != "running" || (independent && st.Ownership != "independent") {
 		t.Fatal(st)
 	}
 	target.(*net.TCPListener).SetDeadline(time.Now().Add(5 * time.Second))
