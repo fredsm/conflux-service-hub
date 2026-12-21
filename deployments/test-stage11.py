@@ -332,12 +332,12 @@ def main():
     assert sys.platform == "linux" and os.geteuid() != 0, "unprivileged Linux required"
     os.umask(0o077)
     binary = str(Path(sys.argv[1]).resolve(strict=True))
-    with tempfile.TemporaryDirectory(prefix="cfx11-") as tmp, TCPServer((HOST,0),TCPFixture) as tcp, UDPServer((HOST,0),UDPFixture) as udp, http.server.ThreadingHTTPServer((HOST,0),HTTPFixture) as http:
-        servers = (tcp,udp,http)
+    with tempfile.TemporaryDirectory(prefix="cfx11-") as tmp, TCPServer((HOST,0),TCPFixture) as tcp, UDPServer((HOST,0),UDPFixture) as udp, http.server.ThreadingHTTPServer((HOST,0),HTTPFixture) as http_origin:
+        servers = (tcp,udp,http_origin)
         for server in servers:
             threading.Thread(target=server.serve_forever,daemon=True).start()
         try:
-            run(binary,Path(tmp),tcp.server_address[1],udp.server_address[1],http.server_address[1])
+            run(binary,Path(tmp),tcp.server_address[1],udp.server_address[1],http_origin.server_address[1])
         finally:
             for server in servers:
                 server.shutdown()
