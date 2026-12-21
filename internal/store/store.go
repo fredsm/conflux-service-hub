@@ -221,6 +221,9 @@ func (s *Store) migrate(ctx context.Context) error {
  if current < 22 {
   if err := migrateGitConfiguration(ctx,tx);err!=nil{return fmt.Errorf("migration 22: %w",err)}
  }
+ if current < 23 {
+  if err:=migrateReconciliation(ctx,tx);err!=nil{return fmt.Errorf("migration 23: %w",err)}
+ }
  return tx.Commit()
 }
 

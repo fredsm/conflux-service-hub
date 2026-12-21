@@ -15,7 +15,7 @@ import (
 
 func dropSchema21ForTest(t *testing.T, s *Store) {
 	t.Helper()
- dropSchema22ForTest(t,s)
+	dropSchema22ForTest(t, s)
 	if _, e := s.db.Exec("DROP TABLE blueprint_flux_owners; DROP TABLE blueprint_deployment_revisions; DROP TABLE blueprint_deployments; DELETE FROM schema_migrations WHERE version=21; PRAGMA user_version=20"); e != nil {
 		t.Fatal(e)
 	}
@@ -132,6 +132,38 @@ func TestSchema21Deployment(t *testing.T) {
 	}
 	if _, e = s.CommitBlueprintDeployment(ctx, a, r, p.Token, now); !errors.Is(e, ErrConflict) {
 		t.Fatal("duplicate deployment", e)
+	}
+	upstream.Name = "New generation"
+	if _, e = s.PutConnectivity(ctx, a, upstream, 2, now); e != nil {
+		t.Fatal(e)
+	}
+	st, e := s.ReconciliationStatus(ctx, r.ID, now)
+	if e != nil || st.Dependencies != "changed" {
+		t.Fatal(st, e)
+	}
+	rr := ReconcileRequest{ID: r.ID, ExpectedRevision: 1, Target: &r, AllowResume: true}
+	rp, e := s.PreviewReconciliation(ctx, a, rr, now)
+	if e != nil || rp.Blocked || len(rp.Changes) != 2 || rp.Changes[1].Action != "refresh" {
+		t.Fatal(rp, e)
+	}
+	upstream.Name = "Another generation"
+	if _, e = s.PutConnectivity(ctx, a, upstream, 3, now); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.CommitReconciliation(ctx, a, rr, rp.Token, now); !errors.Is(e, ErrConflict) {
+		t.Fatal("stale dependency accepted", e)
+	}
+	rp, e = s.PreviewReconciliation(ctx, a, rr, now)
+	if e != nil || rp.Blocked {
+		t.Fatal(rp, e)
+	}
+	result, e := s.CommitReconciliation(ctx, a, rr, rp.Token, now)
+	if e != nil || result.Deployment.Revision != 2 || len(result.Records) != 2 {
+		t.Fatal(result, e)
+	}
+	st, e = s.ReconciliationStatus(ctx, r.ID, now)
+	if e != nil || st.Dependencies != "in_sync" {
+		t.Fatal(st, e)
 	}
 }
 

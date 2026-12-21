@@ -16,6 +16,7 @@ import (
 
 func dropSchema22ForTest(t *testing.T, s *Store) {
 	t.Helper()
+	dropSchema23ForTest(t, s)
 	if _, e := s.db.Exec("DROP TABLE git_blueprint_imports; DROP TABLE git_sync_status; DROP TABLE git_snapshots; DROP TABLE git_credential_grants; DROP TABLE git_repository_revisions; DROP TABLE git_repositories; DELETE FROM permissions WHERE permission IN ('management.git.read','management.git.write','management.git.trust.write'); DELETE FROM schema_migrations WHERE version=22; PRAGMA user_version=21"); e != nil {
 		t.Fatal(e)
 	}

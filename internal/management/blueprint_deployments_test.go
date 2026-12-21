@@ -99,4 +99,28 @@ func TestBlueprintDeploymentAPI(t *testing.T) {
 	call("POST", "/fluxes/site-hello/enabled", `{"enabled":false,"expected_revision":1}`, true, true, 200)
 	call("POST", "/fluxes/site-hello/enabled", `{"enabled":true,"expected_revision":2}`, true, true, 409)
 	call("POST", "/blueprint-deployments/site/instantiate", string(body), true, true, 409)
+	base := "/blueprint-deployments/site/reconciliation"
+	call("GET", base, "", true, false, 200)
+	rr := store.ReconcileRequest{ID: "site", ExpectedRevision: 1, Target: &p.Request}
+	rawReq, _ := json.Marshal(rr)
+	call("POST", base+"/preview", string(rawReq), true, false, 403)
+	w = call("POST", base+"/preview", string(rawReq), true, true, 200)
+	var plan store.ReconcilePlan
+	if e = json.Unmarshal(w.Body.Bytes(), &plan); e != nil || !plan.Blocked {
+		t.Fatal(plan, e)
+	}
+	apply, _ := json.Marshal(map[string]any{"request": rr, "token": plan.Token})
+	call("POST", base+"/apply", string(apply), true, true, 409)
+	rr.AllowResume = true
+	rawReq, _ = json.Marshal(rr)
+	w = call("POST", base+"/preview", string(rawReq), true, true, 200)
+	if e = json.Unmarshal(w.Body.Bytes(), &plan); e != nil || plan.Blocked || plan.Token == "" {
+		t.Fatal(plan, e)
+	}
+	apply, _ = json.Marshal(map[string]any{"request": rr, "token": plan.Token})
+	call("POST", base+"/apply", string(apply), true, true, 200)
+	call("POST", base+"/apply", string(apply), true, true, 200)
+	call("POST", base+"/recover", `{"flux_id":"site-hello","deployment_revision":1,"flux_revision":3}`, true, true, 409)
+	call("POST", base+"/recover", `{"flux_id":"site-hello","deployment_revision":2,"flux_revision":3}`, true, true, 200)
+	call("GET", "/blueprint-deployments/site/revisions/2", "", true, false, 200)
 }
