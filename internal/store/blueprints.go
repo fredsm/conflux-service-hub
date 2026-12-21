@@ -82,6 +82,16 @@ func (s *Store) BlueprintHistory(ctx context.Context, id string, after uint64, l
 
 // PutBlueprint stores only metadata; it does not claim or mutate any Flux.
 func (s *Store) PutBlueprint(ctx context.Context, a SessionActor, d blueprint.Definition, expected uint64, now time.Time) (BlueprintRecord, error) {
+ tx,e:=s.db.BeginTx(ctx,nil);if e!=nil{return BlueprintRecord{},e};defer tx.Rollback()
+ if _,e=requireActor(ctx,tx,a,security.BlueprintWrite,true,now);e!=nil{return BlueprintRecord{},e}
+ out,e:=putBlueprintTx(ctx,tx,d,expected);if e!=nil{return out,e}
+ if e=audit(ctx,tx,now,"human",a.UserID,"blueprint.put",d.ID,"success");e!=nil{return BlueprintRecord{},e}
+ if e=tx.Commit();e!=nil{return BlueprintRecord{},e};return out,nil
+}
+
+// putBlueprintTx is the common revision write; callers own authorization,
+// audit and transaction scope, including source provenance on Git imports.
+func putBlueprintTx(ctx context.Context,tx *sql.Tx,d blueprint.Definition,expected uint64)(BlueprintRecord,error){
 	var out BlueprintRecord
 	if e := d.Validate(); e != nil {
 		return out, e
@@ -91,14 +101,6 @@ func (s *Store) PutBlueprint(ctx context.Context, a SessionActor, d blueprint.De
 	}
 	raw, e := json.Marshal(d)
 	if e != nil {
-		return out, e
-	}
-	tx, e := s.db.BeginTx(ctx, nil)
-	if e != nil {
-		return out, e
-	}
-	defer tx.Rollback()
-	if _, e = requireActor(ctx, tx, a, security.BlueprintWrite, true, now); e != nil {
 		return out, e
 	}
 	var actual uint64
@@ -127,13 +129,7 @@ func (s *Store) PutBlueprint(ctx context.Context, a SessionActor, d blueprint.De
 	if _, e = tx.ExecContext(ctx, "INSERT INTO blueprint_revisions(blueprint_id,revision,definition) VALUES(?,?,?)", d.ID, expected+1, raw); e != nil {
 		return out, e
 	}
-	if e = audit(ctx, tx, now, "human", a.UserID, "blueprint.put", d.ID, "success"); e != nil {
-		return out, e
-	}
-	if e = tx.Commit(); e != nil {
-		return out, e
-	}
-	return BlueprintRecord{Definition: d, Revision: expected + 1}, nil
+	return BlueprintRecord{Definition:d,Revision:expected+1},nil
 }
 
 func (s *Store) CheckBlueprintActor(ctx context.Context, a SessionActor, now time.Time) error {

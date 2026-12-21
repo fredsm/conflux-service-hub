@@ -11,6 +11,7 @@ import (
 )
 
 func (h *HumanAuth) registerBlueprints(mux *http.ServeMux, protect protectFunc) {
+ h.registerGit(mux,protect)
  h.registerBlueprintDeployments(mux,protect)
 	mux.HandleFunc("GET /management/v1/blueprints", protect(security.BlueprintRead, h.blueprintList))
 	mux.HandleFunc("GET /management/v1/blueprints/{id}", protect(security.BlueprintRead, h.blueprintGet))

@@ -71,6 +71,15 @@ func TestHumanHTTPSBoundaryAndRBAC(t *testing.T){
  if w=req("GET","/blueprints", "",vc,"","",true);w.Code!=200||!strings.Contains(w.Body.String(),`"deployment_available":false`){t.Fatal("blueprint read",w.Code,w.Body.String())}
  if w=req("GET","/blueprints/example/revisions/1","",c,"","",true);w.Code!=200{t.Fatal("blueprint history",w.Code)}
  if w=req("GET","/blueprints/example/revisions","",c,"","",true);w.Code!=200{t.Fatal("blueprint history list",w.Code)}
+ gitBody:=`{"definition":{"id":"git-source","name":"Source","provider":"github","repository":"owner/repo","ref_kind":"branch","ref":"main","path":"blueprints","enabled":true},"expected_revision":0}`
+ if w=req("GET","/git-repositories","",nil,"","",true);w.Code!=401{t.Fatal("anonymous Git access",w.Code)}
+ if w=req("GET","/git-repositories","",vc,"","",true);w.Code!=403{t.Fatal("viewer Git access",w.Code)}
+ if w=req("PUT","/git-repositories/git-source",gitBody,c,"","",true);w.Code!=403{t.Fatal("Git CSRF",w.Code)}
+ if w=req("PUT","/git-repositories/git-source",gitBody,c,proof,"",true);w.Code!=200{t.Fatal("Git registry",w.Code,w.Body.String())}
+ if w=req("GET","/git-repositories/git-source/status","",c,"","",true);w.Code!=200||!strings.Contains(w.Body.String(),"never-refreshed"){t.Fatal("Git status",w.Code,w.Body.String())}
+ if w=req("PUT","/git-repositories/git-source",gitBody,c,proof,"",true);w.Code!=409{t.Fatal("Git stale revision",w.Code)}
+ if w=req("GET","/git-repositories/git-source/revisions/1","",c,"","",true);w.Code!=200{t.Fatal("Git history",w.Code)}
+ if w=req("GET","/git-repositories/git-source/snapshots","",c,"","",true);w.Code!=200{t.Fatal("Git snapshots",w.Code)}
  softwareBody:=`{"definition":{"id":"test-registry","name":"Test","provider":"manual","enabled":true},"expected_revision":0}`
  if w=req("GET","/software/registries","",nil,"","",true);w.Code!=401{t.Fatal("anonymous software access",w.Code)}
  if w=req("PUT","/software/registries/test-registry",softwareBody,vc,proof,"",true);w.Code!=403{t.Fatal("viewer wrote registry",w.Code)}

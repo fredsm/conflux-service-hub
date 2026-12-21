@@ -15,6 +15,7 @@ import (
 
 func dropSchema21ForTest(t *testing.T, s *Store) {
 	t.Helper()
+ dropSchema22ForTest(t,s)
 	if _, e := s.db.Exec("DROP TABLE blueprint_flux_owners; DROP TABLE blueprint_deployment_revisions; DROP TABLE blueprint_deployments; DELETE FROM schema_migrations WHERE version=21; PRAGMA user_version=20"); e != nil {
 		t.Fatal(e)
 	}

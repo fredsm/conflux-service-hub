@@ -137,6 +137,22 @@ func FetchMetadata(ctx context.Context, r Registry, raw string, token []byte) ([
 	if (r.Credential != nil) != (len(token) > 0) || len(token) > 8192 || (len(token) > 0 && !metadataBearer.Match(token)) {
 		return nil, ErrInvalid
 	}
+ return fetchMetadataURL(ctx,u,token,r.Provider==GitHub,MaxMetadataBytes,"CONFLUX-Software-Discovery")
+}
+
+// FetchGitHubConfiguration permits only fixed Git data reads in a registered
+// repository. It uses the same DNS pinning and TLS/redirect fences as release
+// metadata, not the software registry or a generic relay.
+func FetchGitHubConfiguration(ctx context.Context,repo,path string,token []byte)([]byte,error){
+ if !repository.MatchString(repo)||len(path)>256||len(token)>8192||len(token)>0&&!metadataBearer.Match(token){return nil,ErrInvalid}
+ if !gitDataPath.MatchString(path)||strings.Contains(path,"..")||strings.Contains(path,"//"){return nil,ErrInvalid}
+ u:=&url.URL{Scheme:"https",Host:"api.github.com",Path:"/repos/"+repo+"/git/"+path}
+ return fetchMetadataURL(ctx,u,token,true,2<<20,"CONFLUX-Git-Configuration")
+}
+
+var gitDataPath=regexp.MustCompile("^(ref/(heads|tags)/[A-Za-z0-9_][A-Za-z0-9_./-]*|(tags|commits|trees|blobs)/[0-9a-f]{40})$")
+
+func fetchMetadataURL(ctx context.Context,u *url.URL,token []byte,github bool,maxBytes int,userAgent string)([]byte,error){
 	local, e := localMetadataAddresses()
 	if e != nil {
 		return nil, e
@@ -175,11 +191,11 @@ func FetchMetadata(ctx context.Context, r Registry, raw string, token []byte) ([
 		return nil, ErrProvider
 	}
 	req.Header.Set("Accept", "application/json")
-	if r.Provider == GitHub {
+	if github {
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	}
-	req.Header.Set("User-Agent", "CONFLUX-Software-Discovery")
+	req.Header.Set("User-Agent", userAgent)
 	if len(token) > 0 {
 		req.Header.Set("Authorization", "Bearer "+string(token))
 		defer req.Header.Del("Authorization")
@@ -195,14 +211,14 @@ func FetchMetadata(ctx context.Context, r Registry, raw string, token []byte) ([
 	if resp.StatusCode == 404 {
 		return nil, ErrNoRelease
 	}
-	if resp.StatusCode != 200 || resp.ContentLength > MaxMetadataBytes || (resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity") {
+	if resp.StatusCode != 200 || resp.ContentLength > int64(maxBytes) || (resp.Header.Get("Content-Encoding") != "" && resp.Header.Get("Content-Encoding") != "identity") {
 		return nil, ErrProvider
 	}
-	rawBody, e := io.ReadAll(io.LimitReader(resp.Body, MaxMetadataBytes+1))
+	rawBody, e := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
 	if e != nil {
 		return nil, ErrProvider
 	}
-	if len(rawBody) > MaxMetadataBytes {
+	if len(rawBody) > maxBytes {
 		return nil, ErrLimit
 	}
 	return rawBody, nil

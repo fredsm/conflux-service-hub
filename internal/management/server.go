@@ -152,6 +152,7 @@ func middleware(mux *http.ServeMux) http.Handler {
 		_,route:=mux.Handler(r)
   timeout:=10*time.Second
   if route=="GET /management/v1/software/distribution/{id}" {timeout=4*time.Minute}
+  if route=="POST /management/v1/git-repositories/{id}/refresh" {timeout=50*time.Second}
   ctx,cancel:=context.WithTimeout(r.Context(),timeout)
 		defer cancel()
 		r=r.WithContext(ctx)

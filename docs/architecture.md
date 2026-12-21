@@ -58,3 +58,7 @@ Stage 11A–11C: [Network service configuration foundation](stage-11-foundation.
 ## Stage 12D–12F checkpoint
 
 [Local Blueprint deployments](stage-12-deployment.md) resolve typed inputs and existing resource bindings, preview transactionally, then instantiate exact approved plans under exclusive Flux ownership on schema 21. Runtime application uses the existing orchestrator and is not an atomic multi-service transaction. Reconciliation, Git and remote orchestration remain later checkpoints.
+
+## Stage 12G–12I checkpoint
+
+[Git configuration sources](stage-12-git.md) add a read-only provider registry, scoped Vault grants, commit-pinned immutable snapshots and explicit Blueprint import provenance on schema 22. The existing native transport and Vault security boundaries are retained; no source code execution or automatic reconciliation is enabled.
