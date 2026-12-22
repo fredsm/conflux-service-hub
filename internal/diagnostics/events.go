@@ -3,6 +3,7 @@ package diagnostics
 
 import (
 	"regexp"
+ "errors"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,6 +44,7 @@ type Journal struct {
 	events                        ring[Event]
 	traces                        ring[TraceEvent]
 	traceEnabled, pipelineEnabled atomic.Bool
+ traceLimit int
 }
 
 func New(limit int) *Journal {
@@ -60,7 +62,7 @@ func cleanID(id string) string {
 func validAction(component, action string) bool {
 	switch component {
 	case "core":
-		return action == "apply" || action == "ready" || action == "stopped" || action == "transfer.cleanup" || action == "trace.config"
+		return action == "apply" || action == "ready" || action == "stopped" || action == "transfer.cleanup" || action == "trace.config" || action == "maintenance.checkpoint"
 	case "orchestrator":
 		switch action {
 		case "validate", "apply", "restore", "close", "blueprint.apply", "blueprint.reconcile", "blueprint.recover", "cache.purge", "worker.start", "worker.dispatch", "embedded.retry":
@@ -101,3 +103,18 @@ func (j *Journal) Snapshot() []Event {
 	}
 	return out
 }
+
+ // ConfigureRetention is a startup setting. Zero events preserves the existing
+ // default; resizing preserves newest entries and sequence numbers.
+ func (j *Journal) ConfigureRetention(events,traces int)error{
+  if events<0||events>10000||traces<1||traces>10000{return errors.New("invalid diagnostic retention")}
+  j.mu.Lock();defer j.mu.Unlock()
+  if j.traceEnabled.Load(){return errors.New("configure retention before tracing")}
+  if events>0&&j.events.limit!=events{
+   prev:=j.events
+   j.events=ring[Event]{limit:events,next:prev.next}
+   for i:=max(0,len(prev.rows)-events);i<len(prev.rows);i++{j.events.append(prev.at(i))}
+  }
+  j.traceLimit=traces
+  return nil
+ }

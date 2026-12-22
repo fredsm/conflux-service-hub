@@ -25,6 +25,7 @@ import (
  "github.com/fredsm/conflux-service-hub/internal/reliability"
 	"github.com/fredsm/conflux-service-hub/internal/ingress"
 	"github.com/fredsm/conflux-service-hub/internal/management"
+ "github.com/fredsm/conflux-service-hub/internal/maintenance"
  "github.com/fredsm/conflux-service-hub/internal/processing"
 	"github.com/fredsm/conflux-service-hub/internal/schema"
  "github.com/fredsm/conflux-service-hub/internal/remoteagent"
@@ -110,7 +111,12 @@ func run() (resultErr error) {
 	recoverAdmin := flag.String("recover-admin", "", "reset an existing administrator locally")
 	stdin := flag.Bool("password-stdin", false, "read provisioning password from stdin")
 	minimum := flag.Int("password-min-length", 12, "minimum new password length in bytes (12-128)")
-	flag.Parse()
+	maintenanceAction := flag.String("maintenance", "", "local check, checkpoint, backup, verify or restore")
+ maintenanceSource := flag.String("maintenance-source", "", "source backup directory for verify or restore")
+ maintenanceDestination := flag.String("maintenance-destination", "", "new private backup or restore directory")
+ maintenanceKind := flag.String("maintenance-kind", "database", "backup kind: database or recovery")
+ maintenanceConfirm := flag.Bool("maintenance-confirm", false, "confirm sensitive key export or restore staging")
+ flag.Parse()
 	if *minimum < 12 || *minimum > 128 {
 		return errors.New("password minimum must be between 12 and 128 bytes")
 	}
@@ -123,7 +129,14 @@ func run() (resultErr error) {
 	if *keyDir == "" {
 		*keyDir = vault.DefaultKeyDir(*database)
 	}
-	if *rotateVault || *checkVault {
+	if *maintenanceAction != "" {
+ if *rotateVault || *checkVault || *bootstrap != "" || *recoverAdmin != "" || *showVersion || *buildInfo || *schemaOnly { return errors.New("conflicting maintenance arguments") }
+ ctx,stop:=signal.NotifyContext(context.Background(),os.Interrupt,syscall.SIGTERM);defer stop()
+ call,cancel:=context.WithTimeout(ctx,5*time.Minute);defer cancel()
+ if e:=runMaintenance(call,*maintenanceAction,*database,*keyDir,*maintenanceSource,*maintenanceDestination,*maintenanceKind,*maintenanceConfirm);e!=nil {fmt.Fprintln(os.Stderr,e);return e};return nil
+ }
+ if *maintenanceSource!=""||*maintenanceDestination!=""||*maintenanceKind!="database"||*maintenanceConfirm{return errors.New("maintenance action required")}
+ if *rotateVault || *checkVault {
 		if e := privateVaultDatabase(*database); e != nil {
 			return e
 		}
@@ -176,6 +189,7 @@ func run() (resultErr error) {
 	}
 	traceHTTP,tracePipeline,err:=diagnostics.TraceOptions(os.Getenv("CONFLUX_TRACE_HTTP"),os.Getenv("CONFLUX_TRACE_PIPELINE"))
  if err!=nil{diagnostics.LogLifecycle("core","trace.config",false);return err}
+ retention,err:=maintenance.ParseRetention(os.Getenv);if err!=nil{return err}
  placement, err := readDeploymentPlacement(os.Getenv, runtime.GOOS, os.Geteuid())
 	if err != nil {
 		return err
@@ -280,6 +294,8 @@ func run() (resultErr error) {
   if !shutdownStarted{resultErr=errors.Join(resultErr,app.Close())}
   if resultErr==nil{diagnostics.LogLifecycle("core","stopped",true)}
  }()
+ if err:=app.Store.SetRemoteReceiptRetention(retention.RemoteReceiptHours);err!=nil{return err}
+ if err:=app.Orchestrator.Events.ConfigureRetention(retention.Events,retention.Traces);err!=nil{return err}
  if err:=app.Orchestrator.Events.ConfigureTracing(traceHTTP,tracePipeline);err!=nil{return err}
  if *softwareAcquisition {
   call,cancel:=context.WithTimeout(context.Background(),10*time.Second)
@@ -317,7 +333,7 @@ func run() (resultErr error) {
 	managementGate:=reliability.NewGate(reliability.ManagementRequests)
  managementServer := server(ingress.Wrap(human.LimitRequests(management.HandlerWithHumanSecurity(version, app.Health, app.Library.Catalog, app.Orchestrator.List, human, app.Orchestrator.Events),managementGate)))
  recoveryCtx,recoveryCancel:=context.WithTimeout(context.Background(),3*time.Second)
- err=app.StartRecovery(recoveryCtx);recoveryCancel();if err!=nil{return err}
+ err=app.StartRecovery(recoveryCtx,retention.CheckpointInterval);recoveryCancel();if err!=nil{return err}
  managementListener:=remoteagent.LimitListener(l,reliability.ManagementConnections)
 	probeServer := server(management.ProbeHandler(version, app.Health))
 	if *cert != "" {

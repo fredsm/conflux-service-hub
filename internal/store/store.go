@@ -25,6 +25,7 @@ type Store struct {
 	discoveryActive   map[string]bool
 	db                *sql.DB
  stateDirectory string
+ remoteReceiptHours atomic.Int64
 	httpsFiles        atomic.Bool
 	workerExecution   atomic.Bool
 	tcpDeployment     atomic.Pointer[tcpDeployment]

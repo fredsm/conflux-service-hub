@@ -163,3 +163,5 @@ Stage 13G–13I: [Central metrics, latency/resource observations and protected h
 Stage 13J–13L: [Structured lifecycle logs, opt-in HTTP/Flux and pipeline tracing, filtered bounded diagnostic history and export](stage-13-logging.md) on unchanged schema 26. Existing security audit, updater probe and deployment defaults remain separate.
 
 Stage 13M–13O: [Shared-deadline shutdown, conservative runtime recovery and overload protection](stage-13-reliability.md) on schema 26. Authorization and deployment opt-ins remain unchanged; target LXC stress and stop-time acceptance are required.
+
+Stage 13P–13R: [Local SQLite diagnostics, verified operational backup and staged recovery, retention configuration and passive maintenance scheduling](stage-13-maintenance.md) on unchanged schema 26. Updater backup/rollback and native deployment privilege boundaries remain unchanged. Native recovery drill and target LXC acceptance remain pending.

@@ -56,11 +56,13 @@ func scanRemoteOperation(row interface{ Scan(...any) error }) (RemoteOperation, 
 func getRemoteOperation(ctx context.Context, tx *sql.Tx, id string) (RemoteOperation, error) {
 	return scanRemoteOperation(tx.QueryRowContext(ctx, "SELECT "+operationColumns+" FROM remote_operations WHERE id=?", id))
 }
-func expireRemoteOperations(ctx context.Context, tx *sql.Tx, now time.Time) error {
+func expireRemoteOperations(ctx context.Context, tx *sql.Tx, now time.Time, retention ...time.Duration) error {
 	if _, e := tx.ExecContext(ctx, "UPDATE remote_operations SET state='expired' WHERE expires_at<=? AND state IN ('queued','dispatched')", now.Unix()); e != nil {
 		return e
 	}
-	_, e := tx.ExecContext(ctx, "DELETE FROM remote_operations WHERE created_at<? AND state NOT IN ('queued','dispatched')", now.Add(-24*time.Hour).Unix())
+	age:=24*time.Hour
+ if len(retention)==1&&retention[0]>=age&&retention[0]<=720*time.Hour{age=retention[0]}
+ _, e := tx.ExecContext(ctx, "DELETE FROM remote_operations WHERE created_at<? AND state NOT IN ('queued','dispatched')", now.Add(-age).Unix())
 	return e
 }
 
@@ -106,7 +108,7 @@ func (s *Store) QueueRemoteOperation(ctx context.Context, a SessionActor, t remo
 	if e = remoteWorkActor(ctx, tx, a, now); e != nil {
 		return out, e
 	}
-	if e = expireRemoteOperations(ctx, tx, now); e != nil {
+	if e = expireRemoteOperations(ctx, tx, now, s.remoteReceiptRetention()); e != nil {
 		return out, e
 	}
 	old, e := getRemoteOperation(ctx, tx, t.ID)
@@ -176,8 +178,8 @@ func (s *Store) RemoteOperation(ctx context.Context, id string, now time.Time) (
 // Reconcile work within the already authenticated heartbeat transaction.
 // Full replacement snapshots, no incremental commands, and no re-dispatch
 // of an operation whose acknowledgement may have been lost.
-func remoteWorkTx(ctx context.Context, tx *sql.Tx, h remoteagent.Heartbeat, cred AgentCredential, now time.Time, ack *remoteagent.Ack) error {
-	if e := expireRemoteOperations(ctx, tx, now); e != nil {
+func remoteWorkTx(ctx context.Context, tx *sql.Tx, h remoteagent.Heartbeat, cred AgentCredential, now time.Time, ack *remoteagent.Ack, retention ...time.Duration) error {
+	if e := expireRemoteOperations(ctx, tx, now, retention...); e != nil {
 		return e
 	}
 	rows, e := remoteAssignmentRows(ctx, tx, cred.NodeID)

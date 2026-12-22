@@ -190,7 +190,7 @@ func (s *Store) RecordAgentHeartbeat(ctx context.Context, state *tls.ConnectionS
 		return ack, remoteagent.ErrRate
 	}
 	ack = remoteagent.Ack{Protocol: remoteagent.Protocol, CoreIdentity: core, NodeID: h.NodeID, NodeRevision: n.Revision, IntervalSeconds: int(remoteagent.Interval / time.Second)}
-	if e = remoteWorkTx(ctx, tx, h, cred, now, &ack); e != nil {
+	if e = remoteWorkTx(ctx, tx, h, cred, now, &ack, s.remoteReceiptRetention()); e != nil {
 		return remoteagent.Ack{}, e
 	}
 	// Keep bounded observations only for grants still authorized, not job

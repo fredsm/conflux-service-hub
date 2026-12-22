@@ -3,6 +3,7 @@ package core
 
 import (
 	"context"
+ "errors"
 	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"net/http"
 	"net/netip"
@@ -457,7 +458,10 @@ func (a *App) EnableIndependentIngress() error { return a.Plane.EnableIndependen
 
 // StartRecovery starts one low-frequency supervisor for failed embedded
 // activations. Only the daemon opts in; no work is done without failures.
-func(a *App) StartRecovery(ctx context.Context)error{
+func(a *App) StartRecovery(ctx context.Context,checkpoint ...time.Duration)error{
+ var interval time.Duration
+ if len(checkpoint)>1{return errors.New("invalid maintenance interval")};if len(checkpoint)==1{interval=checkpoint[0]}
+ if interval!=0&&(interval<5*time.Minute||interval>24*time.Hour){return errors.New("invalid maintenance interval")}
  if err:=reliability.Lock(ctx,&a.workerMu);err!=nil{return err}
  defer a.workerMu.Unlock()
  if a.workersClosed||a.recoveryCancel!=nil{return workerproc.ErrConflict}
@@ -466,11 +470,18 @@ func(a *App) StartRecovery(ctx context.Context)error{
  go func(){
   defer close(a.recoveryDone)
   ticker:=time.NewTicker(5*time.Second);defer ticker.Stop()
+  next:=time.Now().Add(interval)
   for{select{
   case <-life.Done():return
   case <-ticker.C:
    call,cancel:=context.WithTimeout(life,3*time.Second)
    _=a.Orchestrator.ReconcileEmbedded(call,time.Now());cancel()
+   if interval>0&&life.Err()==nil&&!time.Now().Before(next){
+    call,cancel:=context.WithTimeout(life,3*time.Second)
+    e:=a.Store.PassiveCheckpoint(call);cancel()
+    a.Orchestrator.Events.Record("core","","maintenance.checkpoint",e==nil)
+    next=time.Now().Add(interval)
+   }
   }}
  }()
  return nil

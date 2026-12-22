@@ -42,7 +42,8 @@ func (j *Journal) ConfigureTracing(enabled, pipeline bool) error {
 	j.traceEnabled.Store(enabled)
 	j.pipelineEnabled.Store(pipeline)
 	if enabled {
-		j.traces.limit = TraceCapacity
+		j.traces.limit = j.traceLimit
+ if j.traces.limit==0{j.traces.limit=TraceCapacity}
 	} else {
 		j.traces = ring[TraceEvent]{}
 	}

@@ -111,7 +111,8 @@ type platformSnapshot struct {
 	Components          map[string]string               `json:"components"`
 	Process             observability.Process           `json:"process"`
 	StateDisk           *store.DiskPressure             `json:"state_disk,omitempty"`
-	Database            store.DatabaseMetrics           `json:"database"`
+	DatabaseLayout *store.DatabaseLayout `json:"database_layout,omitempty"`
+ Database            store.DatabaseMetrics           `json:"database"`
 	Fluxes              *serviceCounts                  `json:"fluxes,omitempty"`
 	EmbeddedHTTP        *runtime.HTTPSummary            `json:"embedded_http,omitempty"`
 	Listeners           *listenerSummary                `json:"listeners,omitempty"`
@@ -167,6 +168,7 @@ func (h *HumanAuth) platformSnapshot(ctx context.Context, health func(context.Co
 		out.ManagementAdmission = &v
 	}
 	s := out.Components
+ if layout,e:=h.db.DatabaseLayout(ctx);e==nil{out.DatabaseLayout=&layout}
 	if disk, ok := h.db.StateDisk(); ok {
 		out.StateDisk = &disk
 		s["state_disk"] = "ready"
