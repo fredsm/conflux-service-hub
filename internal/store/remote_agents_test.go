@@ -22,6 +22,7 @@ import (
 
 func dropSchema25ForTest(t *testing.T, s *Store) {
 	t.Helper()
+	dropSchema26ForTest(t, s)
 	if _, e := s.db.Exec("DROP TABLE remote_agent_credentials; DELETE FROM permissions WHERE permission='management.remote-agents.write'; DELETE FROM schema_migrations WHERE version=25; PRAGMA user_version=24"); e != nil {
 		t.Fatal(e)
 	}

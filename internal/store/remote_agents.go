@@ -154,10 +154,6 @@ func (s *Store) RecordAgentHeartbeat(ctx context.Context, state *tls.ConnectionS
 	if e != nil {
 		return ack, e
 	}
-	raw, e := json.Marshal(h)
-	if e != nil || len(raw) > remoteagent.MaxBody {
-		return ack, remoteagent.ErrInvalid
-	}
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return ack, e
@@ -193,13 +189,34 @@ func (s *Store) RecordAgentHeartbeat(ctx context.Context, state *tls.ConnectionS
 	if cred.LastSeen != nil && now.Unix()-*cred.LastSeen < 5 {
 		return ack, remoteagent.ErrRate
 	}
+	ack = remoteagent.Ack{Protocol: remoteagent.Protocol, CoreIdentity: core, NodeID: h.NodeID, NodeRevision: n.Revision, IntervalSeconds: int(remoteagent.Interval / time.Second)}
+	if e = remoteWorkTx(ctx, tx, h, cred, now, &ack); e != nil {
+		return remoteagent.Ack{}, e
+	}
+	// Keep bounded observations only for grants still authorized, not job
+	// result bodies (those live in separately scoped operation receipts).
+	h.Result = nil
+	observed := []remoteagent.Observation{}
+	for _, o := range h.Observed {
+		for _, g := range ack.Assignments {
+			if o.ID == g.ID && o.Revision == g.Revision {
+				observed = append(observed, o)
+				break
+			}
+		}
+	}
+	h.Observed = observed
+	raw, e := json.Marshal(h)
+	if e != nil || len(raw) > remoteagent.MaxBody {
+		return remoteagent.Ack{}, remoteagent.ErrInvalid
+	}
 	if _, e = tx.ExecContext(ctx, "UPDATE remote_agent_credentials SET last_seen=?,report=? WHERE fingerprint=?", now.Unix(), raw, cred.Fingerprint); e != nil {
 		return ack, e
 	}
 	if e = tx.Commit(); e != nil {
 		return ack, e
 	}
-	return remoteagent.Ack{Protocol: remoteagent.Protocol, CoreIdentity: core, NodeID: h.NodeID, NodeRevision: n.Revision, IntervalSeconds: int(remoteagent.Interval / time.Second)}, nil
+	return ack, nil
 }
 
 type AgentStatus struct {

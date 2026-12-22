@@ -1,5 +1,5 @@
 // Package remoteagent defines the isolated Core/agent heartbeat protocol.
-// It has no executor, shell, file transfer, Vault or management client.
+// It exposes only scoped leased static execution, not shell, file transfer, Vault or a management client.
 package remoteagent
 
 import (
@@ -25,7 +25,7 @@ const (
 	HeartbeatPath = "/agent/v1/heartbeat"
 	Interval      = 15 * time.Second
 	OfflineAfter  = 60 * time.Second
-	MaxBody       = 8 << 10
+	MaxBody       = 64 << 10
 )
 
 var (
@@ -50,30 +50,35 @@ type Heartbeat struct {
 	OS           string   `json:"os"`
 	Arch         string   `json:"arch"`
 	Features     []string `json:"features"`
-	// No executable Flux capabilities are implemented in this stage.
+	// Static-only capabilities are explicitly negotiated.
 	Capabilities []topology.Capability `json:"capabilities"`
+	Observed     []Observation         `json:"observed,omitempty"`
+	Result       *Result               `json:"result,omitempty"`
 }
 
 func (h Heartbeat) Validate() error {
-	if h.Protocol != Protocol || !NodeIDValid(h.NodeID) || !CoreIDValid(h.CoreIdentity) || !versionPattern.MatchString(h.Version) || h.OS != "linux" || (h.Arch != "amd64" && h.Arch != "arm64") || len(h.Features) != 1 || h.Features[0] != "heartbeat-v1" || len(h.Capabilities) != 0 {
+	if h.Protocol != Protocol || !NodeIDValid(h.NodeID) || !CoreIDValid(h.CoreIdentity) || !versionPattern.MatchString(h.Version) || h.OS != "linux" || (h.Arch != "amd64" && h.Arch != "arm64") {
 		return ErrInvalid
 	}
-	return nil
+	return h.validateWork()
 }
 
 type Ack struct {
-	Protocol        string `json:"protocol"`
-	CoreIdentity    string `json:"core_identity"`
-	NodeID          string `json:"node_id"`
-	NodeRevision    uint64 `json:"node_revision"`
-	IntervalSeconds int    `json:"interval_seconds"`
+	Protocol        string        `json:"protocol"`
+	CoreIdentity    string        `json:"core_identity"`
+	NodeID          string        `json:"node_id"`
+	NodeRevision    uint64        `json:"node_revision"`
+	IntervalSeconds int           `json:"interval_seconds"`
+	LeaseSeconds    int           `json:"lease_seconds,omitempty"`
+	Assignments     []StaticGrant `json:"assignments,omitempty"`
+	Task            *Task         `json:"task,omitempty"`
 }
 
 func (a Ack) Validate(h Heartbeat) error {
 	if a.Protocol != Protocol || a.CoreIdentity != h.CoreIdentity || a.NodeID != h.NodeID || a.NodeRevision == 0 || a.NodeRevision > topology.MaxRevisions || a.IntervalSeconds != int(Interval/time.Second) {
 		return ErrInvalid
 	}
-	return nil
+	return a.validateWork(h)
 }
 func Decode(raw []byte, dst any) error {
 	if len(raw) == 0 || len(raw) > MaxBody {

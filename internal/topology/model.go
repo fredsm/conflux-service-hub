@@ -174,7 +174,7 @@ func Evaluate(d flux.Definition, revision uint64, nodes []NodeView, c Constraint
 			x.Reasons = append(x.Reasons, "capability_unavailable")
 		}
 		if node.ID != LocalID {
-			x.Reasons = append(x.Reasons, "remote_execution_unavailable")
+			x.Reasons = append(x.Reasons, "explicit_remote_assignment_required")
 		} else {
 			if n.State != "local" {
 				x.Reasons = append(x.Reasons, "core_unavailable")

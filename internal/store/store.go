@@ -9,9 +9,9 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"time"
+	"sync"
 	"sync/atomic"
- "sync"
+	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/schema"
 
@@ -21,16 +21,16 @@ import (
 const SchemaVersion = schema.Current
 
 type Store struct {
- discoveryMu sync.Mutex
- discoveryActive map[string]bool
-	db *sql.DB
-	httpsFiles atomic.Bool
- workerExecution atomic.Bool
- tcpDeployment atomic.Pointer[tcpDeployment]
- udpDeployment atomic.Pointer[udpDeployment]
- forwardDeployment atomic.Pointer[forwardDeployment]
-	sftpFiles atomic.Bool
- davFiles atomic.Bool
+	discoveryMu       sync.Mutex
+	discoveryActive   map[string]bool
+	db                *sql.DB
+	httpsFiles        atomic.Bool
+	workerExecution   atomic.Bool
+	tcpDeployment     atomic.Pointer[tcpDeployment]
+	udpDeployment     atomic.Pointer[udpDeployment]
+	forwardDeployment atomic.Pointer[forwardDeployment]
+	sftpFiles         atomic.Bool
+	davFiles          atomic.Bool
 }
 
 // Open initializes a local database. The parent directory must be trusted and
@@ -141,7 +141,9 @@ func (s *Store) migrate(ctx context.Context) error {
 			"INSERT INTO schema_migrations (version, applied_at) VALUES (3, strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
 			"PRAGMA user_version = 3",
 		} {
-			if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 3: %w",err)}
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration 3: %w", err)
+			}
 		}
 	}
 	if current < 4 {
@@ -152,85 +154,132 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 	}
 	if current < 5 {
-		if err := migrateHumanSecurity(ctx, tx); err != nil { return fmt.Errorf("migration 5: %w",err) }
+		if err := migrateHumanSecurity(ctx, tx); err != nil {
+			return fmt.Errorf("migration 5: %w", err)
+		}
 	}
 	if current < 6 {
-		if err := migrateClientSecurity(ctx,tx); err != nil { return fmt.Errorf("migration 6: %w",err) }
+		if err := migrateClientSecurity(ctx, tx); err != nil {
+			return fmt.Errorf("migration 6: %w", err)
+		}
 	}
 	if current < 7 {
-		if err := migrateVault(ctx,tx); err != nil { return fmt.Errorf("migration 7: %w",err) }
+		if err := migrateVault(ctx, tx); err != nil {
+			return fmt.Errorf("migration 7: %w", err)
+		}
 	}
 	if current < 8 {
-		if err := migrateConnectivity(ctx, tx); err != nil { return fmt.Errorf("migration 8: %w", err) }
+		if err := migrateConnectivity(ctx, tx); err != nil {
+			return fmt.Errorf("migration 8: %w", err)
+		}
 	}
 	if current < 9 {
 		// Schema 9 admits new TLS profile and Vault material types. Old
 		// executables must not interpret their configuration as schema 8.
 		for _, stmt := range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (9,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", "PRAGMA user_version=9"} {
-			if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 9: %w",err)}
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration 9: %w", err)
+			}
 		}
 	}
 	if current < 10 {
-		if err := migrateClientCertificates(ctx,tx);err!=nil{return fmt.Errorf("migration 10: %w",err)}
+		if err := migrateClientCertificates(ctx, tx); err != nil {
+			return fmt.Errorf("migration 10: %w", err)
+		}
 	}
 	if current < 11 {
 		// Schema 11 permits explicit listener activation. Legacy records remain disabled.
-		for _,stmt:=range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (11,strftime('%Y-%m-%dT%H:%M:%fZ','now'))","PRAGMA user_version=11"} {
-			if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 11: %w",err)}
+		for _, stmt := range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (11,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", "PRAGMA user_version=11"} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration 11: %w", err)
+			}
 		}
 	}
 	if current < 12 {
-		if err := migratePipelines(ctx, tx); err != nil { return fmt.Errorf("migration 12: %w", err) }
+		if err := migratePipelines(ctx, tx); err != nil {
+			return fmt.Errorf("migration 12: %w", err)
+		}
 	}
 	if current < 13 {
-		if err := migratePayloadCrypto(ctx, tx); err != nil { return fmt.Errorf("migration 13: %w", err) }
+		if err := migratePayloadCrypto(ctx, tx); err != nil {
+			return fmt.Errorf("migration 13: %w", err)
+		}
 	}
 	if current < 14 {
 		// Schema 14 introduces CDN settings and typed cache policies; older binaries cannot safely interpret them.
 		for _, stmt := range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (14,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", "PRAGMA user_version=14"} {
-			if _, err := tx.ExecContext(ctx, stmt); err != nil { return fmt.Errorf("migration 14: %w", err) }
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration 14: %w", err)
+			}
 		}
 	}
 	if current < 15 {
-		if err := migrateFileServices(ctx, tx); err != nil { return fmt.Errorf("migration 15: %w", err) }
+		if err := migrateFileServices(ctx, tx); err != nil {
+			return fmt.Errorf("migration 15: %w", err)
+		}
 	}
 	if current < 16 {
- if err := migrateWorkerGroups(ctx,tx);err!=nil{return fmt.Errorf("migration 16: %w",err)}
- }
- if current < 17 {
-  if err := migrateSoftware(ctx,tx);err!=nil{return fmt.Errorf("migration 17: %w",err)}
- }
- if current < 18 {
-  // Network resource and listener contracts cannot be decoded by schema-17 binaries.
-  for _,stmt:=range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (18,strftime('%Y-%m-%dT%H:%M:%fZ','now'))","PRAGMA user_version=18"}{
-   if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 18: %w",err)}
-  }
- }
- if current < 19 {
-  // Schema 19 adds restrictive destination policy fields. Older binaries must never ignore them.
-  for _,stmt:=range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (19,strftime('%Y-%m-%dT%H:%M:%fZ','now'))","PRAGMA user_version=19"}{
-   if _,err:=tx.ExecContext(ctx,stmt);err!=nil{return fmt.Errorf("migration 19: %w",err)}
-  }
- }
- if current < 20 {
-  if err := migrateBlueprints(ctx,tx);err!=nil{return fmt.Errorf("migration 20: %w",err)}
- }
- if current < 21 {
-  if err := migrateBlueprintDeployments(ctx,tx);err!=nil{return fmt.Errorf("migration 21: %w",err)}
- }
- if current < 22 {
-  if err := migrateGitConfiguration(ctx,tx);err!=nil{return fmt.Errorf("migration 22: %w",err)}
- }
- if current < 23 {
-  if err:=migrateReconciliation(ctx,tx);err!=nil{return fmt.Errorf("migration 23: %w",err)}
- }
- if current < 24 {
-  if err:=migrateTopology(ctx,tx);err!=nil{return fmt.Errorf("migration 24: %w",err)}
- }
- if current < 25 {
-  if err:=migrateRemoteAgents(ctx,tx);err!=nil{return fmt.Errorf("migration 25: %w",err)}
- }
- return tx.Commit()
+		if err := migrateWorkerGroups(ctx, tx); err != nil {
+			return fmt.Errorf("migration 16: %w", err)
+		}
+	}
+	if current < 17 {
+		if err := migrateSoftware(ctx, tx); err != nil {
+			return fmt.Errorf("migration 17: %w", err)
+		}
+	}
+	if current < 18 {
+		// Network resource and listener contracts cannot be decoded by schema-17 binaries.
+		for _, stmt := range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (18,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", "PRAGMA user_version=18"} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration 18: %w", err)
+			}
+		}
+	}
+	if current < 19 {
+		// Schema 19 adds restrictive destination policy fields. Older binaries must never ignore them.
+		for _, stmt := range []string{"INSERT INTO schema_migrations(version,applied_at) VALUES (19,strftime('%Y-%m-%dT%H:%M:%fZ','now'))", "PRAGMA user_version=19"} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration 19: %w", err)
+			}
+		}
+	}
+	if current < 20 {
+		if err := migrateBlueprints(ctx, tx); err != nil {
+			return fmt.Errorf("migration 20: %w", err)
+		}
+	}
+	if current < 21 {
+		if err := migrateBlueprintDeployments(ctx, tx); err != nil {
+			return fmt.Errorf("migration 21: %w", err)
+		}
+	}
+	if current < 22 {
+		if err := migrateGitConfiguration(ctx, tx); err != nil {
+			return fmt.Errorf("migration 22: %w", err)
+		}
+	}
+	if current < 23 {
+		if err := migrateReconciliation(ctx, tx); err != nil {
+			return fmt.Errorf("migration 23: %w", err)
+		}
+	}
+	if current < 24 {
+		if err := migrateTopology(ctx, tx); err != nil {
+			return fmt.Errorf("migration 24: %w", err)
+		}
+	}
+	if current < 25 {
+		if err := migrateRemoteAgents(ctx, tx); err != nil {
+			return fmt.Errorf("migration 25: %w", err)
+		}
+	}
+	if current < 26 {
+		if err := migrateRemoteWork(ctx, tx); err != nil {
+			return fmt.Errorf("migration 26: %w", err)
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) Health(ctx context.Context) error {

@@ -39,7 +39,7 @@ func (h *HumanAuth) remoteAgentStatuses(w http.ResponseWriter, r *http.Request) 
 		h.remoteAgentError(w, r, e)
 		return
 	}
-	writeJSON(w, map[string]any{"items": rows, "listener_enabled": h.remoteAgentTrust != nil, "remote_execution_available": false})
+	writeJSON(w, map[string]any{"items": rows, "listener_enabled": h.remoteAgentTrust != nil, "remote_execution_available": false, "remote_assignment_available": h.remoteAgentTrust != nil})
 }
 func (h *HumanAuth) remoteAgentCredentials(w http.ResponseWriter, r *http.Request) {
 	rows, e := h.db.RemoteAgentCredentials(r.Context(), r.PathValue("id"))

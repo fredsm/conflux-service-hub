@@ -1,5 +1,5 @@
 // conflux-agent is a native, outbound-only remote-node heartbeat process.
-// It deliberately has no command execution, listener, or Flux runtime.
+// It supports only leased, in-memory static Direct Handler execution.
 package main
 
 import (
@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/remoteagent"
+	"github.com/fredsm/conflux-service-hub/internal/topology"
 )
 
 var version = "0.0.1-dev"
@@ -42,7 +43,7 @@ func run() error {
 	if e != nil {
 		return e
 	}
-	h := remoteagent.Heartbeat{Protocol: remoteagent.Protocol, NodeID: *node, CoreIdentity: *identity, Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{"heartbeat-v1"}}
+	h := remoteagent.Heartbeat{Protocol: remoteagent.Protocol, NodeID: *node, CoreIdentity: *identity, Version: version, OS: runtime.GOOS, Arch: runtime.GOARCH, Features: []string{"heartbeat-v1", remoteagent.StaticFeature}, Capabilities: []topology.Capability{remoteagent.StaticCapability()}}
 	if h.Validate() != nil {
 		return remoteagent.ErrInvalid
 	}
@@ -60,8 +61,18 @@ func run() error {
 	defer stop()
 	delay := remoteagent.Interval
 	online := false
+	var supervisor remoteagent.Supervisor
+	defer supervisor.Clear()
 	for {
-		_, e = remoteagent.Send(ctx, client, origin, h)
+		started := time.Now()
+		h.Observed = supervisor.Observe(started)
+		ack, sendErr := remoteagent.Send(ctx, client, origin, h)
+		e = sendErr
+		if e == nil {
+			h.Result, e = supervisor.Apply(h, ack, started, time.Now())
+		} else {
+			supervisor.Clear()
+		}
 		if ctx.Err() != nil {
 			return nil
 		}

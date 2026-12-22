@@ -12,7 +12,8 @@ import (
 )
 
 func (h *HumanAuth) registerTopology(mux *http.ServeMux, protect protectFunc) {
- h.registerRemoteAgents(mux,protect)
+	h.registerRemoteAgents(mux, protect)
+	h.registerRemoteWork(mux, protect)
 	mux.HandleFunc("GET /management/v1/topology/nodes", protect(security.TopologyRead, h.topologyNodes))
 	mux.HandleFunc("GET /management/v1/topology/nodes/{id}/revisions/{revision}", protect(security.TopologyRead, h.topologyNodeRevision))
 	mux.HandleFunc("PUT /management/v1/topology/nodes/{id}", protect(security.TopologyWrite, h.topologyNodePut))
@@ -42,14 +43,19 @@ func (h *HumanAuth) topologyNodes(w http.ResponseWriter, r *http.Request) {
 		h.topologyError(w, r, e)
 		return
 	}
-	agents,e:=h.db.RemoteAgentStatuses(r.Context(),h.remoteAgentSince,h.now())
- if e!=nil{h.topologyError(w,r,e);return}
- for i:=range rows{
-  for _,a:=range agents{
-   if rows[i].Definition.ID==a.NodeID&&rows[i].Revision==a.NodeRevision{rows[i].State=a.State}
-  }
- }
- writeJSON(w, map[string]any{"items": rows, "remote_execution_available": false,"agent_listener_enabled":h.remoteAgentTrust!=nil})
+	agents, e := h.db.RemoteAgentStatuses(r.Context(), h.remoteAgentSince, h.now())
+	if e != nil {
+		h.topologyError(w, r, e)
+		return
+	}
+	for i := range rows {
+		for _, a := range agents {
+			if rows[i].Definition.ID == a.NodeID && rows[i].Revision == a.NodeRevision {
+				rows[i].State = a.State
+			}
+		}
+	}
+	writeJSON(w, map[string]any{"items": rows, "remote_execution_available": false, "remote_assignment_available": h.remoteAgentTrust != nil, "agent_listener_enabled": h.remoteAgentTrust != nil})
 }
 func (h *HumanAuth) topologyNodeRevision(w http.ResponseWriter, r *http.Request) {
 	rev, e := strconv.ParseUint(r.PathValue("revision"), 10, 63)
