@@ -25,15 +25,15 @@ type managementModeKey struct{}
 func connectionStatus(r *http.Request) string {
 	mode, _ := r.Context().Value(managementModeKey{}).(string)
 	if mode == "trusted-proxy" && secureRequest(r) {
-		return "HTTPS � Trusted reverse proxy"
+		return "HTTPS \u00b7 Trusted reverse proxy"
 	}
 	if mode == "direct-https" && r.TLS != nil {
-		return "HTTPS � Direct management"
+		return "HTTPS \u00b7 Direct management"
 	}
 	if r.TLS != nil {
-		return "HTTPS � Local management"
+		return "HTTPS \u00b7 Local management"
 	}
-	return "HTTP � Local management"
+	return "HTTP \u00b7 Local management"
 }
 
 func secureRequest(r *http.Request) bool {
