@@ -3,6 +3,7 @@ package maintenance_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,6 +17,11 @@ import (
 func TestBackupVerifyRestore(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
+	// testing.TempDir creates numbered children with 0777 subject to umask.
+	// A backup destination requires an explicitly private parent.
+	if e := os.Chmod(root, 0700); e != nil {
+		t.Fatal(e)
+	}
 	dbPath := filepath.Join(root, "source.db")
 	s, e := store.Open(ctx, dbPath)
 	if e != nil {
@@ -47,6 +53,20 @@ func TestBackupVerifyRestore(t *testing.T) {
 	}
 	if _, e = live.Exec("UPDATE platform_settings SET value='wal-value' WHERE key='maintenance-test'"); e != nil {
 		t.Fatal(e)
+	}
+	unsafeParent := filepath.Join(root, "shared")
+	if e = os.Mkdir(unsafeParent, 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Chmod(unsafeParent, 0755); e != nil {
+		t.Fatal(e)
+	}
+	unsafeDestination := filepath.Join(unsafeParent, "backup")
+	if _, e = maintenance.Backup(ctx, dbPath, keys, unsafeDestination, "database"); !errors.Is(e, maintenance.ErrInvalid) {
+		t.Fatalf("expected unsafe destination rejection, got %v", e)
+	}
+	if _, e = os.Stat(unsafeDestination); !os.IsNotExist(e) {
+		t.Fatal("published backup under unsafe parent")
 	}
 	database := filepath.Join(root, "database")
 	m, e := maintenance.Backup(ctx, dbPath, keys, database, "database")
