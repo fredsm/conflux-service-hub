@@ -138,7 +138,7 @@ func TestBlueprintDeploymentAPI(t *testing.T) {
 		t.Fatal(placement, e)
 	}
 	w = call("POST", "/topology/placement/preview", `{"deployment_id":"site","expected_revision":2,"constraints":{"allowed_nodes":["remote-a"]}}`, true, true, 200)
-	if e = json.Unmarshal(w.Body.Bytes(), &placement); e != nil || len(placement.Services) != 1 || placement.Services[0].SelectedNode != "" {
+	if e = json.Unmarshal(w.Body.Bytes(), &placement); e != nil || len(placement.Services) != 1 || placement.Services[0].SelectedNode != "" || !strings.Contains(w.Body.String(), `"selected_node":""`) {
 		t.Fatal(placement, e)
 	}
 }

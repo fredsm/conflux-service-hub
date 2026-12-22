@@ -119,7 +119,7 @@ type ServicePlacement struct {
 	Type         string       `json:"type"`
 	Runtime      flux.Runtime `json:"runtime"`
 	Enabled      bool         `json:"enabled"`
-	SelectedNode string       `json:"selected_node,omitempty"`
+	SelectedNode string       `json:"selected_node"`
 	Candidates   []Candidate  `json:"candidates"`
 }
 
