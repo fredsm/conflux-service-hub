@@ -71,7 +71,7 @@ actual advisory findings are **report-only for baseline establishment**,
 with an explicit Actions warning. Before release, owners must triage reachable
 findings, toolchain and dependency versions, upgrade and rerun both workflows;
 document any accepted residual risk, compensating controls and review deadline.
-No automatic dependency changes, no npm audit fix, and no weakening of
+Stage 13X makes signed release packaging fail closed on incomplete scans or any reported advisory; developer CI retains its report-only discovery behavior. No automatic dependency changes, no npm audit fix, and no weakening of
 signature, transport or revision controls. Audit sources:
 [Go vulnerability management](https://pkg.go.dev/golang.org/x/vuln/cmd/govulncheck)
 and [npm audit](https://docs.npmjs.com/cli/commands/npm-audit/).
@@ -105,5 +105,4 @@ Target LXC acceptance remains required: network exposure and proxy assertions;
 effective systemd restrictions; peer credentials and access to root broker;
 worker/agent shutdown and revocation; protected external storage with mounts;
 TLS/mTLS renewal; full backup and restore drill; signed update and rollback;
-stress tests under mixed load. Stage 13V–13X completes the consolidated UI,
-long-running/upgrade tests and release acceptance.
+stress tests under mixed load. See [Stage 13V–13X acceptance](stage-13-acceptance.md) for the consolidated UI, mixed-load and recovery fixtures, release gate and remaining target-host checks.

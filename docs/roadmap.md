@@ -167,3 +167,5 @@ Stage 13M–13O: [Shared-deadline shutdown, conservative runtime recovery and ov
 Stage 13P–13R: [Local SQLite diagnostics, verified operational backup and staged recovery, retention configuration and passive maintenance scheduling](stage-13-maintenance.md) on unchanged schema 26. Updater backup/rollback and native deployment privilege boundaries remain unchanged. Native recovery drill and target LXC acceptance remain pending.
 
 Stage 13S–13U: [Security boundary hardening, dependency audit reporting and native privilege verification](stage-13-security.md) on schema 26. Browser, Vault, IPv6 egress and updater peer verification strengthened; no added systemd sandbox flags or new runtime services. Dependency triage and real LXC security acceptance remain pending.
+
+Stage 13V–13X: [Consolidated Operations console, mixed-load and operational recovery fixtures, dependency release gate and LXC checklist](stage-13-acceptance.md). Schema 26 remains unchanged. Stage 13 implementation is complete pending CI and target-host acceptance; no signed release has been published by this checkpoint.

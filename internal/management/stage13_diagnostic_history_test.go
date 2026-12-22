@@ -18,3 +18,11 @@ func TestStage13DiagnosticFilters(t *testing.T) {
 		t.Fatal(f, k, ok)
 	}
 }
+
+func TestStage13MaintenanceCheckpointFilter(t *testing.T) {
+	q, _ := url.ParseQuery("kind=events&component=core&action=maintenance.checkpoint")
+	f, k, ok := diagnosticFilter(q)
+	if !ok || k != "events" || f.Action != "maintenance.checkpoint" {
+		t.Fatal(f, k, ok)
+	}
+}

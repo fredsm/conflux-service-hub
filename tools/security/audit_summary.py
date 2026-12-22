@@ -52,6 +52,10 @@ def npm_findings(raw):
 
 
 def main(args):
+    if len(args) not in (3, 4) or (len(args) == 4 and args[3] != "--strict"):
+        print("::error::Invalid security audit arguments")
+        return 1
+    strict = len(args) == 4
     directory, go_status, npm_status = Path(args[0]), int(args[1]), int(args[2])
     try:
         if go_status != 0 or npm_status not in (0, 1):
@@ -68,13 +72,16 @@ def main(args):
         f"- Go advisories reported: {total}; with function-level trace: {reachable}\n"
         f"- npm production advisories: {npm['total']} "
         f"(high: {npm['high']}, critical: {npm['critical']})\n"
-        "- Findings are report-only during Stage 13 baseline; inspect raw artifacts.\n"
+        + ("- Findings block signed release packaging.\n" if strict else "- Findings are report-only for developer CI; inspect raw artifacts.\n")
     )
     print(summary)
     if summary_path := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary_path, "a", encoding="utf-8") as out:
             out.write(summary)
     if total or npm["total"]:
+        if strict:
+            print("::error::Dependency findings block release signing.")
+            return 1
         print("::warning::Dependency advisories require documented triage before production release.")
     return 0
 

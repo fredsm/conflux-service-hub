@@ -50,6 +50,8 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/pipelines/smoke-hash/revisions/1")return respond(pipelinePublished);
    if(p==="/pipelines/smoke-hash/revisions/1/consumers")return respond({items:[],possibly_truncated:false});
    if(p==="/fluxes")return respond([httpActive,cdnActive].filter(Boolean));
+   if(p==="/observability")return respond({sampled_at:"2026-12-22T20:00:00Z",health:role==="viewer"?"unknown":"degraded",components:{core:"ready",state_disk:"degraded",workers:"disabled"},process:{rss_bytes:67108864,goroutines:12},state_disk:{available_bytes:1048576,reserve_bytes:134217728,low:true,total_bytes:1073741824},database:{open:1,wait_count:2},database_layout:{pages:100,free_pages:2,page_bytes:4096},fluxes:{ready:1,enabled:2}});
+   if(p==="/diagnostics/history"){const q=u.searchParams;assert.equal(method,"GET");if(q.get("kind")==="trace")return respond({enabled:false,entries:[],latest_sequence:0,more:false,next_after:0});const next=q.get("after")==="1";return respond({enabled:true,entries:[{sequence:next?2:1,time:"2026-12-22T20:00:00Z",component:"core",action:next?"maintenance.checkpoint":"ready",success:true}],latest_sequence:2,more:!next,next_after:next?2:1,history_lost:next});}
    if(p==="/events")return respond([]);
    if(p==="/software/registries")return respond({items:softwareRegistry?[softwareRegistry]:[]});
    if(p==="/software/registries/manual"&&method==="PUT"){assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.expected_revision,0);assert.deepEqual(b.definition,{id:"manual",name:"Manual registry",provider:"manual",enabled:true});softwareRegistry={revision:1,definition:b.definition};return respond(softwareRegistry)}
@@ -129,6 +131,18 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("heading",{name:"Overview",exact:true}).waitFor();
   assert.equal(await page.locator(".shell").evaluate(el=>getComputedStyle(el).display),"grid");
   await page.getByText("HTTPS · Trusted reverse proxy",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Operations",exact:true}).click();
+  await page.getByRole("heading",{name:"Operations",exact:true}).waitFor();
+  await page.getByText("64 MiB",{exact:true}).waitFor();
+  await page.getByText("Low space",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Next page",exact:true}).click();
+  await page.getByRole("cell",{name:"maintenance.checkpoint",exact:true}).waitFor();
+  await page.getByText("Some older history has been overwritten.",{exact:false}).waitFor();
+  assert.match(await page.getByRole("link",{name:"Export filtered page"}).getAttribute("href"),/after=1/);
+  await page.getByLabel("History type",{exact:true}).selectOption("trace");
+  await page.getByRole("button",{name:"Apply filters",exact:true}).click();
+  await page.getByText("Request tracing is disabled on this host.",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Open Update Manager",exact:true}).waitFor();
   await page.getByRole("button",{name:"Update Manager",exact:true}).click();
   await page.getByRole("heading",{name:"Update Manager",exact:true}).waitFor();
   await page.getByText("v0.0.4",{exact:true}).waitFor();
@@ -542,6 +556,10 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByLabel("Username").fill("viewer");await page.getByLabel("Password",{exact:true}).fill("test password");
   await page.getByRole("button",{name:"Sign in",exact:true}).click();
   await page.getByRole("heading",{name:"Overview",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Operations",exact:true}).click();
+  await page.getByRole("heading",{name:"Operations",exact:true}).waitFor();
+  await page.getByRole("heading",{name:"Component health",exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Open Update Manager",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"Git repositories",exact:true}).count(),0);
   await page.getByRole("button",{name:"Blueprints",exact:true}).click();
   await page.getByRole("cell",{name:"Smoke Blueprint",exact:true}).waitFor();

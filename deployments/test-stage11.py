@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Native Linux loopback acceptance. Run as a non-root CI service identity."""
+from concurrent.futures import ThreadPoolExecutor
 import http.client
 import http.cookiejar
 import http.server
@@ -171,10 +172,10 @@ def run(binary, directory, tcp_target, udp_target, http_target):
             assert proc.returncode == 0, f"Core exit {proc.returncode}"
             proc = None
 
-    def start(settings):
+    def start(settings, database=None):
         nonlocal proc, opener, csrf
         with log.open("ab") as output:
-            proc = subprocess.Popen(args, env={**env, **settings}, stdout=output, stderr=output)
+            proc = subprocess.Popen(args, env={**env, **settings, **({"CONFLUX_DATABASE": str(database)} if database else {})}, stdout=output, stderr=output)
         def health():
             assert proc.poll() is None, "Core exited during startup"
             with urllib.request.urlopen("http://" + addr(ready) + "/internal/ready", timeout=2) as r:
@@ -221,6 +222,76 @@ def run(binary, directory, tcp_target, udp_target, http_target):
         ctx.set_alpn_protocols([alpn])
         with socket.create_connection((HOST,forward),timeout=4) as raw:
             return ctx.wrap_socket(raw,server_hostname=HOST)
+
+    def mixed_load():
+        duration = int(os.environ.get("CONFLUX_STAGE13_SOAK_SECONDS", "8"))
+        assert 5 <= duration <= 3600, "soak must be 5..3600 seconds"
+        deadline = time.monotonic() + duration
+        abort = threading.Event()
+
+        def tcp_cycle():
+            with socket.create_connection((HOST, tcp), timeout=4) as s:
+                s.sendall(b"stage13-tcp")
+                assert exact(s, 11) == b"stage13-tcp"
+
+        # Reuse the UDP source socket to stay within active session limits;
+        # renew periodically before its admitted 30-second lifetime expires.
+        udp_socket = None
+        udp_born = 0
+        def udp_cycle():
+            nonlocal udp_socket, udp_born
+            if udp_socket is None or time.monotonic() - udp_born >= 15:
+                if udp_socket is not None:
+                    udp_socket.close()
+                udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                udp_socket.settimeout(4)
+                udp_born = time.monotonic()
+            udp_socket.sendto(b"stage13-udp", (HOST, udp))
+            assert udp_socket.recvfrom(1200) == (b"stage13-udp", (HOST, udp))
+
+        def forward_cycle():
+            with proxy() as s:
+                s.sendall(f"GET http://{addr(http_target)}/ HTTP/1.1\r\nHost: {addr(http_target)}\r\n\r\n".encode())
+                response = http.client.HTTPResponse(s)
+                response.begin()
+                assert response.status == 200 and response.read() == b"stage11-origin"
+
+        def observe_cycle():
+            d = api("/observability")
+            assert d["components"]["core"] == "ready", d
+            assert d["database"]["max_connections"] == 1, d
+            pool = d.get("listeners", {}).get("network_resources")
+            if pool:
+                assert pool["active_sessions"] <= pool["limits"]["sessions"], pool
+                assert pool["reserved_buffer_bytes"] <= pool["limits"]["buffer_bytes"], pool
+
+        def lane(action):
+            count = 0
+            try:
+                while not abort.is_set() and (count == 0 or time.monotonic() < deadline):
+                    action()
+                    count += 1
+                    abort.wait(0.35)
+                return count
+            except Exception:
+                abort.set()
+                raise
+
+        try:
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                tasks = [executor.submit(lane, fn) for fn in (tcp_cycle, udp_cycle, forward_cycle, observe_cycle)]
+                counts = [task.result() for task in tasks]
+            assert all(n >= 2 for n in counts), counts
+            print(f"Stage 13 mixed load {duration}s: TCP, UDP, HTTPS Forward, management operations {counts}")
+        finally:
+            if udp_socket is not None:
+                udp_socket.close()
+
+    def maintenance(*options):
+        # The native CLI emits bounded safe JSON, never master key bytes.
+        result = subprocess.run([binary, *options], env=env, check=True,
+                                capture_output=True, text=True, timeout=60)
+        return json.loads(result.stdout)
 
     try:
         start({})
@@ -311,6 +382,28 @@ def run(binary, directory, tcp_target, udp_target, http_target):
         assert diagnostics["network_resources"]["peak_sessions"]>0
         assert diagnostics["network_security"]["tracked_sources"]>0
         assert next(r for r in diagnostics["listeners"] if r["id"]=="forward-edge")["counters"]["policy_denied"]>0
+        mixed_load()
+        # Capture committed WAL data and all registered Vault keys while the
+        # original process still owns the source DB; stage without overwriting.
+        health_result = maintenance("--maintenance=check")
+        assert health_result["integrity_ok"] and health_result["schema"] == 26
+        bundle = directory / "operational-recovery"
+        staged = directory / "staged-recovery"
+        assert maintenance("--maintenance=backup", "--maintenance-kind=recovery", "--maintenance-confirm",
+                           "--maintenance-destination=" + str(bundle))["verified"]
+        assert maintenance("--maintenance=verify", "--maintenance-source=" + str(bundle))["verified"]
+        assert maintenance("--maintenance=restore", "--maintenance-confirm", "--maintenance-source=" + str(bundle),
+                           "--maintenance-destination=" + str(staged))["verified"]
+        stop()
+        # Boot the staged copy in isolation and prove the recovered Vault TLS
+        # material and persisted service policies work. Original stays intact.
+        start(approved, staged / "conflux.db")
+        wait_for(running, "recovered network listeners")
+        with proxy() as s:
+            s.sendall(f"GET http://{addr(http_target)}/ HTTP/1.1\r\nHost: {addr(http_target)}\r\n\r\n".encode())
+            response = http.client.HTTPResponse(s)
+            response.begin()
+            assert response.status == 200 and response.read() == b"stage11-origin"
         stop()
         start(approved)
         wait_for(running,"restored network listeners")
@@ -319,7 +412,7 @@ def run(binary, directory, tcp_target, udp_target, http_target):
         wait_for(lambda: all(r["state"]!="running" for r in observed().values()),"retired listeners")
         wait_for(lambda: api("/connectivity-diagnostics")["network_resources"]["active_sessions"]==0,"released sessions")
         stop()
-        print("Stage 11 native network approval, TLS, TCP, UDP, HTTP, CONNECT, SOCKS5, restart and retirement passed.")
+        print("Stage 11 native network approval, TLS, TCP, UDP, HTTP, CONNECT, SOCKS5, restart, mixed-load, operational backup and recovery, and retirement passed.")
     finally:
         try:
             stop()

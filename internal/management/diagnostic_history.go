@@ -88,7 +88,7 @@ func diagnosticFilter(q url.Values) (diagnostics.Filter, string, bool) {
 				}
 			} else {
 				switch v {
-				case "apply", "ready", "stopped", "transfer.cleanup", "trace.config", "validate", "restore", "close", "blueprint.apply", "blueprint.reconcile", "blueprint.recover", "cache.purge", "worker.start", "worker.dispatch", "embedded.retry", "reconcile", "owner.exit":
+				case "apply", "ready", "stopped", "transfer.cleanup", "trace.config", "maintenance.checkpoint", "validate", "restore", "close", "blueprint.apply", "blueprint.reconcile", "blueprint.recover", "cache.purge", "worker.start", "worker.dispatch", "embedded.retry", "reconcile", "owner.exit":
 				default:
 					return bad()
 				}
