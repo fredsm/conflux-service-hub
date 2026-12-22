@@ -227,6 +227,9 @@ func (s *Store) migrate(ctx context.Context) error {
  if current < 24 {
   if err:=migrateTopology(ctx,tx);err!=nil{return fmt.Errorf("migration 24: %w",err)}
  }
+ if current < 25 {
+  if err:=migrateRemoteAgents(ctx,tx);err!=nil{return fmt.Errorf("migration 25: %w",err)}
+ }
  return tx.Commit()
 }
 

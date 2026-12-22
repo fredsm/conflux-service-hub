@@ -141,4 +141,10 @@ func TestBlueprintDeploymentAPI(t *testing.T) {
 	if e = json.Unmarshal(w.Body.Bytes(), &placement); e != nil || len(placement.Services) != 1 || placement.Services[0].SelectedNode != "" || !strings.Contains(w.Body.String(), `"selected_node":""`) {
 		t.Fatal(placement, e)
 	}
+	call("GET", "/topology/agents", "", false, false, 401)
+	call("GET", "/topology/agents", "", true, false, 200)
+	call("GET", "/topology/nodes/remote-a/agent-credentials", "", true, false, 200)
+	call("POST", "/topology/nodes/remote-a/agent-credentials", `{}`, true, false, 403)
+	call("POST", "/topology/nodes/remote-a/agent-credentials", `{}`, true, true, 503)
+
 }

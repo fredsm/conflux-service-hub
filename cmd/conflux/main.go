@@ -23,6 +23,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/ingress"
 	"github.com/fredsm/conflux-service-hub/internal/management"
 	"github.com/fredsm/conflux-service-hub/internal/schema"
+ "github.com/fredsm/conflux-service-hub/internal/remoteagent"
  "github.com/fredsm/conflux-service-hub/internal/software"
 	"github.com/fredsm/conflux-service-hub/internal/startup"
 	"github.com/fredsm/conflux-service-hub/internal/store"
@@ -71,7 +72,11 @@ func server(handler http.Handler) *http.Server {
 }
 
 func run() (resultErr error) {
-	addr := flag.String("listen", startup.Env("CONFLUX_LISTEN", "127.0.0.1:8443"), "management listen IP and port")
+	agentAddr:=flag.String("agent-listen",os.Getenv("CONFLUX_AGENT_LISTEN"),"dedicated agent mTLS IP:port (default disabled)")
+ agentCert:=flag.String("agent-tls-cert",os.Getenv("CONFLUX_AGENT_TLS_CERT"),"agent listener server certificate PEM")
+ agentKey:=flag.String("agent-tls-key",os.Getenv("CONFLUX_AGENT_TLS_KEY"),"agent listener server key PEM")
+ agentCA:=flag.String("agent-client-ca",os.Getenv("CONFLUX_AGENT_CLIENT_CA"),"dedicated agent client CA PEM")
+ addr := flag.String("listen", startup.Env("CONFLUX_LISTEN", "127.0.0.1:8443"), "management listen IP and port")
 	mode := flag.String("management-mode", os.Getenv("CONFLUX_MANAGEMENT_MODE"), "local, direct-https, or trusted-proxy")
 	trusted := flag.String("trusted-proxies", os.Getenv("CONFLUX_TRUSTED_PROXIES"), "comma-separated exact trusted proxy IPs")
 	proxyHost := flag.String("proxy-host", os.Getenv("CONFLUX_PROXY_HOST"), "trusted proxy public hostname")
@@ -194,7 +199,10 @@ func run() (resultErr error) {
 			return err
 		}
 	}
-	protected := []netip.AddrPort{l.Addr().(*net.TCPAddr).AddrPort(), pl.Addr().(*net.TCPAddr).AddrPort()}
+	agents,err:=openAgentListener(*agentAddr,*agentCert,*agentKey,*agentCA)
+ if err!=nil{return err}
+ protected := []netip.AddrPort{l.Addr().(*net.TCPAddr).AddrPort(), pl.Addr().(*net.TCPAddr).AddrPort()}
+ if agents!=nil{defer agents.listener.Close();protected=append(protected,agents.listener.Addr().(*net.TCPAddr).AddrPort())}
 	for i, a := range protected {
 		protected[i] = netip.AddrPortFrom(a.Addr().Unmap(), a.Port())
 	}
@@ -211,7 +219,7 @@ func run() (resultErr error) {
 			writable = append(writable, strings.TrimSpace(root))
 		}
 	}
-	for _, p := range []string{*cert, *key} {
+	for _, p := range []string{*cert, *key,*agentCert,*agentKey,*agentCA} {
 		if p != "" {
 			absolute, e := filepath.Abs(p)
 			if e != nil {
@@ -284,6 +292,7 @@ func run() (resultErr error) {
 	}
 	human.AttachVault(app.Vault)
 	human.AttachOrchestrator(app.Orchestrator)
+ if agents!=nil{human.AttachRemoteAgentTrust(agents.roots,time.Now())}
 	plane := app.Plane
 	human.AttachServicePlane(plane)
 	human.AttachStorageCheck(app.CheckStorage)
@@ -300,7 +309,12 @@ func run() (resultErr error) {
 	planeCtx, stopPlane := context.WithCancel(ctx)
 	planeDone := make(chan struct{})
 	go func() { defer close(planeDone); plane.Run(planeCtx) }()
-	done := make(chan error, 2)
+	done := make(chan error, 3)
+ servers:=[]*http.Server{managementServer,probeServer}
+ if agents!=nil{
+  agentServer:=agents.server(app.Store);servers=append(servers,agentServer)
+  go func(){done<-agentServer.ServeTLS(remoteagent.LimitListener(agents.listener,64),"","")}()
+ }
 	go func() {
 		if *cert != "" {
 			done <- managementServer.ServeTLS(l, "", "")
@@ -324,8 +338,8 @@ func run() (resultErr error) {
 	<-planeDone
 	// Close management admission and service listeners in parallel. Keep workers
 	// alive until service requests drain; App.Close then reaps their processes.
-	closed := make(chan error, 2)
-	for _, srv := range []*http.Server{managementServer, probeServer} {
+	closed := make(chan error, len(servers))
+	for _, srv := range servers {
 		go func(srv *http.Server) {
 			e := srv.Shutdown(shutdown)
 			if e != nil {
@@ -335,7 +349,9 @@ func run() (resultErr error) {
 		}(srv)
 	}
 	planeErr := plane.Close(shutdown)
-	return errors.Join(result, planeErr, <-closed, <-closed)
+	result=errors.Join(result,planeErr)
+ for range servers{result=errors.Join(result,<-closed)}
+ return result
 }
 
 func privateVaultDatabase(database string) error {

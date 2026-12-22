@@ -1,0 +1,26 @@
+[Unit]
+Description=CONFLUX Remote Agent
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=4
+
+[Service]
+Type=simple
+User=conflux-agent
+Group=conflux-agent
+EnvironmentFile=/etc/conflux-agent/agent.env
+ExecStart=/opt/conflux-agent/conflux-agent
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=15
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

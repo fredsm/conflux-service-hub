@@ -15,6 +15,7 @@ import (
 
 func dropSchema24ForTest(t *testing.T, s *Store) {
 	t.Helper()
+	dropSchema25ForTest(t, s)
 	if _, e := s.db.Exec("DROP TABLE topology_node_revisions; DROP TABLE topology_nodes; DROP TABLE topology_core_identity; DELETE FROM permissions WHERE permission IN ('management.topology.read','management.topology.write'); DELETE FROM schema_migrations WHERE version=24; PRAGMA user_version=23"); e != nil {
 		t.Fatal(e)
 	}

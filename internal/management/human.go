@@ -3,6 +3,7 @@ package management
 import (
 	"errors"
  "context"
+ "crypto/x509"
  "github.com/fredsm/conflux-service-hub/internal/storage"
  "github.com/fredsm/conflux-service-hub/internal/transfer"
 	"net"
@@ -20,6 +21,8 @@ import (
 const sessionCookie="__Host-conflux-session"
 
 type HumanAuth struct {
+ remoteAgentTrust *x509.CertPool
+ remoteAgentSince time.Time
  softwareAcquisition *store.AcquisitionManager
  softwareDeployment bool
 	plane *dataplane.Manager
