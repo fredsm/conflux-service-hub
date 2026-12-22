@@ -136,3 +136,9 @@ Stage 11D–11F: [Embedded TCP Proxy](docs/stage-11-tcp.md) on schema 18. Deploy
 Stage 11G–11U: [UDP relay](docs/stage-11-udp.md), [mTLS Forward Proxy and CONNECT](docs/stage-11-forward.md), [correlated policy and optional SOCKS5](docs/stage-11-routing.md), [ingress placement and budgets](docs/stage-11-placement.md), and [network security](docs/stage-11-security.md) are implemented on schema 19.
 
 Stage 11V–11X: [Typed network console, native deployment and acceptance](docs/stage-11-console.md). Stage 11 implementation is complete; both CI workflows and real LXC acceptance remain separate verification gates. Network binds are opt-in, embedded Flux execution remains the default, and no additional privileges are introduced.
+
+
+Stage 12A–12X completes Blueprint contracts, local Blueprint deployment, Git snapshots/reconciliation, topology, scoped remote agents and [signed agent provisioning and acceptance](docs/stage-12-acceptance.md) on schema 26. Remote execution is limited to explicitly leased static Direct Handlers; no autonomous failover or Git application.
+
+
+Stage 13A–13C: [Performance baseline, synthetic workload benchmarks and offline profiling](docs/stage-13-performance.md) on unchanged schema 26. CI validates fixture correctness; repeated target-LXC baselines and production readiness remain separate acceptance gates.

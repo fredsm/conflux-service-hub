@@ -62,3 +62,8 @@ Stage 11A–11C: [Network service configuration foundation](stage-11-foundation.
 ## Stage 12G–12I checkpoint
 
 [Git configuration sources](stage-12-git.md) add a read-only provider registry, scoped Vault grants, commit-pinned immutable snapshots and explicit Blueprint import provenance on schema 22. The existing native transport and Vault security boundaries are retained; no source code execution or automatic reconciliation is enabled.
+
+
+Stage 12J–12X completes [reconciliation](stage-12-reconciliation.md), [topology](stage-12-topology.md), [remote agents](stage-12-remote-agent.md) and [native acceptance](stage-12-acceptance.md) on schema 26.
+
+Stage 13A–13C: [performance baseline and offline profiling](stage-13-performance.md), unchanged schema 26. Runtime optimization and production acceptance remain subsequent checkpoints.

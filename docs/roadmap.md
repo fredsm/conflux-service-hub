@@ -147,3 +147,8 @@ Stage 12A–12C: [Blueprint contracts, schema-20 registry and protected manageme
 Stage 12D–12F: [Portable Blueprints, resolution, deployment preview and create-only local instantiation](stage-12-deployment.md) on schema 21. Exclusive Flux ownership and atomic desired-state persistence; runtime activation remains independently observed. 12G–12I follows.
 
 Stage 12G–12I: [Read-only GitHub repository sources, scoped credentials, immutable snapshots and explicit import](stage-12-git.md) on schema 22. No Git write-back, automatic refresh or deployment reconciliation. 12J–12L follows.
+
+
+Stage 12J–12X completes [reconciliation](stage-12-reconciliation.md), [topology](stage-12-topology.md), [remote agents](stage-12-remote-agent.md) and [native acceptance](stage-12-acceptance.md) on schema 26.
+
+Stage 13A–13C: [performance baseline and offline profiling](stage-13-performance.md), unchanged schema 26. Runtime optimization and production acceptance remain subsequent checkpoints.

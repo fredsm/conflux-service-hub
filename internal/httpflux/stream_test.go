@@ -21,7 +21,7 @@ import (
 
 // Use real HTTP/1 server, transport and connection deadlines rather than
 // ResponseRecorder for streaming (including chunked framing and disconnect).
-func streamingServer(t *testing.T, settings string, handler http.Handler, observers ...func(*runtime.EmbeddedExecutor)) (*httptest.Server, *http.Client) {
+func streamingServer(t testing.TB, settings string, handler http.Handler, observers ...func(*runtime.EmbeddedExecutor)) (*httptest.Server, *http.Client) {
 	t.Helper()
 	origin := httptest.NewServer(handler)
 	t.Cleanup(origin.Close)

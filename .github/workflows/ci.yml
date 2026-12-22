@@ -54,6 +54,10 @@ jobs:
         run: go test -count=1 -coverprofile=coverage.out ./...
       - name: Race detection
         run: go test -race -count=1 ./...
+      - name: Stage 13 benchmark fixture smoke
+        run: |
+          python3 -m unittest discover -s tools/performance -p 'test_*.py'
+          python3 tools/performance/stage13.py --output performance-smoke --machine ci --cpu 2 --benchtime 1x --count 1
       - name: Native Linux builds
         run: |
           mkdir -p dist
@@ -146,6 +150,7 @@ jobs:
           path: |
             dist/
             coverage.out
+            performance-smoke/
             go.mod
             go.sum
           retention-days: 14
