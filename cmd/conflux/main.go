@@ -7,7 +7,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log/slog"
+ "io"
+ "log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/core"
+ "github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"github.com/fredsm/conflux-service-hub/internal/ingress"
 	"github.com/fredsm/conflux-service-hub/internal/management"
  "github.com/fredsm/conflux-service-hub/internal/processing"
@@ -50,8 +52,11 @@ func main() {
 		}
 		return
 	}
-	if err := run(); err != nil {
-		slog.Error("CONFLUX stopped", "error", err)
+	if err:=diagnostics.ConfigureLogging(os.Stderr,os.Getenv("CONFLUX_LOG_LEVELS"));err!=nil {
+ fmt.Fprintln(os.Stderr,"invalid CONFLUX_LOG_LEVELS");os.Exit(1)
+ }
+ if err := run(); err != nil {
+  diagnostics.LogLifecycle("core","stopped",false)
 		os.Exit(1)
 	}
 }
@@ -69,7 +74,7 @@ func loopback(address string) error {
 }
 
 func server(handler http.Handler) *http.Server {
-	return &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	return &http.Server{Handler: handler, ErrorLog:log.New(io.Discard,"",0), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 32 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 }
 
 func run() (resultErr error) {
@@ -168,7 +173,9 @@ func run() (resultErr error) {
 		fmt.Println("Administrator credentials provisioned locally.")
 		return nil
 	}
-	placement, err := readDeploymentPlacement(os.Getenv, runtime.GOOS, os.Geteuid())
+	traceHTTP,tracePipeline,err:=diagnostics.TraceOptions(os.Getenv("CONFLUX_TRACE_HTTP"),os.Getenv("CONFLUX_TRACE_PIPELINE"))
+ if err!=nil{diagnostics.LogLifecycle("core","trace.config",false);return err}
+ placement, err := readDeploymentPlacement(os.Getenv, runtime.GOOS, os.Geteuid())
 	if err != nil {
 		return err
 	}
@@ -267,7 +274,11 @@ func run() (resultErr error) {
 	if err != nil {
 		return err
 	}
-	defer func() { resultErr = errors.Join(resultErr, app.Close()) }()
+	defer func() {
+ resultErr=errors.Join(resultErr,app.Close())
+ if resultErr==nil{diagnostics.LogLifecycle("core","stopped",true)}
+ }()
+ if err:=app.Orchestrator.Events.ConfigureTracing(traceHTTP,tracePipeline);err!=nil{return err}
  if *softwareAcquisition {
   call,cancel:=context.WithTimeout(context.Background(),10*time.Second)
   app.SoftwareAcquisition,err=store.OpenAcquisitionManager(call,app.Store,app.Vault,filepath.Join(filepath.Dir(*database),"software-artifacts"))
@@ -325,7 +336,7 @@ func run() (resultErr error) {
 		}
 	}()
 	go func() { done <- probeServer.Serve(pl) }()
-	slog.Info("CONFLUX bootstrap ready", "address", l.Addr().String(), "health_address", pl.Addr().String(), "version", version, "worker_supervisor", placement.workers, "independent_ingress", placement.ingress)
+	app.Orchestrator.Events.Record("core","","ready",true)
 	var result error
 	select {
 	case result = <-done:

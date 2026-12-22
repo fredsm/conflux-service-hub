@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
+ "github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"github.com/fredsm/conflux-service-hub/internal/security"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 )
@@ -22,7 +23,9 @@ func TestHumanHTTPSBoundaryAndRBAC(t *testing.T){
 	if e=db.BootstrapAdmin(ctx,"admin-id","admin",hash);e!=nil{t.Fatal(e)}
 	h,e:=NewHumanAuth(db);if e!=nil{t.Fatal(e)}
 	now:=time.Unix(1700000000,0);h.now=func()time.Time{return now}
-	handler:=HandlerWithHumanSecurity("test",db.Health,flux.Library,nil,h)
+	journal:=diagnostics.New(8)
+ journal.Record("orchestrator","one","apply",true)
+ handler:=HandlerWithHumanSecurity("test",db.Health,flux.Library,nil,h,journal)
 	req:=func(method,path,body string,c *http.Cookie,csrf,origin string,tls bool)*httptest.ResponseRecorder{
 		t.Helper()
 		url:="http://localhost";if tls{url="https://localhost"}
@@ -59,6 +62,12 @@ func TestHumanHTTPSBoundaryAndRBAC(t *testing.T){
 	if w.Code!=200{t.Fatalf("viewer login: %d %s",w.Code,w.Body.String())}
 	vc:=w.Result().Cookies()[0]
 	if w=req("GET","/system","",vc,"","",true);w.Code!=200{t.Fatal("viewer cannot view system")}
+ if w=req("GET","/diagnostics/history","",nil,"","",true);w.Code!=401{t.Fatal("anonymous diagnostics",w.Code)}
+ if w=req("GET","/diagnostics/history","",vc,"","",false);w.Code!=401{t.Fatal("insecure diagnostics",w.Code)}
+ if w=req("GET","/diagnostics/history?component=orchestrator","",vc,"","",true);w.Code!=200||!strings.Contains(w.Body.String(),`"fluxId":"one"`){t.Fatal("diagnostic history",w.Code,w.Body.String())}
+ if w=req("GET","/diagnostics/export?kind=trace","",vc,"","",true);w.Code!=200||!strings.Contains(w.Body.String(),`"enabled":false`)||!strings.HasPrefix(w.Header().Get("Content-Disposition"),"attachment;"){t.Fatal("diagnostic export",w.Code,w.Body.String())}
+ if w=req("GET","/diagnostics/export?kind=trace&success=true","",vc,"","",true);w.Code!=400||w.Header().Get("Content-Disposition")!=""{t.Fatal("invalid filter",w.Code)}
+ for _,path:=range []string{"/management/v1/diagnostics/history","/management/v1/diagnostics/export"}{p:=httptest.NewRecorder();ProbeHandler("test",db.Health).ServeHTTP(p,httptest.NewRequest("GET",path,nil));if p.Code!=404{t.Fatal("diagnostic probe exposure")}}
  if w=req("GET","/observability","",nil,"","",true);w.Code!=401{t.Fatal("anonymous observability",w.Code)}
  if w=req("GET","/observability","",vc,"","",false);w.Code!=401{t.Fatal("HTTP observability",w.Code)}
  if w=req("GET","/observability","",vc,"","",true);w.Code!=200{t.Fatal("viewer observability",w.Code,w.Body.String())}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
+ "github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/security"
 	"github.com/fredsm/conflux-service-hub/internal/storage"
@@ -66,8 +67,18 @@ func canonicalPath(r *http.Request) bool {
 func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		counter.beginRequest()
-		defer dec(&counter.activeRequests)
-		fail := func(status int, code string) { counter.rejected(code); serviceError(w, status, code) }
+ defer dec(&counter.activeRequests)
+ traceCtx, traceID := m.events.StartTrace(r.Context())
+ outcome, traceStatus := "aborted", 0
+ if traceID!="" {
+  started:=time.Now()
+  w.Header().Set("X-Conflux-Request-ID",traceID)
+  defer func(){diagnostics.Trace(traceCtx,"listener",outcome,time.Since(started),traceStatus,0)}()
+ }
+ fail := func(status int, code string) {
+  outcome,traceStatus="rejected",status
+  counter.rejected(code);serviceError(w,status,code)
+ }
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		strictPath:=canonicalPath(r)
  if !strictPath && !canonicalWebDAVPath(r) {
@@ -165,7 +176,8 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 		// Give the handler only server-established identity, not the gateway
 		// credential or attacker-controlled forwarded identity headers.
 		original := r
-		admittedCtx:=runtime.WithAdmittedRoute(security.WithPrincipal(r.Context(),admission.Principal),admission.Route)
+		traceCtx=diagnostics.BindFlux(traceCtx,admission.Route.FluxID,admission.FluxRevision)
+ admittedCtx:=runtime.WithAdmittedRoute(security.WithPrincipal(traceCtx,admission.Principal),admission.Route)
 		if admission.FileService {
 			// The hash never enters the context as data and is cleared when
 			// dispatch returns. Rechecks are synchronous and request-bound.
@@ -212,11 +224,20 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 		if r.Body != nil && r.Body != http.NoBody {
 			r.Body = &trailerCheckedBody{ReadCloser: r.Body, request: original}
 		}
-		if !m.dispatch.DispatchHTTP(admission.Route.FluxID, admission.FluxRevision, w, r) {
+		var dispatchStart time.Time
+ if traceID!=""{dispatchStart=time.Now()}
+ dispatched:=m.dispatch.DispatchHTTP(admission.Route.FluxID, admission.FluxRevision,w,r)
+ if traceID!=""{
+  dispatchOutcome:="unavailable"
+  if dispatched{dispatchOutcome="dispatched"}
+  diagnostics.Trace(traceCtx,"dispatch",dispatchOutcome,time.Since(dispatchStart),0,0)
+ }
+ if !dispatched {
 			fail(503, "flux_unavailable")
 			return
 		}
 		counter.dispatched.Add(1)
+ outcome="dispatched"
 	})
 }
 

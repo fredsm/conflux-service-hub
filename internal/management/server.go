@@ -72,7 +72,8 @@ func managementHandler(version string, health func(context.Context)error, catalo
 		if h==nil{return human}
 		return h.machineRead(resource,human,fn)
 	}
-	mux.HandleFunc("GET /management/v1/events", read("management:events",security.EventsRead, func(w http.ResponseWriter,r *http.Request) {
+	if h!=nil {registerDiagnosticHistory(mux,protect,journals)}
+ mux.HandleFunc("GET /management/v1/events", read("management:events",security.EventsRead, func(w http.ResponseWriter,r *http.Request) {
 		if len(journals)==0 || journals[0]==nil {writeError(w,r,503,"events_unavailable");return}
 		writeJSON(w,journals[0].Snapshot())
 	}))

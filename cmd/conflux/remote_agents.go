@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -53,5 +55,5 @@ func (a *agentListener) server(db *store.Store) *http.Server {
 	handler := remoteagent.Handler(a.roots, func(ctx context.Context, state *tls.ConnectionState, h remoteagent.Heartbeat, now time.Time) (remoteagent.Ack, error) {
 		return db.RecordAgentHeartbeat(ctx, state, h, a.roots, now)
 	})
-	return &http.Server{Handler: handler, TLSConfig: remoteagent.ServerTLS(a.pair, a.roots), TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+	return &http.Server{Handler: handler, ErrorLog: log.New(io.Discard, "", 0), TLSConfig: remoteagent.ServerTLS(a.pair, a.roots), TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
 }

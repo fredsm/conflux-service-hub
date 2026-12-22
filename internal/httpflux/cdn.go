@@ -122,7 +122,7 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	obs := c.metrics.begin()
-	defer obs.finish()
+	defer obs.finishTrace(r.Context())
 	reject := func(n int, code string) { obs.status = n; obs.reject(code); fail(w, n, code) }
 	if route.Action != "read" || !route.MethodAllowed(r.Method) || (r.Method != "GET" && r.Method != "HEAD") {
 		w.Header().Set("Allow", "GET, HEAD")

@@ -58,7 +58,7 @@ func (d *Direct) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	obs := d.metrics.begin()
-	defer obs.finish()
+	defer obs.finishTrace(r.Context())
 	reject := func(n int, code string) { obs.reject(code); fail(w, n, code) }
 	if !route.MethodAllowed(r.Method) || !slices.Contains(d.settings.Methods, r.Method) {
 		reject(405, "method_not_allowed")

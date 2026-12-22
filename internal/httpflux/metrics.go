@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"github.com/fredsm/conflux-service-hub/internal/observability"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 )
@@ -55,7 +56,7 @@ func (o *observation) abort(err error, ctx context.Context) {
 		o.code = "response_timeout"
 	}
 }
-func (o *observation) finish() {
+func (o *observation) finish() time.Duration {
 	m := o.m
 	elapsed := time.Since(o.start)
 	m.duration.Add(uint64(elapsed.Milliseconds()))
@@ -92,4 +93,10 @@ func (o *observation) finish() {
 	default:
 		m.aborted.Add(1)
 	}
+	return elapsed
+}
+
+func (o *observation) finishTrace(ctx context.Context) {
+	elapsed := o.finish()
+	diagnostics.Trace(ctx, "http", o.outcome, elapsed, o.status, 0)
 }

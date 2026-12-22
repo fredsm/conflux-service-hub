@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -109,16 +111,29 @@ func (e *Engine) ExecuteScoped(ctx context.Context, p *Plan, direction Direction
 			clear(data)
 		}
 	}()
-	for _, step := range p.steps {
+	timing := diagnostics.PipelineTiming(ctx)
+	for i, step := range p.steps {
+		var started time.Time
+		if timing {
+			started = time.Now()
+		}
+		traceStep := func(outcome string) {
+			if timing {
+				diagnostics.PipelineStep(ctx, string(direction), outcome, time.Since(started), i+1)
+			}
+		}
 		if err := checkContext(ctx); err != nil {
+			traceStep("failed")
 			return nil, err
 		}
 		if step.When != nil {
 			match, err := conditionMatches(ctx, data, step.When)
 			if err != nil {
+				traceStep("failed")
 				return nil, err
 			}
 			if !match {
+				traceStep("skipped")
 				continue
 			}
 		}
@@ -129,10 +144,12 @@ func (e *Engine) ExecuteScoped(ctx context.Context, p *Plan, direction Direction
 		case "identity":
 		case "require-nonempty":
 			if len(data) == 0 {
+				traceStep("failed")
 				return nil, ErrRejected
 			}
 		case "limit-bytes":
 			if len(data) > step.LimitBytes {
+				traceStep("failed")
 				return nil, ErrLimit
 			}
 		case "json-map":
@@ -150,9 +167,11 @@ func (e *Engine) ExecuteScoped(ctx context.Context, p *Plan, direction Direction
 			next, err = crypto(ctx, step.ID, data, l.IntermediateBytes)
 			replace = true
 		default:
+			traceStep("failed")
 			return nil, ErrDefinition
 		}
 		if err != nil {
+			traceStep("failed")
 			clear(next)
 			if err := checkContext(ctx); err != nil {
 				return nil, err
@@ -164,8 +183,10 @@ func (e *Engine) ExecuteScoped(ctx context.Context, p *Plan, direction Direction
 			data = next
 		}
 		if len(data) > l.IntermediateBytes {
+			traceStep("failed")
 			return nil, ErrLimit
 		}
+		traceStep("completed")
 	}
 	if len(data) > l.OutputBytes {
 		return nil, ErrLimit

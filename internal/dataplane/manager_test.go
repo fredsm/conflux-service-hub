@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
+ "github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/httpflux"
 	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
@@ -40,7 +41,7 @@ func (*testHTTP) Start(context.Context) error { return nil }
 func (*testHTTP) Stop(context.Context) error  { return nil }
 func (*testHTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p, ok := security.FromContext(r.Context())
-	if !ok || p.Kind != security.Client || p.ID != "watch" || r.Header.Get("Authorization") != "" || r.Header.Get("X-Conflux-Principal") != "" || r.Header.Get("X-Forwarded-For") != "" {
+	if !ok || p.Kind != security.Client || p.ID != "watch" || r.Header.Get("Authorization") != "" || r.Header.Get("X-Conflux-Principal") != "" || r.Header.Get("X-Conflux-Request-ID")!="" || r.Header.Get("X-Forwarded-For") != "" {
 		w.WriteHeader(500)
 		return
 	}
@@ -125,7 +126,8 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent b
 		t.Fatal(e)
 	}
 	orch := orchestrator.New(s, lib)
-	defer orch.Close(ctx)
+ if e=orch.Events.ConfigureTracing(true,false);e!=nil{t.Fatal(e)}
+ defer orch.Close(ctx)
 	d := flux.Definition{APIVersion: "conflux/v1alpha1", ID: "maps", Name: "Maps", Type: "test-handler", Runtime: flux.Embedded, Enabled: true}
 	if _, e = orch.Apply(ctx, d, 0); e != nil {
 		t.Fatal(e)
@@ -262,6 +264,7 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent b
 			req.Host = host
 		}
 		req.Header.Set("X-Conflux-Principal", "admin")
+ req.Header.Set("X-Conflux-Request-ID","spoofed-token")
 		req.Header.Set("X-Forwarded-For", "127.0.0.1")
 		resp, e := cl.Do(req)
 		if e != nil {
@@ -275,7 +278,18 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent b
 		if resp.StatusCode != want {
 			t.Fatalf("%s %s: %d want %d: %s", method, path, resp.StatusCode, want, body)
 		}
-		if want == 200 && string(body) != "watch" {
+		id:=resp.Header.Get("X-Conflux-Request-ID")
+ if len(id)!=32{t.Fatalf("missing server trace ID %q",id)}
+ if want==200&&path=="/maps"{
+  deadline:=time.Now().Add(time.Second)
+  for {
+   trace:=orch.Events.FilterTraces(diagnostics.Filter{Limit:10,RequestID:id})
+   found:=false
+   for _,v:=range trace.Entries{if v.Stage=="listener"&&v.Outcome=="dispatched"&&v.FluxID=="maps"&&v.Revision>0{found=true}}
+   if found{break};if time.Now().After(deadline){t.Fatal("missing correlated trace",trace)};time.Sleep(time.Millisecond)
+  }
+ }
+ if want == 200 && string(body) != "watch" {
 			t.Fatalf("wrong handler identity %q", body)
 		}
 	}

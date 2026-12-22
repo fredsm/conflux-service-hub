@@ -4,7 +4,7 @@ package core
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"net/http"
 	"net/netip"
 	"path/filepath"
@@ -373,7 +373,7 @@ func OpenWithForwardProxy(ctx context.Context,databasePath,keyDir string,protect
 					e := tr.Sweep(call)
 					cancel()
 					if e != nil && sweepCtx.Err() == nil {
-						slog.Warn("file transfer cleanup requires attention")
+						diagnostics.LogLifecycle("core","transfer.cleanup",false)
 					}
 				}
 			}

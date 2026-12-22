@@ -105,7 +105,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	obs := p.metrics.begin()
-	defer obs.finish()
+	defer obs.finishTrace(r.Context())
 	reject := func(status int, code string) { obs.reject(code); fail(w, status, code) }
 	if !route.MethodAllowed(r.Method) || !slices.Contains(p.settings.Methods, r.Method) {
 		reject(405, "method_not_allowed")
