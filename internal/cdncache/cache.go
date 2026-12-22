@@ -101,6 +101,8 @@ type Cache struct {
 	bytes                          int64
 	count                          int
 	tick                           uint64
+	nextExpiry                     time.Time // conservative lower bound of visible retention deadlines
+	expiryKnown                    bool
 	closed                         bool
 	epoch                          uint64
  localEpoch uint64
@@ -140,16 +142,36 @@ func (c *Cache) free(e *entry) {
 }
 func (c *Cache) retire(e *entry) {
 	delete(c.entries, e.key)
+	if len(c.entries) == 0 {
+		c.nextExpiry = time.Time{}
+		c.expiryKnown = false
+	}
 	e.retired = true
 	if e.pins == 0 {
 		c.free(e)
 	}
 }
+// noteExpiry keeps a conservative earliest deadline. Retirement and a refresh
+// that moves the old minimum later may leave it early (never late). All callers
+// hold c.mu; pending fills are excluded until published.
+func (c *Cache) noteExpiry(until time.Time) {
+	if !c.expiryKnown || until.Before(c.nextExpiry) {
+		c.nextExpiry = until
+		c.expiryKnown = true
+	}
+}
 func (c *Cache) expire(now time.Time) {
+	if len(c.entries) == 0 || (c.expiryKnown && now.Before(c.nextExpiry)) {
+		return
+	}
+	c.nextExpiry = time.Time{}
+	c.expiryKnown = false
 	for _, e := range c.entries {
 		if !now.Before(e.retainUntil) {
 			c.retire(e)
 			c.expirations++
+		} else {
+			c.noteExpiry(e.retainUntil)
 		}
 	}
 }
@@ -335,6 +357,7 @@ func (f *Fill) Commit(now time.Time) bool {
 	c.tick++
 	f.e.used = c.tick
 	c.entries[f.e.key] = f.e
+	c.noteExpiry(f.e.retainUntil)
 	return true
 }
 func (f *Fill) Abort() {
@@ -394,6 +417,7 @@ func (c *Cache) Refresh(h *Handle, expires, now time.Time) bool {
 	}
 	e.expires = expires
 	e.retainUntil = expires.Add(time.Minute)
+	c.noteExpiry(e.retainUntil)
 	c.tick++
 	e.used = c.tick
 	return true

@@ -109,7 +109,7 @@ func(v *Vault) validateTLSChange(ctx context.Context,tx *sql.Tx,d connectivity.D
 		if _,err=t.trust(ctx,d.ID);err!=nil{return err}
 		if d.Trust.Mode!="custom"{
 			var count int
-			if err=tx.QueryRowContext(ctx,"SELECT count(*) FROM client_certificates WHERE trust_profile_id=? AND revoked_at IS NULL AND expires_at>?",d.ID,now.Unix()).Scan(&count);err!=nil{return err}
+			if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM client_certificates WHERE trust_profile_id=? AND revoked_at IS NULL AND expires_at>?)",d.ID,now.Unix()).Scan(&count);err!=nil{return err}
 			if count>0{return connectivity.ErrTLSMaterial}
 		}
 		// Replacing a trust profile must not invalidate any existing

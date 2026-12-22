@@ -51,8 +51,8 @@ func(s *Store) ReconcileFileQuota(ctx context.Context,a FileTransferActor,op sto
 		}
 	}else if !errors.Is(e,ErrNotFound){return e}
 	var n int
-	if e=tx.QueryRowContext(ctx,"SELECT count(*) FROM file_transfer_reservations r JOIN file_upload_sessions u ON u.id=r.upload_id WHERE u.share_id=?",a.ShareID).Scan(&n);e!=nil{return e};if n!=0{return ErrConflict}
-	if e=tx.QueryRowContext(ctx,"SELECT count(*) FROM file_mutation_journal WHERE share_id=? AND state IN ('prepared','published','reconcile')",a.ShareID).Scan(&n);e!=nil{return e};if n!=0{return ErrConflict}
+	if e=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM file_transfer_reservations r JOIN file_upload_sessions u ON u.id=r.upload_id WHERE u.share_id=?)",a.ShareID).Scan(&n);e!=nil{return e};if n!=0{return ErrConflict}
+	if e=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM file_mutation_journal WHERE share_id=? AND state IN ('prepared','published','reconcile'))",a.ShareID).Scan(&n);e!=nil{return e};if n!=0{return ErrConflict}
 	// A managed write domain is one registered storage root per kernel
 	// device. Separate shares under that same root are permitted. Another
 	// resource on the device might be a bind alias; conservatively deny it.

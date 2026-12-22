@@ -16,6 +16,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/storage"
+	"github.com/fredsm/conflux-service-hub/internal/streambuf"
 )
 
 const maxRangeSegments = 8
@@ -101,11 +102,14 @@ func (c *CDN) segmentKey(lease runtime.HTTPLease, src runtime.PreparedCDNSource,
 // Read exactly one complete segment in bounded buffers. Extra bytes,
 // cancellation and short/failed IO prevent publication.
 func fillSegment(ctx context.Context, cancel context.CancelCauseFunc, r io.Reader, fill *cdncache.Fill, size int64, idle time.Duration) error {
-	buf := make([]byte, 32<<10)
+	scratch := streambuf.Acquire()
+	defer streambuf.Release(scratch)
+	buf := scratch[:]
+	var watch responseReadWatch
 	var n int64
 	for {
 		want := min(int64(len(buf)), size-n+1)
-		got, err := readResponse(ctx, cancel, r, buf[:int(want)], idle)
+		got, err := watch.read(ctx, cancel, r, buf[:int(want)], idle)
 		if got > 0 {
 			n += int64(got)
 			if n > size {

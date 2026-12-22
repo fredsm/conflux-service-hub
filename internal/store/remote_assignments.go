@@ -60,8 +60,18 @@ func scanRemoteAssignment(row interface{ Scan(...any) error }) (RemoteAssignment
 func remoteAssignment(ctx context.Context, tx *sql.Tx, id string) (RemoteAssignmentRecord, error) {
 	return scanRemoteAssignment(tx.QueryRowContext(ctx, "SELECT "+assignmentColumns+" FROM remote_assignments WHERE id=?", id))
 }
+
+// Keep the node-scoped heartbeat on the existing remote_assignments_node
+// index. An optional-filter OR prevents SQLite from seeking by node_id.
+const remoteAssignmentListAll = "SELECT " + assignmentColumns + " FROM remote_assignments ORDER BY id LIMIT ?"
+const remoteAssignmentListNode = "SELECT " + assignmentColumns + " FROM remote_assignments WHERE node_id=? ORDER BY id LIMIT ?"
+
 func remoteAssignmentRows(ctx context.Context, tx *sql.Tx, node string) ([]RemoteAssignmentRecord, error) {
-	rows, e := tx.QueryContext(ctx, "SELECT "+assignmentColumns+" FROM remote_assignments WHERE (?='' OR node_id=?) ORDER BY id LIMIT ?", node, node, maxRemoteAssignments+1)
+	query, args := remoteAssignmentListAll, []any{maxRemoteAssignments + 1}
+	if node != "" {
+		query, args = remoteAssignmentListNode, []any{node, maxRemoteAssignments + 1}
+	}
+	rows, e := tx.QueryContext(ctx, query, args...)
 	if e != nil {
 		return nil, e
 	}

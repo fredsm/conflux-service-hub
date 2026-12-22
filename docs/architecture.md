@@ -67,3 +67,6 @@ Stage 11A–11C: [Network service configuration foundation](stage-11-foundation.
 Stage 12J–12X completes [reconciliation](stage-12-reconciliation.md), [topology](stage-12-topology.md), [remote agents](stage-12-remote-agent.md) and [native acceptance](stage-12-acceptance.md) on schema 26.
 
 Stage 13A–13C: [performance baseline and offline profiling](stage-13-performance.md), unchanged schema 26. Runtime optimization and production acceptance remain subsequent checkpoints.
+
+
+Stage 13D–13F: [Bounded streaming, timer, CDN cache and SQLite query optimizations](stage-13-optimization.md) on unchanged schema 26. Scoped upstream snapshots and durability/authorization fences remain unchanged. Target LXC performance acceptance remains pending.

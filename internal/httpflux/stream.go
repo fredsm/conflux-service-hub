@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/fredsm/conflux-service-hub/internal/streambuf"
 )
 
 var (
@@ -198,18 +200,28 @@ func (u *uploadBody) release() {
 	u.readMu.Unlock()
 }
 
-// readResponse bounds a single upstream read by canceling the outbound
-// transport context on inactivity. No read goroutine or per-body allocation
-// is retained. The transport closes its socket on context cancellation.
-func readResponse(ctx context.Context, cancel context.CancelCauseFunc, r io.Reader, p []byte, idle time.Duration) (int, error) {
+// responseReadWatch bounds each upstream read by canceling the outbound
+// context only while a read is active. Reuse one timer per sequential body;
+// a callback which won the Stop race is joined before returning. After such
+// a timeout the context is canceled, so the timer is never rearmed.
+type responseReadWatch struct {
+	timer *time.Timer
+	fired chan struct{}
+}
+
+func (w *responseReadWatch) read(ctx context.Context, cancel context.CancelCauseFunc, r io.Reader, p []byte, idle time.Duration) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	fired := make(chan struct{})
-	timer := time.AfterFunc(idle, func() { cancel(errResponseIdle); close(fired) })
+	if w.timer == nil {
+		w.fired = make(chan struct{})
+		w.timer = time.AfterFunc(idle, func() { cancel(errResponseIdle); close(w.fired) })
+	} else {
+		w.timer.Reset(idle)
+	}
 	n, e := r.Read(p)
-	if !timer.Stop() {
-		<-fired
+	if !w.timer.Stop() {
+		<-w.fired
 	}
 	if err := ctx.Err(); err != nil {
 		return n, err
@@ -218,7 +230,10 @@ func readResponse(ctx context.Context, cancel context.CancelCauseFunc, r io.Read
 }
 
 func copyResponse(ctx context.Context, cancel context.CancelCauseFunc, rc *http.ResponseController, w http.ResponseWriter, r io.Reader, limit, expected int64, idle time.Duration, flush bool, sentBytes *atomic.Uint64) error {
-	buf := make([]byte, 32<<10)
+	scratch := streambuf.Acquire()
+	defer streambuf.Release(scratch)
+	buf := scratch[:]
+	var watch responseReadWatch
 	var sent int64
 	empty := 0
 	for {
@@ -230,7 +245,7 @@ func copyResponse(ctx context.Context, cancel context.CancelCauseFunc, rc *http.
 		if expected >= 0 {
 			remaining = min(remaining, expected-sent)
 		}
-		n, e := readResponse(ctx, cancel, r, buf[:int(min(int64(len(buf)), remaining+1))], idle)
+		n, e := watch.read(ctx, cancel, r, buf[:int(min(int64(len(buf)), remaining+1))], idle)
 		if int64(n) > remaining {
 			return errResponseLimit
 		}

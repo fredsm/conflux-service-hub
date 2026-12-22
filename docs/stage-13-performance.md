@@ -99,3 +99,6 @@ and validates reporter tests; it checks functionality, not speed. Native
 Deployment CI remains unchanged. Actual repeated target-LXC baselines,
 multi-host load testing and long-duration acceptance are pending; no
 fabricated baseline values are committed.
+
+
+Stage 13D–13F: [Bounded streaming, timer, CDN cache and SQLite query optimizations](stage-13-optimization.md) on unchanged schema 26. Scoped upstream snapshots and durability/authorization fences remain unchanged. Target LXC performance acceptance remains pending.

@@ -12,6 +12,7 @@ import (
 
 	"github.com/fredsm/conflux-service-hub/internal/processing"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
+	"github.com/fredsm/conflux-service-hub/internal/streambuf"
 )
 
 func (p *Proxy) hasPipelines() bool { return p.pipelines.Request != nil || p.pipelines.Response != nil }
@@ -94,15 +95,17 @@ func ioReservation(req, resp int64, p runtime.PreparedPipelines) int {
 // header or byte is committed. Use the existing idle cancellation mechanism.
 func collectResponse(ctx context.Context, cancel context.CancelCauseFunc, r io.Reader, limit, expected int64, idle time.Duration) ([]byte, error) {
 	var out bytes.Buffer
-	buf := make([]byte, 32<<10)
-	defer clear(buf)
+	scratch := streambuf.Acquire()
+	defer streambuf.Release(scratch)
+	buf := scratch[:]
+	var watch responseReadWatch
 	empty := 0
 	for {
 		remain := limit - int64(out.Len())
 		if expected >= 0 {
 			remain = min(remain, expected-int64(out.Len()))
 		}
-		n, err := readResponse(ctx, cancel, r, buf[:int(min(int64(len(buf)), remain+1))], idle)
+		n, err := watch.read(ctx, cancel, r, buf[:int(min(int64(len(buf)), remain+1))], idle)
 		if int64(n) > remain {
 			clear(out.Bytes())
 			return nil, errResponseLimit

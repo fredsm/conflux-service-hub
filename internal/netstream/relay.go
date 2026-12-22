@@ -8,6 +8,8 @@ import (
 	"net"
 	"sync/atomic"
 	"time"
+
+	"github.com/fredsm/conflux-service-hub/internal/streambuf"
 )
 
 var ErrLimit = errors.New("network stream limit")
@@ -57,7 +59,9 @@ func Relay(ctx context.Context, client, destination net.Conn, idle time.Duration
 	}
 	copyHalf := func(dst, src net.Conn, dir int) {
 		var total int64
-		buf := make([]byte, 32<<10)
+		scratch := streambuf.Acquire()
+		defer streambuf.Release(scratch)
+		buf := scratch[:]
 		for {
 			if ctx.Err() != nil {
 				done <- result{total, ctx.Err(), dir}
@@ -110,8 +114,11 @@ func Relay(ctx context.Context, client, destination net.Conn, idle time.Duration
 	}
 	go copyHalf(destination, client, 0)
 	go copyHalf(client, destination, 1)
-	ticker := time.NewTicker(min(idle/2+time.Nanosecond, 250*time.Millisecond))
-	defer ticker.Stop()
+	// Wake only at the next possible idle deadline. Recent writes extend it
+	// without scheduling a timer operation on every chunk.
+	timer := time.NewTimer(idle)
+	defer timer.Stop()
+	idleC := timer.C
 	var failure error
 	active := 2
 	ctxDone := ctx.Done()
@@ -128,10 +135,18 @@ func Relay(ctx context.Context, client, destination net.Conn, idle time.Duration
 				failure = r.err
 				cancel()
 			}
-		case <-ticker.C:
-			if failure == nil && time.Since(start)-time.Duration(activity.Load()) >= idle {
+		case <-idleC:
+			if failure != nil {
+				idleC = nil
+				continue
+			}
+			remainingIdle := idle - (time.Since(start) - time.Duration(activity.Load()))
+			if remainingIdle <= 0 {
 				failure = ErrIdle
+				idleC = nil
 				cancel()
+			} else {
+				timer.Reset(remainingIdle)
 			}
 		case <-ctxDone:
 			if failure == nil {

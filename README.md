@@ -142,3 +142,6 @@ Stage 12A–12X completes Blueprint contracts, local Blueprint deployment, Git s
 
 
 Stage 13A–13C: [Performance baseline, synthetic workload benchmarks and offline profiling](docs/stage-13-performance.md) on unchanged schema 26. CI validates fixture correctness; repeated target-LXC baselines and production readiness remain separate acceptance gates.
+
+
+Stage 13D–13F: [Bounded streaming, timer, CDN cache and SQLite query optimizations](docs/stage-13-optimization.md) on unchanged schema 26. Scoped upstream snapshots and durability/authorization fences remain unchanged. Target LXC performance acceptance remains pending.

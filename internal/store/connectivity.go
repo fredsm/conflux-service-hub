@@ -195,7 +195,7 @@ func (s *Store) DeleteConnectivity(ctx context.Context, actor SessionActor, id s
 	if err != nil { return err }
 	if referenced { return connectivity.ErrConflict }
 	var certificateRefs int
-	if err=tx.QueryRowContext(ctx,"SELECT count(*) FROM client_certificates WHERE trust_profile_id=? AND revoked_at IS NULL AND expires_at>?",id,now.Unix()).Scan(&certificateRefs);err!=nil{return err}
+	if err=tx.QueryRowContext(ctx,"SELECT EXISTS(SELECT 1 FROM client_certificates WHERE trust_profile_id=? AND revoked_at IS NULL AND expires_at>?)",id,now.Unix()).Scan(&certificateRefs);err!=nil{return err}
 	if certificateRefs!=0{return connectivity.ErrConflict}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM resources WHERE id=?", id); err != nil { return err }
 	if _, err = tx.ExecContext(ctx, "UPDATE connectivity_managed SET retired=1,revision=? WHERE id=?", expected+1, id); err != nil { return err }
