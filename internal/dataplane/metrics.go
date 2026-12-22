@@ -5,6 +5,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/netguard"
 	"sort"
 	"sync/atomic"
+ "github.com/fredsm/conflux-service-hub/internal/reliability"
 	"time"
 )
 
@@ -80,7 +81,7 @@ func (c *listenerCounters) rejected(code string) {
 		c.policyDenied.Add(1)
 	case "route_not_found":
 		c.noRoute.Add(1)
-	case "unavailable", "flux_unavailable":
+	case "unavailable", "flux_unavailable", "overloaded":
 		c.unavailable.Add(1)
 	default:
 		c.invalid.Add(1)
@@ -119,7 +120,8 @@ type Diagnostics struct {
 	ProtectedAddresses   []string              `json:"protected_addresses"`
 	Listeners            []ListenerDiagnostics `json:"listeners"`
 	Upstream             UpstreamCounters      `json:"upstream"`
-	NetworkResources     netbudget.Snapshot    `json:"network_resources"`
+	HTTPAdmission reliability.Snapshot `json:"http_admission"`
+ NetworkResources     netbudget.Snapshot    `json:"network_resources"`
 	NetworkSecurity      netguard.Snapshot     `json:"network_security"`
 }
 type upstreamCounters struct {
@@ -154,7 +156,8 @@ func (m *Manager) diagnosticsLocked() Diagnostics {
 		d.Listeners = append(d.Listeners, ListenerDiagnostics{Status: m.observed(s), Counters: m.metrics[id].snapshot()})
 	}
 	sort.Slice(d.Listeners, func(i, j int) bool { return d.Listeners[i].ID < d.Listeners[j].ID })
-	if m.netBudget != nil {
+	if m.requests !=nil{d.HTTPAdmission=m.requests.Snapshot()}
+ if m.netBudget != nil {
 		d.NetworkResources = m.netBudget.Snapshot()
 	}
 	if m.netGuard != nil {

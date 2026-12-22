@@ -7,6 +7,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/netbudget"
 	"github.com/fredsm/conflux-service-hub/internal/observability"
 	"github.com/fredsm/conflux-service-hub/internal/orchestrator"
+	"github.com/fredsm/conflux-service-hub/internal/reliability"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 	"github.com/fredsm/conflux-service-hub/internal/security"
 	"github.com/fredsm/conflux-service-hub/internal/store"
@@ -34,11 +35,12 @@ type listenerSummary struct {
 	ReconcileAttempts uint64                     `json:"reconcile_attempts"`
 	ReconcileErrors   uint64                     `json:"reconcile_errors"`
 	Upstream          dataplane.UpstreamCounters `json:"upstream"`
+	HTTPAdmission     reliability.Snapshot       `json:"http_admission"`
 	Network           netbudget.Snapshot         `json:"network_resources"`
 }
 
 func summarizeListeners(d dataplane.Diagnostics) listenerSummary {
-	out := listenerSummary{ReconcileAttempts: d.ReconcileAttempts, ReconcileErrors: d.ReconcileErrors, Upstream: d.Upstream, Network: d.NetworkResources}
+	out := listenerSummary{ReconcileAttempts: d.ReconcileAttempts, ReconcileErrors: d.ReconcileErrors, Upstream: d.Upstream, Network: d.NetworkResources, HTTPAdmission: d.HTTPAdmission}
 	for _, l := range d.Listeners {
 		out.Services.Total++
 		if l.DesiredEnabled {
@@ -103,19 +105,21 @@ type processingSummary struct {
 	LimitBytes    int `json:"limit_bytes"`
 }
 type platformSnapshot struct {
-	SampledAt    time.Time                       `json:"sampled_at"`
-	Health       string                          `json:"health"`
-	Components   map[string]string               `json:"components"`
-	Process      observability.Process           `json:"process"`
-	Database     store.DatabaseMetrics           `json:"database"`
-	Fluxes       *serviceCounts                  `json:"fluxes,omitempty"`
-	EmbeddedHTTP *runtime.HTTPSummary            `json:"embedded_http,omitempty"`
-	Listeners    *listenerSummary                `json:"listeners,omitempty"`
-	Workers      *workerSummary                  `json:"workers,omitempty"`
-	Agents       *agentSummary                   `json:"agents,omitempty"`
-	Transfers    *transfer.RuntimeStatus         `json:"transfers,omitempty"`
-	Processing   *processingSummary              `json:"processing,omitempty"`
-	Software     *store.AcquisitionRuntimeStatus `json:"software,omitempty"`
+	SampledAt           time.Time                       `json:"sampled_at"`
+	ManagementAdmission *reliability.Snapshot           `json:"management_admission,omitempty"`
+	Health              string                          `json:"health"`
+	Components          map[string]string               `json:"components"`
+	Process             observability.Process           `json:"process"`
+	StateDisk           *store.DiskPressure             `json:"state_disk,omitempty"`
+	Database            store.DatabaseMetrics           `json:"database"`
+	Fluxes              *serviceCounts                  `json:"fluxes,omitempty"`
+	EmbeddedHTTP        *runtime.HTTPSummary            `json:"embedded_http,omitempty"`
+	Listeners           *listenerSummary                `json:"listeners,omitempty"`
+	Workers             *workerSummary                  `json:"workers,omitempty"`
+	Agents              *agentSummary                   `json:"agents,omitempty"`
+	Transfers           *transfer.RuntimeStatus         `json:"transfers,omitempty"`
+	Processing          *processingSummary              `json:"processing,omitempty"`
+	Software            *store.AcquisitionRuntimeStatus `json:"software,omitempty"`
 }
 
 func overallHealth(states map[string]string) string {
@@ -158,7 +162,18 @@ func (h *HumanAuth) registerObservability(mux *http.ServeMux, protect protectFun
 }
 func (h *HumanAuth) platformSnapshot(ctx context.Context, health func(context.Context) error) platformSnapshot {
 	out := platformSnapshot{SampledAt: time.Now().UTC(), Components: map[string]string{}, Process: h.processSampler.Sample(), Database: h.db.DatabaseMetrics()}
+	if h.admission != nil {
+		v := h.admission.Snapshot()
+		out.ManagementAdmission = &v
+	}
 	s := out.Components
+	if disk, ok := h.db.StateDisk(); ok {
+		out.StateDisk = &disk
+		s["state_disk"] = "ready"
+		if disk.Low {
+			s["state_disk"] = "degraded"
+		}
+	}
 	s["core"] = "unknown"
 	if health != nil {
 		if health(ctx) == nil {

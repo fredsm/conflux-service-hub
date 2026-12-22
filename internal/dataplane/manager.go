@@ -5,12 +5,14 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"github.com/fredsm/conflux-service-hub/internal/reliability"
 	"io"
 	"log"
 	"net"
 	"net/http"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
@@ -58,6 +60,11 @@ type liveListener struct {
 	started      time.Time
 }
 
+type drainAttempt struct {
+	done chan struct{}
+	err  error
+}
+
 type listenerRetry struct {
 	generation, owner string
 	failures          int
@@ -71,6 +78,11 @@ type Manager struct {
 	protected                           []netip.AddrPort
 	events                              *diagnostics.Journal
 	mu                                  sync.Mutex
+	closeMu                             sync.Mutex
+	closing                             atomic.Bool
+	draining                            []*liveListener
+	drainAttempt                        *drainAttempt
+	requests                            *reliability.Gate
 	live                                map[string]*liveListener
 	status                              map[string]Status
 	metrics                             map[string]*listenerCounters
@@ -94,7 +106,7 @@ func New(v *store.Vault, d Dispatcher, j *diagnostics.Journal, protected []netip
 			return nil, connectivity.ErrInvalid
 		}
 	}
-	return &Manager{vault: v, dispatch: d, events: j, protected: append([]netip.AddrPort(nil), protected...), live: map[string]*liveListener{}, status: map[string]Status{}, metrics: map[string]*listenerCounters{}, startedAt: time.Now().UTC(), wake: make(chan struct{}, 1), netBudget: netbudget.New(netbudget.DefaultLimits()), netGuard: netguard.New(netguard.DefaultLimits()), retries: map[string]listenerRetry{}}, nil
+	return &Manager{vault: v, dispatch: d, events: j, protected: append([]netip.AddrPort(nil), protected...), live: map[string]*liveListener{}, status: map[string]Status{}, metrics: map[string]*listenerCounters{}, startedAt: time.Now().UTC(), wake: make(chan struct{}, 1), requests: reliability.NewGate(reliability.ServiceRequests), netBudget: netbudget.New(netbudget.DefaultLimits()), netGuard: netguard.New(netguard.DefaultLimits()), retries: map[string]listenerRetry{}}, nil
 }
 
 // EnableIndependentIngress is a deployment-owned, in-process opt-in. No
@@ -105,7 +117,7 @@ func (m *Manager) EnableIndependentIngress() error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.closed {
+	if m.closed || m.closing.Load() {
 		return errors.New("service plane closed")
 	}
 	if !m.independent {
@@ -141,7 +153,7 @@ func (m *Manager) failedOwner(p store.ListenerPlan, code string, now time.Time) 
 	m.retries[p.ID] = r
 }
 func (m *Manager) observed(s Status) Status {
-	if l := m.live[s.ID]; l != nil && (l.owner == "independent" || connectivity.IsNetworkProtocol(l.plan.Listener.Protocol)) {
+	if l := m.live[s.ID]; l != nil {
 		select {
 		case <-l.ownerDone:
 			s.State = "failed"
@@ -228,9 +240,11 @@ func (m *Manager) retire(ctx context.Context, id string) error {
 }
 
 func (m *Manager) Reconcile(ctx context.Context) (result error) {
-	m.mu.Lock()
+	if err := reliability.Lock(ctx, &m.mu); err != nil {
+		return err
+	}
 	defer m.mu.Unlock()
-	if m.closed {
+	if m.closed || m.closing.Load() {
 		return errors.New("service plane closed")
 	}
 	m.reconcileAttempts++
@@ -311,7 +325,7 @@ func (m *Manager) Reconcile(ctx context.Context) (result error) {
 			dead = true
 		default:
 		}
-		failed := dead && ok && p.Code == "ready" && p.Generation == l.plan.Generation && l.owner == owner && retryEligible(p, owner) && !m.Reserved(p.Listener)
+		failed := dead && ok && p.Code == "ready" && p.Generation == l.plan.Generation && l.owner == owner && !m.Reserved(p.Listener)
 		if !ok || p.Code != "ready" || p.Generation != l.plan.Generation || dead || m.Reserved(p.Listener) || l.owner != owner {
 			if err := m.retire(ctx, id); err != nil {
 				return err
@@ -347,13 +361,13 @@ func (m *Manager) Reconcile(ctx context.Context) (result error) {
 			default:
 				if m.live[p.ID] == nil {
 					retry := m.retries[p.ID]
-					if retryEligible(p, owner) && now.Before(retry.next) {
+					if now.Before(retry.next) {
 						s.State = "failed"
 						s.Code = retry.code
 					} else if err := m.start(ctx, p, counter); err != nil {
 						s.State = "failed"
 						s.Code = "bind_failed"
-						if retryEligible(p, owner) {
+						if retryEligible(p, owner) || retry.generation != "" {
 							m.failedOwner(p, s.Code, time.Now().UTC())
 						}
 					}
@@ -473,7 +487,7 @@ func (m *Manager) Run(ctx context.Context) {
 	ticker := time.NewTicker(reconcileInterval)
 	defer ticker.Stop()
 	for {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || m.closing.Load() {
 			return
 		}
 		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -492,9 +506,28 @@ func (m *Manager) Run(ctx context.Context) {
 // listeners in parallel; force close after the deadline. Do not hold the
 // manager lock while waiting for the servers.
 func (m *Manager) Close(ctx context.Context) error {
-	m.mu.Lock()
+	m.closing.Store(true)
+	if m.requests != nil {
+		m.requests.CloseAdmission()
+	}
+	if err := reliability.Lock(ctx, &m.closeMu); err != nil {
+		return err
+	}
+	defer m.closeMu.Unlock()
+	if prev := m.drainAttempt; prev != nil {
+		if err := reliability.Wait(ctx, prev.done); err != nil {
+			return err
+		}
+		if prev.err == nil {
+			m.draining = nil
+		}
+		m.drainAttempt = nil
+	}
+	if err := reliability.Lock(ctx, &m.mu); err != nil {
+		return err
+	}
 	m.closed = true
-	listeners := make([]*liveListener, 0, len(m.live))
+	listeners := m.draining
 	for id, l := range m.live {
 		listeners = append(listeners, l)
 		delete(m.live, id)
@@ -507,40 +540,64 @@ func (m *Manager) Close(ctx context.Context) error {
 		s.RetryAt = nil
 		m.status[id] = s
 	}
+	m.draining = listeners
 	m.mu.Unlock()
-	var wg sync.WaitGroup
-	errs := make(chan error, len(listeners))
-	for _, l := range listeners {
-		wg.Add(1)
-		go func(l *liveListener) {
-			defer wg.Done()
-			var err error
-			if l.stopNetwork != nil {
-				drainNetwork(ctx, l)
-			} else {
-				err = l.server.Shutdown(ctx)
-				if err != nil {
-					_ = l.server.Close()
-				}
-			}
-			select {
-			case <-l.done:
-			case <-ctx.Done():
-				err = errors.Join(err, ctx.Err())
-			}
-			if l.process != nil {
-				err = errors.Join(err, l.process.Wait(ctx))
-			}
-			if err != nil {
-				errs <- err
-			}
-		}(l)
+	if len(listeners) == 0 {
+		if m.requests != nil {
+			return m.requests.Wait(ctx)
+		}
+		return nil
 	}
-	wg.Wait()
-	close(errs)
-	var result error
-	for err := range errs {
-		result = errors.Join(result, err)
+	attempt := &drainAttempt{done: make(chan struct{})}
+	m.drainAttempt = attempt
+	go func() {
+		var wg sync.WaitGroup
+		errs := make(chan error, len(listeners))
+		for _, l := range listeners {
+			wg.Add(1)
+			go func(l *liveListener) {
+				defer wg.Done()
+				var err error
+				if l.stopNetwork != nil {
+					drainNetwork(ctx, l)
+				} else {
+					err = l.server.Shutdown(ctx)
+					if err != nil {
+						_ = l.server.Close()
+					}
+				}
+				select {
+				case <-l.done:
+				case <-ctx.Done():
+					err = errors.Join(err, ctx.Err())
+				}
+				if l.process != nil {
+					err = errors.Join(err, l.process.Wait(ctx))
+				}
+				if err != nil {
+					errs <- err
+				}
+			}(l)
+		}
+		wg.Wait()
+		close(errs)
+		var result error
+		for err := range errs {
+			result = errors.Join(result, err)
+		}
+		attempt.err = result
+		close(attempt.done)
+	}()
+	if err := reliability.Wait(ctx, attempt.done); err != nil {
+		return err
+	}
+	result := attempt.err
+	m.drainAttempt = nil
+	if result == nil {
+		m.draining = nil
+	}
+	if m.requests != nil {
+		result = errors.Join(result, m.requests.Wait(ctx))
 	}
 	return result
 }

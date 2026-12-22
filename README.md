@@ -150,3 +150,5 @@ Stage 13D–13F: [Bounded streaming, timer, CDN cache and SQLite query optimizat
 Stage 13G–13I: [Central metrics, latency/resource observations and protected health aggregation](docs/stage-13-observability.md) on unchanged schema 26. No new listener or background collector; the updater probe is unchanged.
 
 Stage 13J–13L: [Structured lifecycle logs, opt-in HTTP/Flux and pipeline tracing, filtered bounded diagnostic history and export](docs/stage-13-logging.md) on unchanged schema 26. Existing security audit, updater probe and deployment defaults remain separate.
+
+Stage 13M–13O: [Shared-deadline shutdown, conservative runtime recovery and overload protection](docs/stage-13-reliability.md) on schema 26. Authorization and deployment opt-ins remain unchanged; target LXC stress and stop-time acceptance are required.

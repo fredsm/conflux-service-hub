@@ -22,6 +22,7 @@ import (
 
 	"github.com/fredsm/conflux-service-hub/internal/core"
  "github.com/fredsm/conflux-service-hub/internal/diagnostics"
+ "github.com/fredsm/conflux-service-hub/internal/reliability"
 	"github.com/fredsm/conflux-service-hub/internal/ingress"
 	"github.com/fredsm/conflux-service-hub/internal/management"
  "github.com/fredsm/conflux-service-hub/internal/processing"
@@ -274,9 +275,10 @@ func run() (resultErr error) {
 	if err != nil {
 		return err
 	}
-	defer func() {
- resultErr=errors.Join(resultErr,app.Close())
- if resultErr==nil{diagnostics.LogLifecycle("core","stopped",true)}
+	shutdownStarted:=false
+ defer func(){
+  if !shutdownStarted{resultErr=errors.Join(resultErr,app.Close())}
+  if resultErr==nil{diagnostics.LogLifecycle("core","stopped",true)}
  }()
  if err:=app.Orchestrator.Events.ConfigureTracing(traceHTTP,tracePipeline);err!=nil{return err}
  if *softwareAcquisition {
@@ -312,7 +314,11 @@ func run() (resultErr error) {
 	human.AttachFileTransfers(app.Transfers)
  human.AttachSoftwareAcquisition(app.SoftwareAcquisition)
  if *softwareDeployment {call,cancel:=context.WithTimeout(context.Background(),10*time.Second);err=app.Store.EnableSoftwareDeployment(call);cancel();if err!=nil{return err};human.EnableSoftwareDeployment()}
-	managementServer := server(ingress.Wrap(management.HandlerWithHumanSecurity(version, app.Health, app.Library.Catalog, app.Orchestrator.List, human, app.Orchestrator.Events)))
+	managementGate:=reliability.NewGate(reliability.ManagementRequests)
+ managementServer := server(ingress.Wrap(human.LimitRequests(management.HandlerWithHumanSecurity(version, app.Health, app.Library.Catalog, app.Orchestrator.List, human, app.Orchestrator.Events),managementGate)))
+ recoveryCtx,recoveryCancel:=context.WithTimeout(context.Background(),3*time.Second)
+ err=app.StartRecovery(recoveryCtx);recoveryCancel();if err!=nil{return err}
+ managementListener:=remoteagent.LimitListener(l,reliability.ManagementConnections)
 	probeServer := server(management.ProbeHandler(version, app.Health))
 	if *cert != "" {
 		managementServer.TLSConfig.Certificates = []tls.Certificate{pair}
@@ -330,9 +336,9 @@ func run() (resultErr error) {
  }
 	go func() {
 		if *cert != "" {
-			done <- managementServer.ServeTLS(l, "", "")
+			done <- managementServer.ServeTLS(managementListener, "", "")
 		} else {
-			done <- managementServer.Serve(l)
+			done <- managementServer.Serve(managementListener)
 		}
 	}()
 	go func() { done <- probeServer.Serve(pl) }()
@@ -345,26 +351,25 @@ func run() (resultErr error) {
 		}
 	case <-ctx.Done():
 	}
-	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	stopPlane()
-	<-planeDone
-	// Close management admission and service listeners in parallel. Keep workers
-	// alive until service requests drain; App.Close then reaps their processes.
-	closed := make(chan error, len(servers))
-	for _, srv := range servers {
-		go func(srv *http.Server) {
-			e := srv.Shutdown(shutdown)
-			if e != nil {
-				_ = srv.Close()
-			}
-			closed <- e
-		}(srv)
-	}
-	planeErr := plane.Close(shutdown)
-	result=errors.Join(result,planeErr)
- for range servers{result=errors.Join(result,<-closed)}
- return result
+	shutdown, cancel := context.WithTimeout(context.Background(), reliability.ShutdownBudget)
+ defer cancel()
+ shutdownStarted=true
+ managementGate.CloseAdmission()
+ stopPlane()
+  // Run server and service admission shutdown concurrently under one deadline.
+ closed:=make(chan error,len(servers)+1)
+ for _,srv:=range servers{
+  go func(srv *http.Server){e:=srv.Shutdown(shutdown);if e!=nil{_ =srv.Close()};closed<-e}(srv)
+ }
+ go func(){closed<-plane.Close(shutdown)}()
+ drainErr:=app.BeginShutdown(shutdown)
+ for i:=0;i<len(servers)+1;i++{
+  select{case e:=<-closed:drainErr=errors.Join(drainErr,e)
+  case <-shutdown.Done():return errors.Join(result,drainErr,shutdown.Err())}
+ }
+ drainErr=errors.Join(drainErr,reliability.Wait(shutdown,planeDone),managementGate.Wait(shutdown))
+ if drainErr!=nil{return errors.Join(result,drainErr)}
+ return errors.Join(result,app.CloseContext(shutdown))
 }
 
 func privateVaultDatabase(database string) error {

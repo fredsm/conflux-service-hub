@@ -3,7 +3,6 @@ package core
 
 import (
 	"context"
-	"errors"
 	"github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"net/http"
 	"net/netip"
@@ -11,6 +10,7 @@ import (
 	"slices"
 	"sync"
 	"time"
+ "github.com/fredsm/conflux-service-hub/internal/reliability"
 
 	"github.com/fredsm/conflux-service-hub/internal/cdncache"
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
@@ -44,6 +44,11 @@ type App struct {
  SoftwareAcquisition *store.AcquisitionManager
 	Workers          *workeripc.Broker
 	workerMu         sync.Mutex
+ closeMu sync.Mutex
+ closed bool
+ closeErr error
+ recoveryCancel context.CancelFunc
+ recoveryDone chan struct{}
 	workerSupervisor *workerproc.Supervisor
 	workersClosed    bool
 	workerCancel     context.CancelFunc
@@ -409,7 +414,7 @@ func (a *App) Health(ctx context.Context) error {
 // OpenWorkerSupervisor is a deployment-owned opt-in; default startup
 // never calls it; management cannot choose an executable or socket path.
 func (a *App) OpenWorkerSupervisor(ctx context.Context, path string) (*workerproc.Supervisor, error) {
-	a.workerMu.Lock()
+ if err:=reliability.Lock(ctx,&a.workerMu);err!=nil{return nil,err}
 	defer a.workerMu.Unlock()
 	if a.workersClosed || a.workerSupervisor != nil {
 		return nil, workerproc.ErrConflict
@@ -450,39 +455,60 @@ func (a *App) OpenWorkerSupervisor(ctx context.Context, path string) (*workerpro
 // management endpoint, TLS identity, or listener configuration is changed.
 func (a *App) EnableIndependentIngress() error { return a.Plane.EnableIndependentIngress() }
 
-func (a *App) Close() error {
-	a.workerMu.Lock()
-	a.workersClosed = true
-	supervisor := a.workerSupervisor
-	workerCancel, workerDone := a.workerCancel, a.workerDone
-	a.workerMu.Unlock()
-	// Keep the supervisor and its broker available until admitted service
-	// requests have drained. The daemon normally closes the plane first;
-	// direct Core callers receive the same ordering.
-	drain, cancelDrain := context.WithTimeout(context.Background(), 10*time.Second)
-	planeErr := a.Plane.Close(drain)
-	cancelDrain()
-	if workerCancel != nil {
-		workerCancel()
-		<-workerDone
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	var workerErr error
-	if supervisor != nil {
-		workerErr = supervisor.Close(ctx)
-	}
-	if a.Workers != nil {
-		a.Workers.Close()
-	}
-	if a.stopTransfers != nil {
-		a.stopTransfers()
-		<-a.transferDone
-	}
-	result := errors.Join(planeErr, workerErr, a.Orchestrator.Close(ctx))
-	if a.Transfers != nil {
-		result = errors.Join(result, a.Transfers.Close(ctx))
-	}
-	if a.SoftwareAcquisition!=nil{result=errors.Join(result,a.SoftwareAcquisition.Close())}
- return errors.Join(result, a.Store.Close())
+// StartRecovery starts one low-frequency supervisor for failed embedded
+// activations. Only the daemon opts in; no work is done without failures.
+func(a *App) StartRecovery(ctx context.Context)error{
+ if err:=reliability.Lock(ctx,&a.workerMu);err!=nil{return err}
+ defer a.workerMu.Unlock()
+ if a.workersClosed||a.recoveryCancel!=nil{return workerproc.ErrConflict}
+ life,stop:=context.WithCancel(context.Background())
+ a.recoveryCancel=stop;a.recoveryDone=make(chan struct{})
+ go func(){
+  defer close(a.recoveryDone)
+  ticker:=time.NewTicker(5*time.Second);defer ticker.Stop()
+  for{select{
+  case <-life.Done():return
+  case <-ticker.C:
+   call,cancel:=context.WithTimeout(life,3*time.Second)
+   _=a.Orchestrator.ReconcileEmbedded(call,time.Now());cancel()
+  }}
+ }()
+ return nil
+}
+
+// BeginShutdown cancels only background reconciliation and sweep tasks.
+// Existing admitted requests keep their dependencies until the drain ends.
+func(a *App) BeginShutdown(ctx context.Context)error{
+ if err:=reliability.Lock(ctx,&a.workerMu);err!=nil{return err}
+ defer a.workerMu.Unlock()
+ a.workersClosed=true
+ for _,stop:=range []context.CancelFunc{a.workerCancel,a.recoveryCancel,a.stopTransfers}{if stop!=nil{stop()}}
+ return nil
+}
+
+func(a *App) Close()error{
+ ctx,cancel:=context.WithTimeout(context.Background(),reliability.ShutdownBudget);defer cancel()
+ return a.CloseContext(ctx)
+}
+// CloseContext uses one absolute deadline. Never close the database underneath
+// a component that has not confirmed termination. The process supervisor is
+// the final fallback for a stuck system call or handler.
+func(a *App) CloseContext(ctx context.Context)error{
+ if err:=a.BeginShutdown(ctx);err!=nil{return err}
+ if err:=reliability.Lock(ctx,&a.closeMu);err!=nil{return err}
+ defer a.closeMu.Unlock()
+ if a.closed{return a.closeErr}
+ if err:=a.Plane.Close(ctx);err!=nil{return err}
+ for _,done:=range []<-chan struct{}{a.workerDone,a.recoveryDone,a.transferDone}{
+  if err:=reliability.Wait(ctx,done);err!=nil{return err}
+ }
+ if a.workerSupervisor!=nil{if err:=a.workerSupervisor.Close(ctx);err!=nil{return err}}
+ if a.Workers!=nil{a.Workers.Close()}
+ if err:=a.Orchestrator.Close(ctx);err!=nil{return err}
+ if a.Transfers!=nil{if err:=a.Transfers.Close(ctx);err!=nil{return err}}
+ if a.SoftwareAcquisition!=nil{if err:=a.SoftwareAcquisition.CloseContext(ctx);err!=nil{return err}}
+ if err:=ctx.Err();err!=nil{return err}
+ a.closed=true
+ a.closeErr=a.Store.Close()
+ return a.closeErr
 }

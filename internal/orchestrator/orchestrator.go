@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+ "github.com/fredsm/conflux-service-hub/internal/reliability"
 
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
@@ -22,6 +23,8 @@ type Manager struct {
 	executor runtime.ServiceExecutor
 	workers  atomic.Pointer[workerCoordinator]
 	failures map[string]bool
+ embeddedRetries map[string]embeddedRetry
+ closing atomic.Bool
 	closed   bool
 	Events   *diagnostics.Journal
 }
@@ -40,16 +43,16 @@ type View struct {
 }
 
 func New(s *store.Store, l *runtime.Library) *Manager {
-	return &Manager{store: s, library: l, executor: runtime.NewEmbedded(l), failures: make(map[string]bool), Events: diagnostics.New(512)}
+	return &Manager{store: s, library: l, executor: runtime.NewEmbedded(l), failures: make(map[string]bool), embeddedRetries:make(map[string]embeddedRetry), Events: diagnostics.New(512)}
 }
 
 // Apply persists validated desired state first. If activation fails, the
 // desired revision remains durable and the observed revision is reported
 // separately. Full draft/activation transactions are a later milestone.
 func (m *Manager) Apply(ctx context.Context, d flux.Definition, expected uint64) (store.FluxRecord, error) {
-	m.mu.Lock()
+ if err:=reliability.Lock(ctx,&m.mu);err!=nil{return store.FluxRecord{},err}
 	defer m.mu.Unlock()
-	if m.closed {
+	if m.closed || m.closing.Load() {
 		return store.FluxRecord{}, fmt.Errorf("orchestrator closed")
 	}
 	if err := m.validate(ctx, d); err != nil {
@@ -67,9 +70,9 @@ func (m *Manager) Apply(ctx context.Context, d flux.Definition, expected uint64)
 }
 
 func (m *Manager) Restore(ctx context.Context) error {
-	m.mu.Lock()
+ if err:=reliability.Lock(ctx,&m.mu);err!=nil{return err}
 	defer m.mu.Unlock()
-	if m.closed {
+	if m.closed || m.closing.Load() {
 		return fmt.Errorf("orchestrator closed")
 	}
 	records, err := m.store.ListFluxes(ctx)
@@ -101,7 +104,7 @@ func (m *Manager) Restore(ctx context.Context) error {
 }
 
 func (m *Manager) List(ctx context.Context) ([]View, error) {
-	m.mu.Lock()
+ if err:=reliability.Lock(ctx,&m.mu);err!=nil{return nil,err}
 	defer m.mu.Unlock()
  return m.listLocked(ctx)
 }
@@ -134,7 +137,8 @@ func(m *Manager) listLocked(ctx context.Context)([]View,error){
 }
 
 func (m *Manager) Close(ctx context.Context) error {
-	m.mu.Lock()
+ m.closing.Store(true)
+ if err:=reliability.Lock(ctx,&m.mu);err!=nil{return err}
 	defer m.mu.Unlock()
 	m.closed = true
 	err := m.executor.Close(ctx)
@@ -144,6 +148,7 @@ func (m *Manager) Close(ctx context.Context) error {
 
 // DispatchHTTP is called only after the service plane's live admission gate.
 func (m *Manager) DispatchHTTP(id string, revision uint64, w http.ResponseWriter, r *http.Request) bool {
+ if m.closing.Load(){return false}
 	if c := m.workers.Load(); c != nil {
 		check, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		rec, e := m.store.Flux(check, id)

@@ -24,6 +24,7 @@ type Store struct {
 	discoveryMu       sync.Mutex
 	discoveryActive   map[string]bool
 	db                *sql.DB
+ stateDirectory string
 	httpsFiles        atomic.Bool
 	workerExecution   atomic.Bool
 	tcpDeployment     atomic.Pointer[tcpDeployment]
@@ -74,7 +75,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	s := &Store{db: db}
+	s := &Store{db: db,stateDirectory:filepath.Dir(path)}
 	if err := s.initialize(ctx); err != nil {
 		_ = db.Close()
 		return nil, err

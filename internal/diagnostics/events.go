@@ -63,7 +63,7 @@ func validAction(component, action string) bool {
 		return action == "apply" || action == "ready" || action == "stopped" || action == "transfer.cleanup" || action == "trace.config"
 	case "orchestrator":
 		switch action {
-		case "validate", "apply", "restore", "close", "blueprint.apply", "blueprint.reconcile", "blueprint.recover", "cache.purge", "worker.start", "worker.dispatch":
+		case "validate", "apply", "restore", "close", "blueprint.apply", "blueprint.reconcile", "blueprint.recover", "cache.purge", "worker.start", "worker.dispatch", "embedded.retry":
 			return true
 		}
 	case "dataplane":

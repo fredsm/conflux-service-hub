@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"github.com/fredsm/conflux-service-hub/internal/reliability"
 	"io"
 	"sync"
 	"time"
@@ -22,6 +23,8 @@ type AcquisitionManager struct {
 	cancel        context.CancelFunc
 	wg            sync.WaitGroup
 	closed, dirty bool
+	closeDone     chan struct{}
+	closeErr      error
 	readers       int
 }
 
@@ -46,18 +49,31 @@ func OpenAcquisitionManager(ctx context.Context, s *Store, v *Vault, root string
 	return &AcquisitionManager{s: s, v: v, repo: repo}, nil
 }
 func (m *AcquisitionManager) Close() error {
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return nil
+	ctx, cancel := context.WithTimeout(context.Background(), reliability.ShutdownBudget)
+	defer cancel()
+	return m.CloseContext(ctx)
+}
+
+// Stop new admissions, cancel the remote job and wait for active readers.
+// A timed-out caller may wait again; only the one finalizer closes the repo.
+func (m *AcquisitionManager) CloseContext(ctx context.Context) error {
+	if err := reliability.Lock(ctx, &m.mu); err != nil {
+		return err
 	}
-	m.closed = true
-	if m.cancel != nil {
-		m.cancel()
+	if !m.closed {
+		m.closed = true
+		if m.cancel != nil {
+			m.cancel()
+		}
+		m.closeDone = make(chan struct{})
+		go func() { m.wg.Wait(); m.closeErr = m.repo.Close(); close(m.closeDone) }()
 	}
+	done := m.closeDone
 	m.mu.Unlock()
-	m.wg.Wait()
-	return m.repo.Close()
+	if err := reliability.Wait(ctx, done); err != nil {
+		return err
+	}
+	return m.closeErr
 }
 func (m *AcquisitionManager) Start(ctx context.Context, a SessionActor, r software.AcquisitionRequest) (software.Job, error) {
 	m.mu.Lock()

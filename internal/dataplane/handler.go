@@ -80,7 +80,11 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
   counter.rejected(code);serviceError(w,status,code)
  }
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		strictPath:=canonicalPath(r)
+ if m.requests!=nil{
+  if !m.requests.Enter(){w.Header().Set("Retry-After","1");fail(503,"overloaded");return}
+  defer m.requests.Leave()
+ }
+ strictPath:=canonicalPath(r)
  if !strictPath && !canonicalWebDAVPath(r) {
 			fail(400, "invalid_path")
 			return

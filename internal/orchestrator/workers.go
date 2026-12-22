@@ -13,6 +13,7 @@ import (
 	"sort"
 	"sync/atomic"
 	"time"
+ "github.com/fredsm/conflux-service-hub/internal/reliability"
 )
 
 type workerRetry struct {
@@ -97,9 +98,9 @@ func (m *Manager) WorkerExecutionAvailable() bool {
 	return c != nil && c.supervisor.Available()
 }
 func (m *Manager) ReconcileWorkers(ctx context.Context) error {
-	m.mu.Lock()
+ if err:=reliability.Lock(ctx,&m.mu);err!=nil{return err}
 	defer m.mu.Unlock()
-	if m.closed {
+	if m.closed || m.closing.Load() {
 		return ErrActivation
 	}
 	return m.reconcileWorkers(ctx)

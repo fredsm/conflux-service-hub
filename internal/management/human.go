@@ -17,11 +17,13 @@ import (
  "github.com/fredsm/conflux-service-hub/internal/orchestrator"
 	"github.com/fredsm/conflux-service-hub/internal/store"
  "github.com/fredsm/conflux-service-hub/internal/observability"
+ "github.com/fredsm/conflux-service-hub/internal/reliability"
 )
 
 const sessionCookie="__Host-conflux-session"
 
 type HumanAuth struct {
+ admission *reliability.Gate
  processSampler observability.Sampler
  processingReserved func()int
  processingLimit int
