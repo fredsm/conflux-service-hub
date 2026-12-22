@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-type deadlineReader struct{ ctx context.Context }
+type stage13WatchDeadlineReader struct{ ctx context.Context }
 
-func (r deadlineReader) Read([]byte) (int, error) { <-r.ctx.Done(); return 0, r.ctx.Err() }
+func (r stage13WatchDeadlineReader) Read([]byte) (int, error) { <-r.ctx.Done(); return 0, r.ctx.Err() }
 
 func TestResponseReadWatchReuseAndTimeout(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
@@ -37,7 +37,7 @@ func TestResponseReadWatchReuseAndTimeout(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Fatal("stale timer", ctx.Err())
 	}
-	if _, e := watch.read(ctx, cancel, deadlineReader{ctx}, p, 20*time.Millisecond); !errors.Is(e, context.Canceled) || !errors.Is(context.Cause(ctx), errResponseIdle) {
+	if _, e := watch.read(ctx, cancel, stage13WatchDeadlineReader{ctx}, p, 20*time.Millisecond); !errors.Is(e, context.Canceled) || !errors.Is(context.Cause(ctx), errResponseIdle) {
 		t.Fatal(e, context.Cause(ctx))
 	}
 	if _, e := watch.read(ctx, cancel, strings.NewReader("x"), p, time.Second); !errors.Is(e, context.Canceled) {

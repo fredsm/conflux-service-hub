@@ -7,17 +7,19 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/observability"
 	"github.com/fredsm/conflux-service-hub/internal/runtime"
 )
 
 type httpCounters struct {
 	started                                                                                                             time.Time
+	latency                                                                                                             observability.Histogram
 	requests, active, peak, completed, rejected, aborted, busy, timeouts, requestLimit, responseLimit, upstreamFailures atomic.Uint64
 	requestBytes, responseBytes, response2xx, response3xx, response4xx, response5xx, duration                           atomic.Uint64
 }
 
 func (m *httpCounters) snapshot() runtime.HTTPMetrics {
-	return runtime.HTTPMetrics{StartedAt: m.started, Requests: m.requests.Load(), Active: m.active.Load(), Peak: m.peak.Load(), Completed: m.completed.Load(), Rejected: m.rejected.Load(), Aborted: m.aborted.Load(), Busy: m.busy.Load(), Timeouts: m.timeouts.Load(), RequestLimit: m.requestLimit.Load(), ResponseLimit: m.responseLimit.Load(), UpstreamFailures: m.upstreamFailures.Load(), RequestBytes: m.requestBytes.Load(), ResponseBytes: m.responseBytes.Load(), Response2xx: m.response2xx.Load(), Response3xx: m.response3xx.Load(), Response4xx: m.response4xx.Load(), Response5xx: m.response5xx.Load(), DurationMilliseconds: m.duration.Load()}
+	return runtime.HTTPMetrics{StartedAt: m.started, Requests: m.requests.Load(), Active: m.active.Load(), Peak: m.peak.Load(), Completed: m.completed.Load(), Rejected: m.rejected.Load(), Aborted: m.aborted.Load(), Busy: m.busy.Load(), Timeouts: m.timeouts.Load(), RequestLimit: m.requestLimit.Load(), ResponseLimit: m.responseLimit.Load(), UpstreamFailures: m.upstreamFailures.Load(), RequestBytes: m.requestBytes.Load(), ResponseBytes: m.responseBytes.Load(), Response2xx: m.response2xx.Load(), Response3xx: m.response3xx.Load(), Response4xx: m.response4xx.Load(), Response5xx: m.response5xx.Load(), DurationMilliseconds: m.duration.Load(), Latency: m.latency.Snapshot()}
 }
 func (p *Proxy) HTTPMetrics() runtime.HTTPMetrics { return p.metrics.snapshot() }
 func (m *httpCounters) acquire() {
@@ -55,7 +57,9 @@ func (o *observation) abort(err error, ctx context.Context) {
 }
 func (o *observation) finish() {
 	m := o.m
-	m.duration.Add(uint64(time.Since(o.start).Milliseconds()))
+	elapsed := time.Since(o.start)
+	m.duration.Add(uint64(elapsed.Milliseconds()))
+	m.latency.Record(elapsed)
 	switch o.code {
 	case "flux_busy":
 		m.busy.Add(1)

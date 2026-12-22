@@ -22,6 +22,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/core"
 	"github.com/fredsm/conflux-service-hub/internal/ingress"
 	"github.com/fredsm/conflux-service-hub/internal/management"
+ "github.com/fredsm/conflux-service-hub/internal/processing"
 	"github.com/fredsm/conflux-service-hub/internal/schema"
  "github.com/fredsm/conflux-service-hub/internal/remoteagent"
  "github.com/fredsm/conflux-service-hub/internal/software"
@@ -292,6 +293,7 @@ func run() (resultErr error) {
 	}
 	human.AttachVault(app.Vault)
 	human.AttachOrchestrator(app.Orchestrator)
+ human.AttachProcessingBudget(app.Processing.ReservedBytes, processing.DefaultMemoryBudget)
  if agents!=nil{human.AttachRemoteAgentTrust(agents.roots,time.Now())}
 	plane := app.Plane
 	human.AttachServicePlane(plane)

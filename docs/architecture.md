@@ -70,3 +70,6 @@ Stage 13A–13C: [performance baseline and offline profiling](stage-13-performan
 
 
 Stage 13D–13F: [Bounded streaming, timer, CDN cache and SQLite query optimizations](stage-13-optimization.md) on unchanged schema 26. Scoped upstream snapshots and durability/authorization fences remain unchanged. Target LXC performance acceptance remains pending.
+
+
+Stage 13G–13I: [Central metrics, latency/resource observations and protected health aggregation](stage-13-observability.md) on unchanged schema 26. No new listener or background collector; the updater probe is unchanged.

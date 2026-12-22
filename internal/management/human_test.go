@@ -59,6 +59,16 @@ func TestHumanHTTPSBoundaryAndRBAC(t *testing.T){
 	if w.Code!=200{t.Fatalf("viewer login: %d %s",w.Code,w.Body.String())}
 	vc:=w.Result().Cookies()[0]
 	if w=req("GET","/system","",vc,"","",true);w.Code!=200{t.Fatal("viewer cannot view system")}
+ if w=req("GET","/observability","",nil,"","",true);w.Code!=401{t.Fatal("anonymous observability",w.Code)}
+ if w=req("GET","/observability","",vc,"","",false);w.Code!=401{t.Fatal("HTTP observability",w.Code)}
+ if w=req("GET","/observability","",vc,"","",true);w.Code!=200{t.Fatal("viewer observability",w.Code,w.Body.String())}
+ var metrics platformSnapshot
+ if err:=json.Unmarshal(w.Body.Bytes(),&metrics);err!=nil||metrics.Components["core"]!="ready"||metrics.Health!="unknown"||metrics.Database.MaxConnections!=1||metrics.Process.Goroutines<1{t.Fatal("invalid observability response",err,w.Body.String())}
+ if strings.Contains(w.Body.String(),c.Value)||strings.Contains(w.Body.String(),vc.Value)||strings.Contains(w.Body.String(),"protected_addresses"){t.Fatal("observability disclosure")}
+ probe:=httptest.NewRecorder()
+ ProbeHandler("test",db.Health).ServeHTTP(probe,httptest.NewRequest("GET","/management/v1/observability",nil))
+ if probe.Code!=404{t.Fatal("observability on updater probe",probe.Code)}
+
 	if w=req("GET","/updates","",vc,"","",true);w.Code!=403{t.Fatal("viewer accessed update manager")}
  blueprintDefinition:=`{"api_version":"conflux/blueprint/v1alpha1","id":"example","name":"Example","services":[{"definition":{"apiVersion":"conflux/v1alpha1","id":"one","name":"One","type":"direct-handler","runtime":"embedded","enabled":true,"settings":{"mode":"static","methods":["GET"],"static_format":"text","static_body":"hello"}}}]}`
  blueprintBody:=`{"definition":`+blueprintDefinition+`,"expected_revision":0}`

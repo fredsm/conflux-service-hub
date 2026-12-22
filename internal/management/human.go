@@ -16,11 +16,15 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/dataplane"
  "github.com/fredsm/conflux-service-hub/internal/orchestrator"
 	"github.com/fredsm/conflux-service-hub/internal/store"
+ "github.com/fredsm/conflux-service-hub/internal/observability"
 )
 
 const sessionCookie="__Host-conflux-session"
 
 type HumanAuth struct {
+ processSampler observability.Sampler
+ processingReserved func()int
+ processingLimit int
  remoteAgentTrust *x509.CertPool
  remoteAgentSince time.Time
  softwareAcquisition *store.AcquisitionManager

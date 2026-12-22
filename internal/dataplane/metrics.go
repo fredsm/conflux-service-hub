@@ -131,7 +131,14 @@ type upstreamCounters struct {
 func (m *Manager) Diagnostics() Diagnostics {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	d := Diagnostics{StartedAt: m.startedAt, SampledAt: time.Now().UTC(), ReconcileAttempts: m.reconcileAttempts, ReconcileErrors: m.reconcileErrors, Listeners: []ListenerDiagnostics{}, ProtectedAddresses: []string{}}
+ return m.diagnosticsLocked()
+}
+
+func (m *Manager) TryDiagnostics()(Diagnostics,bool){
+ if !m.mu.TryLock(){return Diagnostics{},false};defer m.mu.Unlock();return m.diagnosticsLocked(),true
+}
+func (m *Manager) diagnosticsLocked() Diagnostics {
+ d := Diagnostics{StartedAt: m.startedAt, SampledAt: time.Now().UTC(), ReconcileAttempts: m.reconcileAttempts, ReconcileErrors: m.reconcileErrors, Listeners: []ListenerDiagnostics{}, ProtectedAddresses: []string{}}
 	if !m.lastAttempt.IsZero() {
 		t := m.lastAttempt
 		d.LastReconcileAttempt = &t

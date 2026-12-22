@@ -103,7 +103,17 @@ func (m *Manager) Restore(ctx context.Context) error {
 func (m *Manager) List(ctx context.Context) ([]View, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	records, err := m.store.ListFluxes(ctx)
+ return m.listLocked(ctx)
+}
+
+// TryList avoids waiting behind long control-plane reconciliation.
+func(m *Manager) TryList(ctx context.Context)([]View,bool,error){
+ if !m.mu.TryLock(){return nil,false,nil}
+ defer m.mu.Unlock()
+ views,err:=m.listLocked(ctx);return views,true,err
+}
+func(m *Manager) listLocked(ctx context.Context)([]View,error){
+ records, err := m.store.ListFluxes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -166,4 +176,10 @@ func (m *Manager) HTTPMetrics(id string) runtime.HTTPMetricsView {
 		}
 	}
 	return m.executor.HTTPMetrics(id)
+}
+
+func(m *Manager) TryHTTPSummary()(runtime.HTTPSummary,bool){
+ source,ok:=m.executor.(interface{TryHTTPSummary()(runtime.HTTPSummary,bool)})
+ if !ok{return runtime.HTTPSummary{},false}
+ return source.TryHTTPSummary()
 }
