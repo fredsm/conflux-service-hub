@@ -429,6 +429,22 @@ for i in {1..20}; do
     sleep 1
 done
 sudo test -S /run/conflux-updater-control/control.sock
+# Stage 13T: check the effective native service privilege boundary, not only
+# the checked-in unit text. No new sandbox restrictions are activated here.
+assert_boundary() {
+    local unit=$1 account=$2 pid uid
+    test "$(sudo systemctl show "$unit" --property=User --value)" = "$account"
+    test "$(sudo systemctl show "$unit" --property=NoNewPrivileges --value)" = yes
+    test "$(sudo systemctl show "$unit" --property=ProtectSystem --value)" = strict
+    test "$(sudo systemctl show "$unit" --property=UMask --value)" = 0077
+    pid=$(sudo systemctl show "$unit" --property=MainPID --value)
+    test "$pid" -gt 0
+    uid=$(id -u "$account")
+    sudo awk -v expected="$uid" '$1=="Uid:" { ok=($2==expected && $3==expected) } END { exit !ok }' "/proc/$pid/status"
+    sudo awk '$1=="NoNewPrivs:" { ok=($2==1) } END { exit !ok }' "/proc/$pid/status"
+}
+assert_boundary conflux.service conflux
+assert_boundary conflux-updater-control.service root
 if sudo -u nobody curl --silent --unix-socket /run/conflux-updater-control/control.sock -X POST -d '{"action":"status"}' http://localhost/v1/control >/dev/null; then
     echo 'Unprivileged unrelated user reached the update socket'; exit 1
 fi

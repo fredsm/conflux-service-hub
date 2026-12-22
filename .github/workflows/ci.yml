@@ -154,3 +154,40 @@ jobs:
             go.mod
             go.sum
           retention-days: 14
+
+  security-audit:
+    # Keep the two existing workflows; audit dependencies in a separate job.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve Go dependencies and install pinned scanner
+        run: |
+          go mod tidy && go mod verify
+          GOBIN="$RUNNER_TEMP/security-bin" go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+      - name: Security audit report and classification
+        shell: bash
+        run: |
+          mkdir -p security-audit
+          python3 -m unittest discover -s tools/security -p 'test_*.py'
+          go_status=0
+          "$RUNNER_TEMP/security-bin/govulncheck" -format json ./... > security-audit/go.json || go_status=$?
+          npm_status=0
+          npm audit --prefix web --package-lock-only --omit=dev --audit-level=low --json > security-audit/npm.json || npm_status=$?
+          python3 tools/security/audit_summary.py security-audit "$go_status" "$npm_status"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conflux-security-audit-${{ github.sha }}
+          path: security-audit/
+          retention-days: 14
+          if-no-files-found: warn

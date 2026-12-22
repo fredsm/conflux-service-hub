@@ -55,9 +55,11 @@ func NewHumanAuth(db *store.Store, minimum ...int)(*HumanAuth,error){
 
 func token(r *http.Request)(string,[]byte,bool){
 	if !secureRequest(r){return "",nil,false}
-	c,err:=r.Cookie(sessionCookie);if err!=nil{return "",nil,false}
-	hash,ok:=security.TokenHash(c.Value)
-	return c.Value,hash,ok
+	cookies:=r.CookiesNamed(sessionCookie)
+ if len(cookies)!=1{return "",nil,false}
+ c:=cookies[0]
+ hash,ok:=security.TokenHash(c.Value)
+ return c.Value,hash,ok
 }
 func(h *HumanAuth) Authenticate(r *http.Request)(security.Principal,bool){
 	if len(r.Header.Values("Authorization"))!=0{return security.Principal{},false}
@@ -74,14 +76,15 @@ func actor(r *http.Request)store.SessionActor{
 
 func sameOrigin(r *http.Request)bool{
 	if !secureRequest(r){return false}
-	site:=r.Header.Get("Sec-Fetch-Site")
-	if site=="cross-site"||site=="same-site"{return false}
+	sites:=r.Header.Values("Sec-Fetch-Site")
+ if len(sites)>1||(len(sites)==1&&sites[0]!="same-origin"&&sites[0]!="none"){return false}
 	origins:=r.Header.Values("Origin")
 	return len(origins)==0||(len(origins)==1&&origins[0]=="https://"+r.Host)
 }
 func csrf(w http.ResponseWriter,r *http.Request)bool{
 	raw,_,ok:=token(r)
-	if !ok||!sameOrigin(r)||!security.ValidCSRF(raw,r.Header.Get("X-CSRF-Token")){
+	proof:=r.Header.Values("X-CSRF-Token")
+ if !ok||!sameOrigin(r)||len(proof)!=1||!security.ValidCSRF(raw,proof[0]){
 		writeError(w,r,403,"csrf_rejected")
 		return false
 	}
@@ -114,7 +117,8 @@ func(h *HumanAuth) fail(w http.ResponseWriter,r *http.Request,id string){
 }
 func(h *HumanAuth) login(w http.ResponseWriter,r *http.Request){
 	if !secureRequest(r){writeError(w,r,426,"https_required");return}
-	if !sameOrigin(r){writeError(w,r,403,"csrf_rejected");return}
+ if len(r.Header.Values("Authorization"))!=0{writeError(w,r,401,"authentication_required");return}
+ if !sameOrigin(r){writeError(w,r,403,"csrf_rejected");return}
 	var body struct{Username string `json:"username"`;Password string `json:"password"`}
 	if status,code:=DecodeJSON(w,r,&body);status!=0{writeError(w,r,status,code);return}
 	if !security.ValidUsername(body.Username)||len(body.Password)>1024||len(body.Password)==0{writeError(w,r,401,"invalid_credentials");return}

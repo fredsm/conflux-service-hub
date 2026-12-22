@@ -19,7 +19,7 @@ func(h *HumanAuth) machineRead(resource string,human http.HandlerFunc,fn http.Ha
 		if !h.machineLimiter.Allow(h.now(),peer(r)){w.Header().Set("Retry-After","60");writeError(w,r,429,"client_rate_limited");return}
 		// No ambiguous mixed cookie + bearer or duplicate Authorization headers.
 		values:=r.Header.Values("Authorization")
-		if _,err:=r.Cookie(sessionCookie);err==nil||len(values)!=1{writeError(w,r,401,"authentication_required");return}
+		if len(r.CookiesNamed(sessionCookie))!=0||len(values)!=1{writeError(w,r,401,"authentication_required");return}
 		scheme,raw,ok:=strings.Cut(values[0]," ")
 		if !ok||!strings.EqualFold(scheme,"Bearer"){writeError(w,r,401,"authentication_required");return}
 		hash,ok:=security.ClientTokenHash(raw)

@@ -15,19 +15,25 @@ import (
 // X-Forwarded-Proto and preserve the configured public Host.
 type Ingress struct {
 	proxies map[netip.Addr]struct{}
-	host string
- mode string
+	host    string
+	mode    string
 }
 
 type verifiedProxyKey struct{}
 type managementModeKey struct{}
 
 func connectionStatus(r *http.Request) string {
- mode,_:=r.Context().Value(managementModeKey{}).(string)
- if mode=="trusted-proxy"&&secureRequest(r){return "HTTPS · Trusted reverse proxy"}
- if mode=="direct-https"&&r.TLS!=nil{return "HTTPS · Direct management"}
- if r.TLS!=nil{return "HTTPS · Local management"}
- return "HTTP · Local management"
+	mode, _ := r.Context().Value(managementModeKey{}).(string)
+	if mode == "trusted-proxy" && secureRequest(r) {
+		return "HTTPS � Trusted reverse proxy"
+	}
+	if mode == "direct-https" && r.TLS != nil {
+		return "HTTPS � Direct management"
+	}
+	if r.TLS != nil {
+		return "HTTPS � Local management"
+	}
+	return "HTTP � Local management"
 }
 
 func secureRequest(r *http.Request) bool {
@@ -39,61 +45,97 @@ func secureRequest(r *http.Request) bool {
 }
 
 func NewIngress(mode, listen, cert, key, trusted, publicHost string) (*Ingress, error) {
-	if mode == "" { mode = "local" }
-	if (cert == "") != (key == "") { return nil, errors.New("TLS certificate and key must be supplied together") }
+	if mode == "" {
+		mode = "local"
+	}
+	if (cert == "") != (key == "") {
+		return nil, errors.New("TLS certificate and key must be supplied together")
+	}
 	host, port, err := net.SplitHostPort(listen)
-	if err != nil { return nil, errors.New("management listen must be an IP and port") }
+	if err != nil {
+		return nil, errors.New("management listen must be an IP and port")
+	}
 	ip, err := netip.ParseAddr(host)
 	n, portErr := strconv.Atoi(port)
-	if err == nil { ip = ip.Unmap() }
+	if err == nil {
+		ip = ip.Unmap()
+	}
 	if err != nil || ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || portErr != nil || n < 0 || n > 65535 {
 		return nil, errors.New("management listen must be a concrete IP and numeric port")
 	}
 	switch mode {
 	case "local":
-		if !ip.IsLoopback() { return nil, errors.New("local management must bind to loopback") }
+		if !ip.IsLoopback() {
+			return nil, errors.New("local management must bind to loopback")
+		}
 	case "direct-https":
-		if cert == "" { return nil, errors.New("direct-https management requires TLS") }
+		if cert == "" {
+			return nil, errors.New("direct-https management requires TLS")
+		}
 	case "trusted-proxy":
 		if !ip.IsPrivate() && !ip.IsLoopback() {
 			return nil, errors.New("trusted-proxy management must bind to a private or loopback IP")
 		}
-		p := &Ingress{proxies: make(map[netip.Addr]struct{}), host: strings.ToLower(publicHost),mode:mode}
-		if !validProxyHost(p.host) { return nil, errors.New("trusted-proxy requires a public DNS hostname without scheme or port") }
+		p := &Ingress{proxies: make(map[netip.Addr]struct{}), host: strings.ToLower(publicHost), mode: mode}
+		if !validProxyHost(p.host) {
+			return nil, errors.New("trusted-proxy requires a public DNS hostname without scheme or port")
+		}
 		for _, entry := range strings.Split(trusted, ",") {
 			entry = strings.TrimSpace(entry)
 			a, e := netip.ParseAddr(entry)
 			if e != nil {
 				prefix, pe := netip.ParsePrefix(entry)
-				if pe != nil || prefix.Bits() != prefix.Addr().BitLen() { return nil, errors.New("trusted proxies must be individual IP addresses or host CIDRs") }
+				if pe != nil || prefix.Bits() != prefix.Addr().BitLen() {
+					return nil, errors.New("trusted proxies must be individual IP addresses or host CIDRs")
+				}
 				a = prefix.Addr()
 			}
 			a = a.Unmap()
-			if a.Zone() != "" || (!a.IsPrivate() && !a.IsLoopback()) { return nil, errors.New("trusted proxies must be private or loopback IP addresses") }
+			if a.Zone() != "" || (!a.IsPrivate() && !a.IsLoopback()) {
+				return nil, errors.New("trusted proxies must be private or loopback IP addresses")
+			}
 			p.proxies[a] = struct{}{}
 		}
 		return p, nil
 	default:
 		return nil, errors.New("unknown management mode")
 	}
-	if trusted != "" || publicHost != "" { return nil, errors.New("proxy settings require trusted-proxy mode") }
-	return &Ingress{mode:mode}, nil
+	if trusted != "" || publicHost != "" {
+		return nil, errors.New("proxy settings require trusted-proxy mode")
+	}
+	return &Ingress{mode: mode}, nil
 }
 
 func validProxyHost(host string) bool {
-	if len(host) == 0 || len(host) > 253 { return false }
+	if len(host) == 0 || len(host) > 253 {
+		return false
+	}
 	for _, label := range strings.Split(host, ".") {
-		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' { return false }
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
 		for _, c := range label {
-			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') { return false }
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
 		}
 	}
 	return true
 }
 
 func (p *Ingress) Wrap(next http.Handler) http.Handler {
-	if p == nil { return next }
- if len(p.proxies)==0 {return http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){next.ServeHTTP(w,r.WithContext(context.WithValue(r.Context(),managementModeKey{},p.mode)))})}
+	if p == nil {
+		return next
+	}
+	if len(p.proxies) == 0 {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if p.mode == "direct-https" && r.TLS == nil {
+				writeError(w, r, http.StatusUpgradeRequired, "https_required")
+				return
+			}
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), managementModeKey{}, p.mode)))
+		})
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
 		ip, parseErr := netip.ParseAddr(host)
@@ -114,11 +156,14 @@ func (p *Ingress) Wrap(next http.Handler) http.Handler {
 			writeError(w, r, http.StatusForbidden, "invalid_proxy_host")
 			return
 		}
-		r = r.Clone(context.WithValue(context.WithValue(r.Context(), verifiedProxyKey{}, true),managementModeKey{},p.mode))
+		r = r.Clone(context.WithValue(context.WithValue(r.Context(), verifiedProxyKey{}, true), managementModeKey{}, p.mode))
 		r.Host = p.host
 		// Do not forward client-supplied chain, peer, or identity assertions.
-		for _, name := range []string{"Forwarded", "X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto", "X-Forwarded-Host", "X-Forwarded-Port"} {
-			r.Header.Del(name)
+		for name := range r.Header {
+			lower := strings.ToLower(name)
+			if lower == "forwarded" || lower == "x-real-ip" || strings.HasPrefix(lower, "x-forwarded-") || strings.HasPrefix(lower, "x-original-") {
+				delete(r.Header, name)
+			}
 		}
 		next.ServeHTTP(w, r)
 	})

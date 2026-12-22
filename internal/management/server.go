@@ -63,7 +63,9 @@ func managementHandler(version string, health func(context.Context)error, catalo
 				writeError(w,r,http.StatusForbidden,"permission_denied")
 				return
 			}
-			fn(w,r.WithContext(security.WithPrincipal(r.Context(),p)))
+			// Central browser mutation fence, including future registered routes.
+ if h!=nil&&r.Method!=http.MethodGet&&r.Method!=http.MethodHead&&!csrf(w,r){return}
+ fn(w,r.WithContext(security.WithPrincipal(r.Context(),p)))
 		}
 	}
 	if h!=nil{h.register(mux,protect);h.registerUpdates(mux,protect);h.registerClients(mux,protect);h.registerVault(mux,protect);h.registerFlux(mux,protect);h.registerConnectivity(mux,protect);h.registerPipelines(mux,protect);h.registerSoftware(mux,protect);h.registerBlueprints(mux,protect);h.registerObservability(mux,protect,health)}

@@ -28,6 +28,8 @@ type Egress struct {
 	protected []netip.AddrPort
 }
 
+var compatibleIPv4 = netip.MustParsePrefix("::/96")
+
 var neverEgress = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
 	netip.MustParsePrefix("169.254.0.0/16"),
@@ -39,6 +41,12 @@ var neverEgress = []netip.Prefix{
 	netip.MustParsePrefix("fd00:ec2::254/128"),
 	netip.MustParsePrefix("64:ff9b::/96"),
 	netip.MustParsePrefix("64:ff9b:1::/48"),
+	// IPv6 transition routes can reach IPv4 destinations outside numeric-IP fences.
+	netip.MustParsePrefix("2001::/32"),       // Teredo
+	netip.MustParsePrefix("2002::/16"),       // 6to4
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // IPv4-translated, not IPv4-mapped
+	netip.MustParsePrefix("fec0::/10"),       // deprecated site-local
+
 	netip.MustParsePrefix("ff00::/8"),
 }
 
@@ -73,7 +81,7 @@ func (e *Egress) Allows(ip netip.Addr, port uint16) bool {
 		if !e.loopback || port == 8443 || port == 8444 {
 			return false
 		}
-	} else if !ip.IsGlobalUnicast() {
+	} else if !ip.IsGlobalUnicast() || compatibleIPv4.Contains(ip) {
 		return false
 	}
 	for _, p := range neverEgress {
