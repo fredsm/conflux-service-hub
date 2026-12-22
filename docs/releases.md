@@ -25,3 +25,5 @@ extraction are future updater work. Never execute unverified downloads.
 The binary supports -version and -build-info. Schema 3 is the current
 compatibility marker; this does not imply downgrade compatibility.
 No signing key or tag is created by this implementation.
+
+Remote agent companions for Linux amd64/arm64 are published separately in the signed manifest's remote_agents list. They are not installed by the Core updater. See [Stage 12 native agent provisioning](stage-12-acceptance.md).

@@ -52,6 +52,9 @@ func (h *HumanAuth) topologyNodes(w http.ResponseWriter, r *http.Request) {
 		for _, a := range agents {
 			if rows[i].Definition.ID == a.NodeID && rows[i].Revision == a.NodeRevision {
 				rows[i].State = a.State
+				if h.remoteAgentTrust != nil && a.State == "online" && a.Credential != nil && a.Credential.Report != nil {
+					rows[i].Capabilities = append([]topology.Capability(nil), a.Credential.Report.Capabilities...)
+				}
 			}
 		}
 	}

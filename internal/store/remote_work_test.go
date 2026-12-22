@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/blueprint"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/remoteagent"
 	"github.com/fredsm/conflux-service-hub/internal/topology"
@@ -69,9 +70,20 @@ func TestRemoteWorkLifecycle(t *testing.T) {
 		t.Fatal(e)
 	}
 	d := flux.Definition{APIVersion: "conflux/v1alpha1", ID: "static-demo", Name: "Static demo", Type: flux.DirectHandlerType, Runtime: flux.Embedded, Enabled: true, Settings: json.RawMessage(`{"mode":"static","methods":["GET","HEAD"],"static_format":"text","static_body":"hello"}`)}
-	if _, e = s.SaveFluxAuthorized(ctx, a, d, 0, now); e != nil {
+	// Resolve and instantiate a real Blueprint as the remote assignment source.
+	doc := blueprint.Definition{APIVersion: blueprint.APIVersion, ID: "remote-template", Name: "Remote template", Services: []blueprint.Service{{Definition: d}}}
+	if _, e = s.PutBlueprint(ctx, a, doc, 0, now); e != nil {
 		t.Fatal(e)
 	}
+	req := blueprint.ResolveRequest{ID: "site", BlueprintID: doc.ID, BlueprintRevision: 1}
+	plan, e := s.PreviewBlueprintDeployment(ctx, a, req, now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.CommitBlueprintDeployment(ctx, a, req, plan.Token, now); e != nil {
+		t.Fatal(e)
+	}
+	d = plan.Services[0].Definition
 	_, core, e := s.TopologyNodes(ctx)
 	if e != nil {
 		t.Fatal(e)
@@ -167,6 +179,22 @@ func TestRemoteWorkLifecycle(t *testing.T) {
 	o, e = s.RemoteOperation(ctx, task.ID, now)
 	if e != nil || o.State != "expired" {
 		t.Fatal(o, e)
+	}
+	// Emergency stop of a managed Flux fences the same grant even while its
+	// certificate remains valid. No remote operation can resume it.
+	d.Enabled = false
+	if _, e = s.StopFluxAuthorized(ctx, a, d, 1, now); e != nil {
+		t.Fatal(e)
+	}
+	ack, e = remoteagent.Send(ctx, client, server.URL, h)
+	if e != nil || len(ack.Assignments) != 0 || ack.Task != nil {
+		t.Fatal("source stop did not fence", ack, e)
+	}
+	if _, e = supervisor.Apply(h, ack, now, now); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = supervisor.Execute(task, now); e == nil {
+		t.Fatal("stopped source still executable")
 	}
 	if e = s.RevokeRemoteAgent(ctx, a, node.ID, cred.Fingerprint, now); e != nil {
 		t.Fatal(e)

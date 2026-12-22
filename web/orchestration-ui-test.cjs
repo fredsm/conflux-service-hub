@@ -1,0 +1,17 @@
+const assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
+const ctx=vm.createContext({React:{createElement(){},useState(){},useEffect(){},useRef(){}},ReactDOM:{createRoot(){return {render(){}}}},document:{getElementById(){}}});
+for(const f of ["orchestration.js","app.js"])vm.runInContext(fs.readFileSync(path.join(__dirname,"../internal/management/web",f),"utf8"),ctx);
+const f=vm.runInContext("({stage12ResolveRequest,stage12NodeDefinition,stage12Pairs,stage12Write,stage12ReadGit,stage12Rev})",ctx);
+const plain=x=>JSON.parse(JSON.stringify(x));
+const record={revision:2,definition:{id:"demo",parameters:[{id:"count",type:"integer",required:true},{id:"active",type:"boolean"},{id:"label",type:"string",default:"hi"}],resources:[{id:"endpoint",kind:"network-endpoint"}]}};
+assert.deepEqual(plain(f.stage12ResolveRequest("site",record,{parameter_count:"5",parameter_active:"false",resource_endpoint:"upstream"})),{id:"site",blueprint_id:"demo",blueprint_revision:2,parameters:{count:5,active:false},resources:{endpoint:"upstream"}});
+assert.throws(()=>f.stage12ResolveRequest("site",record,{parameter_count:"1.2"}));
+assert.throws(()=>f.stage12ResolveRequest("site",record,{}));
+assert.throws(()=>f.stage12Rev("",0));
+assert.throws(()=>f.stage12Pairs("zone=east\nzone=west"));
+assert.deepEqual(plain(f.stage12NodeDefinition({id:"remote",name:"Remote",enabled:true,labels:"zone=east",capabilities:"direct-handler:embedded"},{})),{id:"remote",name:"Remote",kind:"remote",enabled:true,labels:{zone:"east"},expected_capabilities:[{type:"direct-handler",runtime:"embedded"}]});
+assert.equal(f.stage12Write("operator"),false);
+assert.equal(f.stage12Write("administrator"),true);
+assert.equal(f.stage12ReadGit("security-administrator"),true);
+assert.equal(f.stage12ReadGit("viewer"),false);
+console.log("Stage 12 typed orchestration form checks passed.");

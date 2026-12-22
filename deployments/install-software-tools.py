@@ -19,6 +19,9 @@ LIMIT = 128 * 1024 * 1024
 MODES = {"conflux-install-agent": 0o755, "conflux-app-lifecycle": 0o755,
          "conflux-software-agent@.service": 0o644, "conflux-software-agent@.timer": 0o644}
 ROOT = Path("/opt/conflux-software-tools")
+ASSET_KEY = "software_tools"
+ASSET_PREFIX = "conflux-software-tools"
+LABEL = "software tools"
 
 
 def read(path, limit):
@@ -50,8 +53,8 @@ def verify(bundle, key, arch):
     version = manifest.get("version", "")
     if manifest.get("format") != 1 or not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", version) or len(version) > 80:
         raise ValueError("unsupported manifest")
-    matches = [a for a in manifest.get("software_tools", []) if a.get("os") == "linux" and a.get("arch") == arch]
-    name = f"conflux-software-tools-{version}-linux-{arch}.tar.gz"
+    matches = [a for a in manifest.get(ASSET_KEY, []) if a.get("os") == "linux" and a.get("arch") == arch]
+    name = f"{ASSET_PREFIX}-{version}-linux-{arch}.tar.gz"
     if len(matches) != 1 or matches[0].get("name") != name:
         raise ValueError("missing or duplicate companion")
     asset = matches[0]
@@ -170,9 +173,9 @@ def main():
         version, files = verify(args.bundle, args.public_key, arch)
         if not args.verify_only:
             install(version, files)
-        print(f"Verified software tools {version} ({arch}); " + ("no installation performed" if args.verify_only else "installed, no services enabled"))
+        print(f"Verified {LABEL} {version} ({arch}); " + ("no installation performed" if args.verify_only else "installed, no services enabled"))
     except (ValueError, OSError, tarfile.TarError, subprocess.CalledProcessError, TypeError, KeyError, EOFError) as exc:
-        parser.exit(1, f"software tools rejected: {exc}\n")
+        parser.exit(1, f"{LABEL} rejected: {exc}\n")
 
 
 if __name__ == "__main__":

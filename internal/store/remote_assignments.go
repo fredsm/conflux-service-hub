@@ -128,7 +128,8 @@ func liveRemoteGrant(ctx context.Context, tx *sql.Tx, r RemoteAssignmentRecord, 
 }
 func (s *Store) PutRemoteAssignment(ctx context.Context, a SessionActor, d RemoteAssignment, expected uint64, now time.Time) (RemoteAssignmentRecord, error) {
 	var out RemoteAssignmentRecord
-	if d.validate() != nil || expected >= maxRemoteAssignmentRevisions {
+	// Reserve the final revision for emergency disablement.
+	if d.validate() != nil || expected >= maxRemoteAssignmentRevisions || (d.Enabled && expected == maxRemoteAssignmentRevisions-1) {
 		return out, remoteagent.ErrInvalid
 	}
 	tx, e := s.db.BeginTx(ctx, nil)

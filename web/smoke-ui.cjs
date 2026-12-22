@@ -17,7 +17,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    ["private-trust",{revision:1,definition:{id:"private-trust",name:"Private trust",kind:"trust",trust:{mode:"custom",authorities:[{ref:"vault://ca",version:1}]}}}],
    ["edge-cert",{revision:1,definition:{id:"edge-cert",name:"Edge certificate",kind:"certificate-profile",certificate:{material:{ref:"vault://pair",version:1},trust_profile_id:"private-trust",usage:"server",names:["maps.home"]}}}]
   ]);
-  let softwareRegistry=null;let workerGroup=null,workerDraft=null;const workerHistory=new Map();
+  let blueprintRecord=null, stage12Request=null, stage12Applied=false;let softwareRegistry=null;let workerGroup=null,workerDraft=null;const workerHistory=new Map();
   let updateChecks=0,updateJob={},pipelineDraft=null,pipelinePublished=null;
   const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:true},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true},{id:"file-service",name:"HTTPS File Service",available:true},{id:"sftp",name:"SFTP",available:true},{id:"webdav",name:"WebDAV",available:true},{id:"direct-handler",name:"Direct Handler",available:true},{id:"tcp-proxy",name:"TCP Proxy",available:true},{id:"udp-proxy",name:"UDP Relay",available:true},{id:"http-forward-proxy",name:"HTTP Forward Proxy",available:true}];
   const session={id:"mock-session",expires_at:Math.floor(Date.now()/1000)+3600};
@@ -33,6 +33,12 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/auth/me")return respond({user:{id:"test-admin",username:"admin",role},session,csrf_token:"mock"});
    if(p==="/system")return respond({version:"test",database:"ready",connection:"HTTPS · Trusted reverse proxy"});
    if(p==="/updates"){assert.equal(role,"administrator");if(method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(route.request().postDataJSON(),{action:"check"});updateChecks++;updateJob={action:"check",phase:"completed",started:Math.floor(Date.now()/1000),finished:Math.floor(Date.now()/1000)};}return respond({current:"v0.0.3",key_ready:true,channel:"stable",automatic:"disabled",supported_schema:11,job:updateJob,history:[],candidate:{version:"v0.0.4",schema:11,notes:"Test release"}})}
+   if(p==="/blueprints")return respond({items:blueprintRecord?[blueprintRecord]:[],deployment_available:true});
+   if(p==="/blueprints/smoke-blueprint"&&method==="PUT"){assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.expected_revision,0);assert.equal(b.definition.api_version,"conflux/blueprint/v1alpha1");assert.equal(b.definition.services[0].definition.settings.static_body,"hello");blueprintRecord={definition:b.definition,revision:1};return respond(blueprintRecord)}
+   if(p==="/blueprint-deployments/preview"){assert.equal(role,"administrator");stage12Request=route.request().postDataJSON();assert.deepEqual(stage12Request,{id:"demo",blueprint_id:"smoke-blueprint",blueprint_revision:1,parameters:{},resources:{}});return respond({services:[{definition:{id:"demo-handler"}}],token:"p".repeat(64)})}
+   if(p==="/blueprint-deployments/demo/instantiate"){assert.equal(role,"administrator");assert.deepEqual(route.request().postDataJSON(),{request:stage12Request,token:"p".repeat(64)});stage12Applied=true;return respond({deployment:{id:"demo",revision:1}})}
+   if(p==="/topology/agents")return respond({items:[],listener_enabled:false});
+   if(p==="/topology/assignments")return respond({items:[],listener_enabled:false});
    if(p==="/library")return respond(catalog);
    if(p==="/pipeline-operations")return respond({items:[{id:"identity",preserves_format:true},{id:"hash",preserves_format:false}]});
    if(p==="/pipelines")return respond({items:pipelinePublished?[pipelinePublished]:[]});
@@ -477,6 +483,26 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"Diagnostics",exact:true}).click();
   await page.getByText("Last reported, not live",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Overview",exact:true}).click();
+  // Stage 12: typed Blueprint creation and explicit preview/approval, no automatic apply.
+  await page.getByRole("button",{name:"Blueprints",exact:true}).click();
+  await page.getByRole("button",{name:"New Blueprint",exact:true}).click();
+  await page.getByLabel("Blueprint ID",{exact:true}).fill("smoke-blueprint");
+  await page.getByLabel("Blueprint name",{exact:true}).fill("Smoke Blueprint");
+  await page.getByLabel("Static response",{exact:true}).fill("hello");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByRole("cell",{name:"Smoke Blueprint",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Instantiate",exact:true}).click();
+  await page.getByLabel("Deployment ID",{exact:true}).fill("demo");
+  await page.getByRole("button",{name:"Preview",exact:true}).click();
+  await page.getByRole("dialog",{name:"Deployment preview"}).waitFor();
+  assert.equal(stage12Applied,false);
+  await page.getByRole("button",{name:"Approve and apply",exact:true}).click();
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  assert.equal(stage12Applied,true);
+  await page.getByRole("button",{name:"Remote agents",exact:true}).click();
+  await page.getByText("Remote-agent listener is not enabled.",{exact:false}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Approve assignment",exact:true}).isDisabled(),true);
+  await page.getByRole("button",{name:"Overview",exact:true}).click();
   if(process.env.UI_SCREENSHOT)await page.screenshot({path:process.env.UI_SCREENSHOT});
   await page.getByRole("button",{name:"Sign out",exact:true}).click();
   await page.getByRole("heading",{name:"Sign in",exact:true}).waitFor();
@@ -516,6 +542,11 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByLabel("Username").fill("viewer");await page.getByLabel("Password",{exact:true}).fill("test password");
   await page.getByRole("button",{name:"Sign in",exact:true}).click();
   await page.getByRole("heading",{name:"Overview",exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Git repositories",exact:true}).count(),0);
+  await page.getByRole("button",{name:"Blueprints",exact:true}).click();
+  await page.getByRole("cell",{name:"Smoke Blueprint",exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"New Blueprint",exact:true}).count(),0);
+  assert.equal(await page.getByRole("button",{name:"Instantiate",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"Vault",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"Update Manager",exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:"Listeners",exact:true}).count(),0);

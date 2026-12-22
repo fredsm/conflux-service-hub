@@ -11,6 +11,7 @@ openssl pkey -in "$work/private.pem" -pubout -out "$work/public.pem"
 openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest.json" -out "$work/manifest.sig"
 for arch in amd64 arm64; do
   python3 deployments/install-software-tools.py --bundle "$work" --public-key "$work/public.pem" --verify-only --arch "$arch"
+  python3 deployments/install-remote-agent.py --bundle "$work" --public-key "$work/public.pem" --verify-only --arch "$arch"
   # Legacy Core extractor has a closed archive member set. Do not add companion files.
   tar -tzf "$work/conflux-$version-linux-$arch.tar.gz" | sort > "$work/core-members"
   printf '%s\n' conflux conflux-updater deployments/ deployments/conflux.env deployments/install.sh deployments/systemd/ deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service | sort | diff - "$work/core-members"
@@ -21,10 +22,20 @@ if python3 deployments/install-software-tools.py --bundle "$work" --public-key "
   echo "Tampered companion accepted"; exit 1
 fi
 mv "$work/original.tar.gz" "$work/conflux-software-tools-$version-linux-amd64.tar.gz"
+remote="$work/conflux-remote-agent-$version-linux-amd64.tar.gz"
+cp "$remote" "$work/agent-original.tar.gz"
+printf x >> "$remote"
+if python3 deployments/install-remote-agent.py --bundle "$work" --public-key "$work/public.pem" --verify-only --arch amd64; then
+  echo "Tampered remote agent accepted"; exit 1
+fi
+mv "$work/agent-original.tar.gz" "$remote"
 openssl genpkey -algorithm ED25519 -out "$work/wrong.pem"
 openssl pkey -in "$work/wrong.pem" -pubout -out "$work/wrong-public.pem"
 if python3 deployments/install-software-tools.py --bundle "$work" --public-key "$work/wrong-public.pem" --verify-only; then
   echo "Wrong signature key accepted"; exit 1
+fi
+if python3 deployments/install-remote-agent.py --bundle "$work" --public-key "$work/wrong-public.pem" --verify-only; then
+  echo "Wrong remote-agent signature key accepted"; exit 1
 fi
 if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   # Hosted runners may have a group-writable /opt. Do not relax the
@@ -65,6 +76,27 @@ PY
   if sudo "$installed/conflux-install-agent" --target unprovisioned --plan /dev/null; then exit 1; fi
   if "$installed/conflux-app-lifecycle" --target unprovisioned --online; then exit 1; fi
   if sudo "$installed/conflux-app-lifecycle" --target unprovisioned --online; then exit 1; fi
+  # Install only in a disposable protected fixture; service remains inert.
+  sudo python3 - "$ci_root/remote-agent" "$work" <<'PY'
+import importlib.util
+import pathlib
+import sys
+sys.dont_write_bytecode = True
+root, bundle = sys.argv[1:]
+spec = importlib.util.spec_from_file_location("agent_installer", "deployments/install-remote-agent.py")
+installer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(installer)
+installer.companion.ROOT = pathlib.Path(root)
+sys.argv = ["install-remote-agent.py", "--bundle", bundle, "--public-key", bundle + "/public.pem"]
+installer.companion.main()
+installer.companion.main()
+PY
+  test "$(readlink "$ci_root/remote-agent/current")" = "releases/$version"
+  test "$(stat -c '%u:%a' "$ci_root/remote-agent/current/conflux-agent")" = "0:755"
+  test "$(stat -c '%u:%a' "$ci_root/remote-agent/current/conflux-agent.service")" = "0:644"
+  test "$("$ci_root/remote-agent/current/conflux-agent" --version)" = "$version"
+  test ! -e /opt/conflux-agent
+  test ! -e /etc/systemd/system/conflux-agent.service
   test ! -e /opt/conflux-software-tools
   test ! -e /etc/systemd/system/conflux-software-agent@.timer
 fi

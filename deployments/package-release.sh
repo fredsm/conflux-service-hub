@@ -25,6 +25,10 @@ for arch in amd64 arm64; do
   done
   cp deployments/systemd/conflux-software-agent@.{service,timer} "$work/$arch/software-tools/"
   tar -C "$work/$arch/software-tools" -czf "$out/conflux-software-tools-$version-linux-$arch.tar.gz" conflux-install-agent conflux-app-lifecycle conflux-software-agent@.service conflux-software-agent@.timer
+  mkdir -p "$work/$arch/remote-agent"
+  CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-X main.version=$version" -o "$work/$arch/remote-agent/conflux-agent" ./cmd/conflux-agent
+  cp deployments/remote-agent/conflux-agent.service deployments/remote-agent/agent.env.example "$work/$arch/remote-agent/"
+  tar -C "$work/$arch/remote-agent" -czf "$out/conflux-remote-agent-$version-linux-$arch.tar.gz" conflux-agent conflux-agent.service agent.env.example
 done
 schema=$(go run ./cmd/conflux -schema-version)
 python3 - "$out" "$version" "$commit" "$date" "$schema" "$channel" <<'PY'
@@ -33,6 +37,7 @@ out, version, commit, date, schema, channel = sys.argv[1:]
 root = pathlib.Path(out)
 assets = []
 software_tools = []
+remote_agents = []
 for arch in ("amd64", "arm64"):
     name = f"conflux-{version}-linux-{arch}.tar.gz"
     data = (root / name).read_bytes()
@@ -40,5 +45,8 @@ for arch in ("amd64", "arm64"):
     name = f"conflux-software-tools-{version}-linux-{arch}.tar.gz"
     data = (root / name).read_bytes()
     software_tools.append(dict(name=name, os="linux", arch=arch, size=len(data), sha256=hashlib.sha256(data).hexdigest()))
-(root / "manifest.json").write_text(json.dumps(dict(format=1, version=version, channel=channel, commit=commit, build_date=date, database_schema=int(schema), assets=assets, software_tools=software_tools), indent=2) + "\n")
+    name = f"conflux-remote-agent-{version}-linux-{arch}.tar.gz"
+    data = (root / name).read_bytes()
+    remote_agents.append(dict(name=name, os="linux", arch=arch, size=len(data), sha256=hashlib.sha256(data).hexdigest()))
+(root / "manifest.json").write_text(json.dumps(dict(format=1, version=version, channel=channel, commit=commit, build_date=date, database_schema=int(schema), assets=assets, software_tools=software_tools, remote_agents=remote_agents), indent=2) + "\n")
 PY
