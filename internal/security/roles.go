@@ -17,6 +17,8 @@ const (
  GitRead Permission = "management.git.read"
  GitWrite Permission = "management.git.write"
  GitTrustWrite Permission = "management.git.trust.write"
+ TopologyRead Permission = "management.topology.read"
+ TopologyWrite Permission = "management.topology.write"
  BlueprintRead Permission = "management.blueprints.read"
  BlueprintWrite Permission = "management.blueprints.write"
  SoftwareRead Permission = "management.software.read"
@@ -45,12 +47,12 @@ type Role struct {
 // Roles are built-in and explicit. No wildcard permission or custom role
 // editing exists; future actions must be assigned deliberately.
 func Roles() []Role {
-	read := []Permission{SystemRead, LibraryRead, FluxRead, EventsRead, SoftwareRead, BlueprintRead}
+	read := []Permission{SystemRead, LibraryRead, FluxRead, EventsRead, SoftwareRead, BlueprintRead, TopologyRead}
 	combine := func(extra ...Permission) []Permission {
 		return append(append([]Permission{}, read...), extra...)
 	}
 	return []Role{
-		{Administrator, "Administrator", combine(UserRead, UserWrite, RoleWrite, SessionRead, SessionRevoke, AuditRead, FluxWrite, ClientWrite, PolicyWrite, VaultWrite, SystemWrite, ConnectivityRead, ConnectivityWrite, SoftwareRegistryWrite, SoftwareTrustWrite, SoftwareAcquire, SoftwarePublish, SoftwareDeploy, SoftwareRollback, BlueprintWrite, GitRead, GitWrite, GitTrustWrite)},
+		{Administrator, "Administrator", combine(UserRead, UserWrite, RoleWrite, SessionRead, SessionRevoke, AuditRead, FluxWrite, ClientWrite, PolicyWrite, VaultWrite, SystemWrite, ConnectivityRead, ConnectivityWrite, SoftwareRegistryWrite, SoftwareTrustWrite, SoftwareAcquire, SoftwarePublish, SoftwareDeploy, SoftwareRollback, BlueprintWrite, GitRead, GitWrite, GitTrustWrite, TopologyWrite)},
 		{Operator, "Operator", combine(FluxWrite, ConnectivityRead)},
 		{Viewer, "Viewer", combine()},
 		{SecurityAdministrator, "Security Administrator", combine(UserRead, UserWrite, SessionRead, SessionRevoke, AuditRead, ClientWrite, PolicyWrite, VaultWrite, ConnectivityRead, SoftwareTrustWrite, GitRead, GitTrustWrite)},

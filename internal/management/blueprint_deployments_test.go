@@ -123,4 +123,22 @@ func TestBlueprintDeploymentAPI(t *testing.T) {
 	call("POST", base+"/recover", `{"flux_id":"site-hello","deployment_revision":1,"flux_revision":3}`, true, true, 409)
 	call("POST", base+"/recover", `{"flux_id":"site-hello","deployment_revision":2,"flux_revision":3}`, true, true, 200)
 	call("GET", "/blueprint-deployments/site/revisions/2", "", true, false, 200)
+	call("GET", "/topology/nodes", "", false, false, 401)
+	call("GET", "/topology/nodes", "", true, false, 200)
+	node := `{"definition":{"id":"remote-a","name":"Remote A","kind":"remote","enabled":true,"expected_capabilities":[{"type":"direct-handler","runtime":"embedded"}]},"expected_revision":0}`
+	call("PUT", "/topology/nodes/remote-a", node, true, false, 403)
+	call("PUT", "/topology/nodes/remote-a", node, true, true, 200)
+	call("PUT", "/topology/nodes/remote-a", node, true, true, 409)
+	call("GET", "/topology/nodes/remote-a/revisions/1", "", true, false, 200)
+	call("GET", "/topology/deployments/site", "", true, false, 200)
+	call("GET", "/topology/fluxes/site-hello", "", true, false, 200)
+	w = call("POST", "/topology/placement/preview", `{"deployment_id":"site","expected_revision":2,"constraints":{}}`, true, true, 200)
+	var placement store.PlacementPlan
+	if e = json.Unmarshal(w.Body.Bytes(), &placement); e != nil || len(placement.Services) != 1 || placement.Services[0].SelectedNode != "local-core" {
+		t.Fatal(placement, e)
+	}
+	w = call("POST", "/topology/placement/preview", `{"deployment_id":"site","expected_revision":2,"constraints":{"allowed_nodes":["remote-a"]}}`, true, true, 200)
+	if e = json.Unmarshal(w.Body.Bytes(), &placement); e != nil || len(placement.Services) != 1 || placement.Services[0].SelectedNode != "" {
+		t.Fatal(placement, e)
+	}
 }
