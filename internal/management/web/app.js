@@ -298,10 +298,34 @@ function Audit({api,refresh}){
 function Account({api,refresh,open,session,user}){
  return h(React.Fragment,null,h(PageHeading,{title:"My account",description:"Account and current session"}),h(Panel,{title:"Profile",actions:h(Button,{onClick:()=>open({title:"Change password",description:"Changing the password revokes existing sessions.",fields:[field("current_password","Current password","password"),field("new_password","New password","password")],submit:async v=>{await api("/auth/password","POST",v);location.reload()}})},"Change password")},h("dl",{className:"details"},h("dt",null,"Username"),h("dd",null,user.username),h("dt",null,"Role"),h("dd",null,user.role),h("dt",null,"Session expiry"),h("dd",null,date(session.expires_at)))),h(Sessions,{api,refresh,open,all:false,userID:user.id}));
 }
-function Login({signIn,message}){
+function Login({signIn,message,api}){
  const [name,setName]=useState(""),[password,setPassword]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState("");
+ const [available,setAvailable]=useState(false),[setup,setSetup]=useState(false),[token,setToken]=useState(""),[confirm,setConfirm]=useState("");
  const secure=location.protocol==="https:";
- return h("div",{className:"loginpage"},h("section",{className:"panel loginbox"},h("div",{className:"brand"},h("div",{className:"mark"},"C"),h("div",null,h("strong",null,"CONFLUX"),h("div",{className:"small muted"},"Service Hub"))),h("div",null,h("h1",null,"Sign in"),h("p",{className:"muted"},"Management console")),!secure?h("div",{className:"notice error"},"HTTPS is required. Configure management TLS and use the HTTPS address."):h("form",{className:"form",onSubmit:async e=>{e.preventDefault();setBusy(true);setError("");const pwd=password;setPassword("");try{await signIn(name,pwd)}catch(e){setError(e.message)}finally{setBusy(false)}}},h("label",null,"Username",h("input",{value:name,autoComplete:"username",required:true,maxLength:64,onChange:e=>setName(e.target.value)})),h("label",null,"Password",h("input",{type:"password",value:password,required:true,maxLength:1024,autoComplete:"current-password",onChange:e=>setPassword(e.target.value)})),h(Button,{type:"submit",primary:true,disabled:busy},busy?"Signing in…":"Sign in")),error||message?h("div",{className:"notice error",role:"alert"},error||message):null,h("p",{className:"small muted"},"First installation? Provision the administrator locally before signing in.")));
+ useEffect(()=>{if(!secure)return;let live=true;const check=()=>api("/auth/setup").then(v=>{if(live)setAvailable(v.available===true)}).catch(()=>{});check();const timer=setInterval(check,15000);return()=>{live=false;clearInterval(timer)}},[api,secure]);
+ const toggle=()=>{setSetup(!setup);setError("");setPassword("");setConfirm("");setToken("")};
+ const submit=async e=>{
+  e.preventDefault();setError("");
+  if(setup&&password!==confirm){setError("Passwords do not match.");return}
+  setBusy(true);const pwd=password,secret=token;setPassword("");setToken("");setConfirm("");
+  try{
+   if(setup){await api("/auth/setup","POST",{token:secret,username:name,password:pwd});setSetup(false);setAvailable(false);await signIn(name,pwd)}
+   else await signIn(name,pwd);
+  }catch(e){setError(setup?"Administrator setup failed. Verify your token and password requirements, or sign in if setup is already complete.":e.message)}
+  finally{setBusy(false)}
+ };
+ return h("div",{className:"loginpage"},h("section",{className:"panel loginbox"},
+  h("div",{className:"brand"},h("div",{className:"mark"},"C"),h("div",null,h("strong",null,"CONFLUX"),h("div",{className:"small muted"},"Service Hub"))),
+  h("div",null,h("h1",null,setup?"Create administrator":"Sign in"),h("p",{className:"muted"},setup?"Use the one-time token generated on the server.":"Management console")),
+  !secure?h("div",{className:"notice error"},"HTTPS is required. Configure management TLS and use the HTTPS address."):h("form",{className:"form",onSubmit:submit},
+   setup&&h("label",null,"Setup token",h("input",{type:"password",value:token,required:true,maxLength:43,autoComplete:"off",onChange:e=>setToken(e.target.value)})),
+   h("label",null,"Username",h("input",{value:name,autoComplete:"username",required:true,maxLength:64,onChange:e=>setName(e.target.value)})),
+   h("label",null,"Password",h("input",{type:"password",value:password,required:true,maxLength:1024,autoComplete:setup?"new-password":"current-password",onChange:e=>setPassword(e.target.value)})),
+   setup&&h("label",null,"Confirm password",h("input",{type:"password",value:confirm,required:true,maxLength:1024,autoComplete:"new-password",onChange:e=>setConfirm(e.target.value)})),
+   h(Button,{type:"submit",primary:true,disabled:busy},busy?"Please wait…":setup?"Create administrator":"Sign in")),
+  error||message?h("div",{className:"notice error",role:"alert"},error||message):null,
+  secure&&(available||setup)&&h(Button,{type:"button",disabled:busy,onClick:toggle},setup?"Back to sign in":"First-time administrator setup"),
+  !available&&!setup&&h("p",{className:"small muted"},"First installation? Generate a setup token or provision the administrator locally.")));
 }
 function Updates({api,refresh,open}){
  const [state,setState]=useState(null),[error,setError]=useState(""),[loading,setLoading]=useState(true);
@@ -348,7 +372,7 @@ function App(){
  const props={api,refresh,open:launch,notify,run,role,canWrite,catalog,user:identity?.user,session:identity?.session};
  const createDraft=type=>draftSpec(type,null,0,api,launch,notify,refresh,catalog);
  if(initial)return h("main",{className:"loading"},"Connecting to Conflux…");
- if(!identity)return h(Login,{signIn,message:notice?.text});
+ if(!identity)return h(Login,{signIn,message:notice?.text,api});
  const groups=[["Workspace",[["overview","Overview"],["fluxes","Fluxes"],["worker-groups","Worker groups"],["pipelines","Pipelines"],["library","Flux library"]]],["Orchestration",[["blueprints","Blueprints"],["blueprint-deployments","Deployments & reconciliation"],...(stage12ReadGit(role)?[["git-repositories","Git repositories"]]:[]),["topology","Topology & placement"],["remote-agents","Remote agents"]]],["Connectivity",canReadConnectivity?[["resources","Resources"],["file-services","File services"],["network-services","Network services"],["listeners","Listeners"],["routes","Routes"],["certificates","Certificates & trust"],["connectivity-diagnostics","Connectivity diagnostics"]]:[]],["Security",sec?[["users","Users & roles"],["clients","Clients"],["policies","Access policies"],["vault","Vault"],["sessions","Sessions"],["audit","Audit log"]]:[]],["Software",[["software","Software management"]]],["Administration",[["operations","Operations"],...(admin?[["updates","Update Manager"]]:[])]],["Personal",[["account","My account"]]]];
  const pages={operations:Operations,blueprints:Stage12Blueprints,"blueprint-deployments":Stage12Deployments,"git-repositories":Stage12Git,topology:Stage12Topology,"remote-agents":Stage12Agents,software:SoftwareManagement,updates:Updates,overview:Overview,fluxes:Fluxes,"worker-groups":WorkerGroups,pipelines:Pipelines,library:Library,resources:ConnectivityResources,"file-services":FileServices,"network-services":NetworkServices,listeners:ConnectivityListeners,routes:ConnectivityRoutes,certificates:ConnectivityCertificates,"connectivity-diagnostics":ConnectivityDiagnostics,users:Users,clients:Clients,policies:Policies,vault:Vault,sessions:Sessions,audit:Audit,account:Account};
  const allowed=groups.flatMap(g=>g[1].map(x=>x[0]));const current=allowed.includes(page)?page:"overview";const Page=pages[current];

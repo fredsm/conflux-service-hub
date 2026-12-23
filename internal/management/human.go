@@ -289,6 +289,8 @@ type protectFunc func(security.Permission,http.HandlerFunc)http.HandlerFunc
 
 func(h *HumanAuth) register(mux *http.ServeMux,protect protectFunc){
 	const root="/management/v1"
+	mux.HandleFunc("GET "+root+"/auth/setup",h.setupStatus)
+	mux.HandleFunc("POST "+root+"/auth/setup",h.setupAdmin)
 	mux.HandleFunc("POST "+root+"/auth/login",h.login)
 	mux.HandleFunc("GET "+root+"/auth/me",protect("",h.me))
 	mux.HandleFunc("POST "+root+"/auth/logout",protect("",h.logout))

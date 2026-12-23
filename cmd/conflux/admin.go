@@ -73,3 +73,22 @@ func localAdminMode(ctx context.Context, database, username string, recover, std
 	if _,err=rand.Read(id[:]);err!=nil{return err}
 	return s.BootstrapAdmin(ctx,hex.EncodeToString(id[:]),username,hash)
 }
+
+func localSetupToken(ctx context.Context, database string) error {
+	dir,err:=os.Lstat(filepath.Dir(database))
+	if err!=nil{return err}
+	st,ok:=dir.Sys().(*syscall.Stat_t)
+	if !ok || !dir.IsDir() || dir.Mode().Perm()&0077!=0 || st.Uid!=uint32(os.Geteuid()) {return errors.New("database directory must be private and owned by the invoking account")}
+	file,err:=os.Lstat(database)
+	if err!=nil{return err}
+	st,ok=file.Sys().(*syscall.Stat_t)
+	if !ok || !file.Mode().IsRegular() || file.Mode().Perm()&0077!=0 || st.Uid!=uint32(os.Geteuid()) {return errors.New("database must be a private regular file owned by the invoking account")}
+	ctx,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()
+	s,err:=store.OpenExisting(ctx,database)
+	if err!=nil{return err}
+	defer s.Close()
+	raw,err:=s.IssueBootstrapToken(ctx,time.Now())
+	if err!=nil{return err}
+	fmt.Printf("Administrator setup token (expires in 30 minutes): %s\n",raw)
+	return nil
+}

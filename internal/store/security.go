@@ -34,11 +34,17 @@ func (s *Store) BootstrapAdmin(ctx context.Context, id, username, passwordHash s
 	var count int
 	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&count); err != nil { return err }
 	if count != 0 { return errors.New("initial administrator already provisioned") }
-	now := time.Now().UTC().Format(time.RFC3339Nano)
+	if _, err = tx.ExecContext(ctx, "DELETE FROM platform_settings WHERE key=?", bootstrapTokenKey); err != nil { return err }
+	if err = insertInitialAdministrator(ctx, tx, id, username, passwordHash, time.Now()); err != nil { return err }
+	return tx.Commit()
+}
+
+func insertInitialAdministrator(ctx context.Context, tx *sql.Tx, id, username, passwordHash string, at time.Time) error {
+	now := at.UTC().Format(time.RFC3339Nano)
+	var err error
 	if _, err = tx.ExecContext(ctx, "INSERT INTO users(id,username,password_hash,enabled,created_at) VALUES (?,?,?,1,?)", id, username, passwordHash, now); err != nil { return err }
 	if _, err = tx.ExecContext(ctx, "INSERT INTO user_roles VALUES (?,'administrator')", id); err != nil { return err }
-	if err = auditLocal(ctx, tx, now, "administrator.bootstrap", id); err != nil { return err }
-	return tx.Commit()
+	return auditLocal(ctx, tx, now, "administrator.bootstrap", id)
 }
 
 // RecoverAdmin changes an existing administrator password and removes sessions,

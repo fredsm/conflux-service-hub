@@ -175,3 +175,5 @@ Stage 13Y: [Versioned standalone migrator, migration preservation and validation
 Stage 13Z: [Independent candidate migration orchestration and durable database promotion](stage-13-update-orchestration.md), unchanged schema 26. Both CI workflows and 13AA secure updater transition remain required before release.
 
 Stage 13AA: [Signed updater versioning, one-shot replacement supervisor, rollback and v0.0.5 bridge](stage-13-updater-self-update.md), unchanged schema 26. CI and release/LXC acceptance remain gates.
+
+Stage 13AB.1: [Native installation modes plan and secure first-administrator setup](stage-13-installation-modes.md), unchanged schema 26. Installer lifecycle and independent component repair are subsequent checkpoints; both CI workflows required.

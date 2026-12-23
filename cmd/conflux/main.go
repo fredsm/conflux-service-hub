@@ -109,6 +109,7 @@ func run() (resultErr error) {
 	buildInfo := flag.Bool("build-info", false, "print JSON build metadata")
 	schemaOnly := flag.Bool("schema-version", false, "print database schema version")
 	bootstrap := flag.String("bootstrap-admin", "", "provision first administrator locally")
+	setupToken := flag.Bool("setup-token", false, "issue/rotate a one-time first-administrator setup token locally")
 	recoverAdmin := flag.String("recover-admin", "", "reset an existing administrator locally")
 	stdin := flag.Bool("password-stdin", false, "read provisioning password from stdin")
 	minimum := flag.Int("password-min-length", 12, "minimum new password length in bytes (12-128)")
@@ -126,6 +127,11 @@ func run() (resultErr error) {
 	}
 	if (*rotateVault || *checkVault) && (*bootstrap != "" || *recoverAdmin != "" || *showVersion || *buildInfo || *schemaOnly || (*rotateVault && *checkVault)) {
 		return errors.New("conflicting vault arguments")
+	}
+	if *setupToken {
+		if *rotateVault || *checkVault || *bootstrap!="" || *recoverAdmin!="" || *showVersion || *buildInfo || *schemaOnly || *stdin || *maintenanceAction!="" || *maintenanceSource!="" || *maintenanceDestination!="" || *maintenanceKind!="database" || *maintenanceConfirm {return errors.New("conflicting setup-token arguments")}
+		if err:=localSetupToken(context.Background(),*database);err!=nil{fmt.Fprintln(os.Stderr,err);return err}
+		return nil
 	}
 	if *keyDir == "" {
 		*keyDir = vault.DefaultKeyDir(*database)
