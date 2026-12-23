@@ -10,6 +10,8 @@ User=conflux
 Group=conflux
 EnvironmentFile=/etc/conflux/conflux.env
 EnvironmentFile=/etc/conflux/common.env
+#[Guard] The root updater holds this marker across stopped database promotion.
+ExecCondition=+/usr/bin/test ! -e /var/lib/conflux-updater/activation-block
 ExecStart=/opt/conflux/current/conflux
 Restart=on-failure
 RestartSec=3

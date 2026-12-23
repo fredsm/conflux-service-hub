@@ -91,7 +91,7 @@ func run() (resultErr error) {
 	probe := flag.String("health-listen", startup.Env(startup.HealthEnv, startup.HealthDefault), "dedicated loopback updater probe address")
 	cert := flag.String("tls-cert", os.Getenv("CONFLUX_TLS_CERT"), "management TLS certificate")
 	key := flag.String("tls-key", os.Getenv("CONFLUX_TLS_KEY"), "management TLS private key")
- requireInitialized:=flag.Bool("require-initialized-db",os.Getenv("CONFLUX_REQUIRE_INITIALIZED_DATABASE")=="true","refuse to create or migrate the application database at startup")
+ requireInitialized:=flag.Bool("require-initialized-db",strings.HasPrefix(version,"v")||os.Getenv("CONFLUX_REQUIRE_INITIALIZED_DATABASE")=="true","refuse to create or migrate the application database at startup")
 	database := flag.String("database", startup.Env(startup.DatabaseEnv, "data/conflux.db"), "local SQLite database path")
 	forwardBinds := flag.String("forward-proxy-binds",os.Getenv("CONFLUX_FORWARD_PROXY_BINDS"),"comma-separated exact deployment-approved Forward Proxy addresses (default none)")
  udpBinds := flag.String("udp-binds",os.Getenv("CONFLUX_UDP_BINDS"),"comma-separated exact deployment-approved UDP Relay addresses (default none)")

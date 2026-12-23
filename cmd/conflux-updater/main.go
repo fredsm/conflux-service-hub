@@ -63,7 +63,7 @@ func run()error{
  if *prepare!=""{return updater.PrepareInstall(*prepare,a,data)}
  if !*stage && !*activate{return nil}
  if err=updater.StageVerified(root,m,a,data);err!=nil{return err}
- if *activate{return updater.ActivateSchema(ctx,root,state,database,m.Version,m.Schema,svc)}
+ if *activate{return updater.ActivateManifest(ctx,root,state,database,m,svc)}
  return nil
 }
 func main(){if err:=run();err!=nil{fmt.Fprintln(os.Stderr,err);os.Exit(1)}}

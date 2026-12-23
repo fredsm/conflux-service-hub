@@ -20,7 +20,7 @@ type migratingService struct {
 
 func (s *migratingService) Stop(context.Context) error {s.running=false;return nil}
 func (s *migratingService) Start(ctx context.Context) error {
-	db,e:=store.Open(ctx,s.database);if e!=nil{return e};if e=db.Close();e!=nil{return e}
+	db,e:=store.OpenExisting(ctx,s.database);if e!=nil{return e};if e=db.Close();e!=nil{return e}
 	s.running=true
 	return nil
 }
@@ -57,7 +57,11 @@ CREATE TABLE resources (id TEXT PRIMARY KEY, definition BLOB NOT NULL);
 PRAGMA user_version=3;`);e!=nil{legacy.Close();t.Fatal(e)}
 			if e=legacy.Close();e!=nil{t.Fatal(e)}
 			svc:=&migratingService{database:path,running:true,fail:fail}
-			e=ActivateSchema(ctx,root,state,path,"v1.1.0",schema.Current,svc)
+			e=activateManifest(ctx,root,state,path,Manifest{Version:"v1.1.0",Schema:schema.Current,UpdateProtocol:1,MigrationProtocol:1,MinimumSourceSchema:3},svc,func(ctx context.Context,root,database,backup string,m Manifest,source int)(string,func(),error){
+                work:=t.TempDir();candidate:=filepath.Join(work,"conflux.db")
+                raw,e:=os.ReadFile(backup);if e!=nil{return "",func(){},e};if e=os.WriteFile(candidate,raw,0600);e!=nil{return "",func(){},e}
+                _,e=store.RunMigration(ctx,work,"migrate",source);return candidate,func(){},e
+            })
 			if (e!=nil)!=fail{t.Fatalf("activate: %v",e)}
 			h,e:=ReadHistory(root,state);if e!=nil||h.Pending==nil{t.Fatalf("history: %+v %v",h,e)}
 			if h.Pending.PreviousSchema!=schema.Legacy||h.Pending.NextSchema!=schema.Current{t.Fatalf("missing schema journal: %+v",h.Pending)}

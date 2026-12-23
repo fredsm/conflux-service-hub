@@ -49,5 +49,5 @@ for arch in ("amd64", "arm64"):
     name = f"conflux-remote-agent-{version}-linux-{arch}.tar.gz"
     data = (root / name).read_bytes()
     remote_agents.append(dict(name=name, os="linux", arch=arch, size=len(data), sha256=hashlib.sha256(data).hexdigest()))
-(root / "manifest.json").write_text(json.dumps(dict(format=1, version=version, channel=channel, commit=commit, build_date=date, database_schema=int(schema), assets=assets, software_tools=software_tools, remote_agents=remote_agents), indent=2) + "\n")
+(root / "manifest.json").write_text(json.dumps(dict(format=1, version=version, channel=channel, commit=commit, build_date=date, database_schema=int(schema), update_protocol=1, migration_protocol=1, minimum_source_schema=3, assets=assets, software_tools=software_tools, remote_agents=remote_agents), indent=2) + "\n")
 PY

@@ -77,3 +77,16 @@ func TestMigrationMemberOptionalForLegacyStaging(t *testing.T) {
  if e=StageVerified(root,m,a,data);e!=nil{t.Fatal(e)}
  if _,e=os.Stat(filepath.Join(root,"releases",m.Version,"conflux-migrator"));!os.IsNotExist(e){t.Fatal("legacy staging unexpectedly installed migrator")}
 }
+
+func TestModernStagingRequiresAndRechecksMigrator(t *testing.T){
+ root:=t.TempDir();if e:=os.Mkdir(filepath.Join(root,"releases"),0755);e!=nil{t.Fatal(e)}
+ m:=Manifest{Version:"v1.0.0",Schema:26,UpdateProtocol:1,MigrationProtocol:1,MinimumSourceSchema:3}
+ for _,member:=range []string{"","conflux-migrator"}{
+  data:=packageBytes(t,member);sum:=sha256.Sum256(data);a:=Asset{Size:int64(len(data)),SHA256:hex.EncodeToString(sum[:])}
+  e:=StageVerified(root,m,a,data)
+  if member=="" {if e==nil{t.Fatal("missing migrator accepted")};continue}
+  if e!=nil{t.Fatal(e)}
+  if e=os.WriteFile(filepath.Join(root,"releases",m.Version,"conflux-migrator"),[]byte("tampered"),0755);e!=nil{t.Fatal(e)}
+  if StageVerified(root,m,a,data)==nil{t.Fatal("tampered staged migrator accepted")}
+ }
+}

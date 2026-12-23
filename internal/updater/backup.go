@@ -7,7 +7,7 @@ import (
  "net/url"
  "os"
  "path/filepath"
- dbschema "github.com/fredsm/conflux-service-hub/internal/schema"
+ _ "modernc.org/sqlite"
 )
 
 func inspect(ctx context.Context,path string)(int,error){
@@ -28,7 +28,7 @@ func Backup(ctx context.Context,source,destination string)error{
  destination,err=filepath.Abs(destination);if err!=nil{return err}
  if _,err=os.Lstat(destination);!os.IsNotExist(err){return fmt.Errorf("backup destination already exists or inaccessible")}
  schema,err:=inspect(ctx,source);if err!=nil{return err}
- if !dbschema.Supported(schema){return fmt.Errorf("unsupported source schema %d",schema)}
+ if !validSchema(schema){return fmt.Errorf("unsupported source schema %d",schema)}
  dir,err:=os.MkdirTemp(filepath.Dir(destination),".backup-");if err!=nil{return err};defer os.RemoveAll(dir)
  tmp:=filepath.Join(dir,"snapshot.db")
  u:=url.URL{Scheme:"file",Path:source,RawQuery:"mode=ro"}

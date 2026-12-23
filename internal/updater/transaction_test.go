@@ -14,7 +14,7 @@ func TestActivationRollback(t *testing.T){
  }
  if err:=switchRelease(root,"v1.0.0");err!=nil{t.Fatal(err)}
  db:=filepath.Join(state,"live.db");s,err:=store.Open(ctx,db);if err!=nil{t.Fatal(err)};if err=s.Close();err!=nil{t.Fatal(err)}
- err=Activate(ctx,root,state,db,"v1.1.0",fakeService{fail:fail})
+ err=ActivateSchema(ctx,root,state,db,"v1.1.0",store.SchemaVersion,fakeService{fail:fail})
  want:="v1.1.0";if fail!=""{want="v1.0.0";if err==nil{t.Fatal("expected failure")}}else if err!=nil{t.Fatal(err)}
  got,err:=currentVersion(root);if err!=nil||got!=want{t.Fatalf("current %s, want %s: %v",got,want,err)}
  })}

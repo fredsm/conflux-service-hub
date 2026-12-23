@@ -27,7 +27,7 @@ bundle() {
     cp deployments/install.sh deployments/conflux.env "$dir/payload/deployments/"
     cp deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service "$dir/payload/deployments/systemd/"
     local members=(conflux conflux-updater deployments)
-    if [[ "$version" == v0.1.0 && "$source_schema" == "$target_schema" && ${CONFLUX_TEST_NEW_INSTALL:-0} == 1 ]]; then
+    if [[ "$version" != v0.1.0 || ( "$source_schema" == "$target_schema" && ${CONFLUX_TEST_NEW_INSTALL:-0} == 1 ) ]]; then
         cp "$work/conflux-migrator" "$dir/payload/"
         members+=(conflux-migrator)
     fi
@@ -40,6 +40,8 @@ import sys,json,hashlib,pathlib
 d,v,a,schema=sys.argv[1:]
 p=pathlib.Path(d)/f"conflux-{v}-linux-{a}.tar.gz"
 manifest=dict(format=1,version=v,database_schema=int(schema),assets=[dict(name=p.name,os="linux",arch=a,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())])
+if v != "v0.1.0":
+    manifest.update(update_protocol=1,migration_protocol=1,minimum_source_schema=3)
 if v == "v0.2.0":
     # A signed companion catalog must not affect the Core install transaction.
     companion=pathlib.Path(d)/f"conflux-software-tools-{v}-linux-{a}.tar.gz"
@@ -114,6 +116,8 @@ sudo "$updater" -offline "$work/v0.2.0" -stage
 source_health
 sudo "$updater" -offline "$work/v0.2.0" -activate
 health v0.2.0
+sudo "$updater" -history | python3 -c 'import json,sys; t=json.load(sys.stdin)["transaction"]; assert t["phase"]=="committed" and bool(t.get("database_promotion"))==(int(sys.argv[1])<int(sys.argv[2])),t' "$source_schema" "$target_schema"
+sudo test -x /opt/conflux/current/conflux-migrator
 if [[ $# == 1 ]]; then
   sudo rm -f /etc/systemd/system/conflux.service.d/legacy-ci.conf
   sudo systemctl daemon-reload

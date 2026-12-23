@@ -26,3 +26,15 @@ func TestVerify(t *testing.T){
  raw[0]^=1
  if _,_,err=Verify(raw,sig,key);err==nil{t.Fatal("accepted invalid signature")}
 }
+
+func TestFutureSignedManifest(t *testing.T){
+ pub,priv,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
+ der,e:=x509.MarshalPKIXPublicKey(pub);if e!=nil{t.Fatal(e)}
+ key:=pem.EncodeToMemory(&pem.Block{Type:"PUBLIC KEY",Bytes:der})
+ m:=Manifest{Format:1,Version:"v1.0.0",Schema:27,UpdateProtocol:1,MigrationProtocol:1,MinimumSourceSchema:3,
+ Assets:[]Asset{{Name:"conflux-v1.0.0-"+runtime.GOOS+"-"+runtime.GOARCH+".tar.gz",OS:runtime.GOOS,Arch:runtime.GOARCH,Size:1,SHA256:hex.EncodeToString(make([]byte,32))}}}
+ raw,e:=json.Marshal(m);if e!=nil{t.Fatal(e)}
+ if _,_,e=Verify(raw,ed25519.Sign(priv,raw),key);e!=nil{t.Fatal(e)}
+ m.MigrationProtocol=2;raw,e=json.Marshal(m);if e!=nil{t.Fatal(e)}
+ if _,_,e=Verify(raw,ed25519.Sign(priv,raw),key);e==nil{t.Fatal("unknown migration protocol accepted")}
+}

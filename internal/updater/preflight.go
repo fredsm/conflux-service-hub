@@ -12,10 +12,12 @@ func checkUpgrade(old,next string)error{
 }
 func checkSpace(database,dest string)error{
  var need uint64=16<<20
- for _,p:=range []string{database,database+"-wal"}{s,e:=os.Stat(p);if os.IsNotExist(e)&&p!=database{continue};if e!=nil{return e};need+=uint64(s.Size())*3}
+ for _,p:=range []string{database,database+"-wal"}{s,e:=os.Stat(p);if os.IsNotExist(e)&&p!=database{continue};if e!=nil{return e};need+=uint64(s.Size())*5}
  var fs syscall.Statfs_t
  if e:=syscall.Statfs(dest,&fs);e!=nil{return e}
  if uint64(fs.Bavail)*uint64(fs.Bsize)<need{return fmt.Errorf("insufficient backup space")}
+ if e:=syscall.Statfs(filepath.Dir(database),&fs);e!=nil{return e}
+ if uint64(fs.Bavail)*uint64(fs.Bsize)<need{return fmt.Errorf("insufficient database activation space")}
  return nil
 }
 func archiveCompleted(state string)error{

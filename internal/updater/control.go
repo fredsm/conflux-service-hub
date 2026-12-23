@@ -23,7 +23,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fredsm/conflux-service-hub/internal/schema"
 	"github.com/fredsm/conflux-service-hub/internal/updatecontrol"
 )
 
@@ -79,7 +78,8 @@ func summarize(t Transaction)updatecontrol.Transaction{return updatecontrol.Tran
 
 func (b *controlBroker) snapshotLocked() updatecontrol.Status {
 	s:=b.status
-	s.SupportedSchema=schema.Current
+	s.UpdateProtocol=UpdateProtocol
+	s.MigrationProtocol=MigrationProtocol
 	_,e:=b.publicKey();s.KeyReady=e==nil
 	s.History=[]updatecontrol.Transaction{}
 	h,e:=ReadHistory(b.root,b.state)
@@ -108,7 +108,7 @@ func (b *controlBroker) release(ctx context.Context, channel, version string)(Re
 	if actual!=channel||m.Version!=r.Tag||strings.Contains(m.Version,"-")||(version!=""&&version!=m.Version){return r,m,a,nil,errors.New("signed release channel or version mismatch")}
 	notes:=r.Body;if len(notes)>8192{notes=notes[:8192]}
 	hash:=sha256.Sum256(raw)
-	c:=&updatecontrol.Candidate{Version:m.Version,Schema:m.Schema,Channel:channel,Digest:hex.EncodeToString(hash[:]),Notes:notes}
+	c:=&updatecontrol.Candidate{Version:m.Version,Schema:m.Schema,Channel:channel,Digest:hex.EncodeToString(hash[:]),Notes:notes,MigrationProtocol:m.MigrationProtocol,MinimumSourceSchema:m.MinimumSourceSchema}
 	return r,m,a,c,nil
 }
 
@@ -116,7 +116,7 @@ func (b *controlBroker) currentSchema(ctx context.Context)(int,error){
 	client:=&http.Client{Timeout:3*time.Second,Transport:&http.Transport{},CheckRedirect:func(*http.Request,[]*http.Request)error{return http.ErrUseLastResponse}}
 	defer client.CloseIdleConnections()
 	var ready struct{Status string `json:"status"`; Schema int `json:"database_schema"`}
-	if e:=readProbe(ctx,client,b.service.address,"/internal/ready",&ready);e!=nil||ready.Status!="ok"||!schema.Supported(ready.Schema){return 0,errors.New("current readiness unavailable")}
+	if e:=readProbe(ctx,client,b.service.address,"/internal/ready",&ready);e!=nil||ready.Status!="ok"||!validSchema(ready.Schema){return 0,errors.New("current readiness unavailable")}
 	return ready.Schema,nil
 }
 func (b *controlBroker) apply(ctx context.Context,c updatecontrol.Candidate,install bool)error{
@@ -125,7 +125,7 @@ func (b *controlBroker) apply(ctx context.Context,c updatecontrol.Candidate,inst
 	current,e:=currentVersion(b.root);if e!=nil{return e}
 	if e=checkUpgrade(current,c.Version);e!=nil{return e}
 	actual,e:=b.currentSchema(ctx);if e!=nil{return e}
-	if m.Schema<actual||(m.Schema>actual&&m.Schema!=schema.Current){return errors.New("incompatible migration; upgrade the independent updater")}
+	if e=compatible(m,actual);e!=nil{return e}
 	if e=b.phase("downloading");e!=nil{return e}
 	data,e:=b.github.Download(ctx,r,a.Name,a.Size);if e!=nil{return e}
 	if e=b.phase("staging");e!=nil{return e}
@@ -133,7 +133,7 @@ func (b *controlBroker) apply(ctx context.Context,c updatecontrol.Candidate,inst
 	b.mu.Lock();b.status.Staged=c.Version;e=b.saveLocked();b.mu.Unlock();if e!=nil{return e}
 	if !install{return nil}
 	if e=b.phase("activating");e!=nil{return e}
-	return ActivateSchema(ctx,b.root,b.state,b.database,c.Version,c.Schema,b.service)
+	return ActivateManifest(ctx,b.root,b.state,b.database,m,b.service)
 }
 
 func (b *controlBroker) perform(req updatecontrol.Request, c *updatecontrol.Candidate, scheduled bool) {
@@ -144,7 +144,11 @@ func (b *controlBroker) perform(req updatecontrol.Request, c *updatecontrol.Cand
 	switch req.Action {
 	case "check":
 		e=b.phase("checking")
-		if e==nil{_,_,_,c,e=b.release(ctx,req.Channel,"")}
+		if e==nil{
+ var manifest Manifest
+ _,manifest,_,c,e=b.release(ctx,req.Channel,"")
+ if e==nil{actual,ce:=b.currentSchema(ctx);switch{case ce!=nil:c.Compatibility="unknown";case compatible(manifest,actual)!=nil:c.Compatibility="incompatible";case actual!=manifest.Schema:c.Compatibility="migration-required";default:c.Compatibility="same-schema"}}
+ }
 		if e==nil {
 			current,ce:=currentVersion(b.root);if ce!=nil{e=ce}else if checkUpgrade(current,c.Version)!=nil{c=nil}
 		}
@@ -192,7 +196,7 @@ func (b *controlBroker) request(req updatecontrol.Request,scheduled bool)(update
 	if req.Action=="check" {
 		if req.Version!=""{return updatecontrol.Status{},400}
 	} else {
-		if b.status.Candidate==nil||req.Version!=b.status.Candidate.Version{return updatecontrol.Status{},409}
+		if b.status.Candidate==nil||b.status.Candidate.Compatibility=="incompatible"||req.Version!=b.status.Candidate.Version{return updatecontrol.Status{},409}
 		copy:=*b.status.Candidate;c=&copy
 	}
 	old:=b.status

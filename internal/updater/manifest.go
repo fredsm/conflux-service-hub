@@ -11,8 +11,13 @@ import (
  "fmt"
  "regexp"
  "runtime"
- "github.com/fredsm/conflux-service-hub/internal/schema"
 )
+
+const UpdateProtocol = 1
+const MigrationProtocol = 1
+const legacySchema = 3
+
+func validSchema(v int) bool { return v >= legacySchema && v <= 2147483647 }
 
 const MaxPackage = 256 << 20
 var versionPattern = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$`)
@@ -29,6 +34,9 @@ type Manifest struct {
  Version string `json:"version"`
  Schema int `json:"database_schema"`
  Channel string `json:"channel,omitempty"`
+ UpdateProtocol int `json:"update_protocol,omitempty"`
+ MigrationProtocol int `json:"migration_protocol,omitempty"`
+ MinimumSourceSchema int `json:"minimum_source_schema,omitempty"`
  Assets []Asset `json:"assets"`
 }
 
@@ -42,7 +50,7 @@ func Verify(raw, sig, publicPEM []byte) (Manifest, Asset, error) {
  pub, ok := key.(ed25519.PublicKey)
  if !ok || !ed25519.Verify(pub,raw,sig) { return m,a,errors.New("invalid manifest signature") }
  if err := json.Unmarshal(raw,&m); err != nil { return m,a,err }
- if (m.Channel!=""&&m.Channel!="stable"&&m.Channel!="development") || m.Format != 1 || !schema.Supported(m.Schema) || len(m.Version)>80 || !versionPattern.MatchString(m.Version) { return m,a,errors.New("unsupported manifest") }
+ if (m.Channel!=""&&m.Channel!="stable"&&m.Channel!="development") || m.Format != 1 || !validSchema(m.Schema) || !validProtocols(m) || len(m.Version)>80 || !versionPattern.MatchString(m.Version) { return m,a,errors.New("unsupported manifest") }
  found := false
  for _, item := range m.Assets {
   if item.OS != runtime.GOOS || item.Arch != runtime.GOARCH { continue }
@@ -53,6 +61,18 @@ func Verify(raw, sig, publicPEM []byte) (Manifest, Asset, error) {
  }
  if !found { return m,a,errors.New("no compatible asset") }
  return m,a,nil
+}
+
+func validProtocols(m Manifest) bool {
+ if m.UpdateProtocol==0 && m.MigrationProtocol==0 && m.MinimumSourceSchema==0 { return true }
+ return m.UpdateProtocol==UpdateProtocol && m.MigrationProtocol==MigrationProtocol && validSchema(m.MinimumSourceSchema) && m.MinimumSourceSchema<=m.Schema
+}
+
+func compatible(m Manifest, source int) error {
+ if !validSchema(source)||!validSchema(m.Schema)||!validProtocols(m)||source>m.Schema {return errors.New("incompatible database schema or update protocol")}
+ if m.UpdateProtocol==0 && source!=m.Schema {return errors.New("legacy release cannot migrate a database")}
+ if m.UpdateProtocol!=0 && source<m.MinimumSourceSchema {return errors.New("source schema below signed migration minimum")}
+ return nil
 }
 
 func CheckPackage(a Asset, data []byte) error {

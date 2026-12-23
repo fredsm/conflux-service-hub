@@ -27,12 +27,14 @@ func stage(root string,m Manifest,a Asset,data []byte,reuse bool) error {
  if !reuse {if _,err=os.Lstat(target);!os.IsNotExist(err){return errors.New("release already exists or cannot be inspected")}}
  dir,err:=os.MkdirTemp(releases,".stage-")
  if err!=nil{return err};defer os.RemoveAll(dir)
+ if !validProtocols(m){return errors.New("unsupported update protocol")}
  if err=extractPackage(dir,data,false);err!=nil{return err}
+ if m.MigrationProtocol==0 {if e:=os.Remove(filepath.Join(dir,"conflux-migrator"));e!=nil&&!os.IsNotExist(e){return e}}
+ if m.MigrationProtocol!=0 {if info,e:=os.Lstat(filepath.Join(dir,"conflux-migrator"));e!=nil||!info.Mode().IsRegular(){return errors.New("signed release missing migrator")}}
  if info,e:=os.Lstat(target);e==nil{
   if !reuse||!info.IsDir(){return errors.New("invalid existing release")}
-  old,e:=readBounded(filepath.Join(target,"conflux"),MaxPackage);if e!=nil{return e}
-  candidate,e:=readBounded(filepath.Join(dir,"conflux"),MaxPackage);if e!=nil{return e}
-  if !bytes.Equal(old,candidate){return errors.New("staged release differs from verified package")}
+  names:=[]string{"conflux"};if m.MigrationProtocol!=0{names=append(names,"conflux-migrator")}
+  for _,name:=range names{old,e:=readBounded(filepath.Join(target,name),MaxPackage);if e!=nil{return e};candidate,e:=readBounded(filepath.Join(dir,name),MaxPackage);if e!=nil{return e};if !bytes.Equal(old,candidate){return errors.New("staged release differs from verified package")}}
   return nil
  }else if !os.IsNotExist(e){return e}
  if err=syncDir(dir);err!=nil{return err}

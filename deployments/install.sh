@@ -31,7 +31,11 @@ fi
 getent group conflux >/dev/null || groupadd --system conflux
 id conflux >/dev/null 2>&1 || useradd --system --gid conflux --home-dir /var/lib/conflux --no-create-home --shell /usr/sbin/nologin conflux
 [[ $(id -gn conflux) == conflux && $(id -u conflux) != 0 ]] || exit 1
+getent group conflux-migrate >/dev/null || groupadd --system conflux-migrate
+id conflux-migrate >/dev/null 2>&1 || useradd --system --gid conflux-migrate --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin conflux-migrate
+[[ $(id -u conflux-migrate) != 0 && $(id -u conflux-migrate) != $(id -u conflux) && $(id -gn conflux-migrate) == conflux-migrate ]] || exit 1
 install -d -o root -g root -m 0755 /opt/conflux /opt/conflux/releases /opt/conflux/updater
+install -d -o root -g root -m 0711 /opt/conflux/migration-work
 install -d -o root -g conflux -m 0750 /etc/conflux
 install -d -o conflux -g conflux -m 0700 /var/lib/conflux /var/lib/conflux/cache /var/lib/conflux/data
 install -d -o root -g root -m 0700 /var/lib/conflux-updater /var/lib/conflux-updater/backups /var/lib/conflux-updater/updates

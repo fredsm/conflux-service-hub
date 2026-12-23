@@ -160,3 +160,5 @@ Stage 13S–13U: [Security boundary hardening and dependency audit](docs/stage-1
 Stage 13V–13X: [Consolidated Operations, mixed-load and recovery fixtures, and release acceptance](docs/stage-13-acceptance.md). Target LXC acceptance and signed release remain separate checkpoints.
 
 Stage 13Y: [Versioned standalone migration foundation and strict fresh installation](docs/stage-13-migration.md), schema 26 unchanged. Legacy update orchestration remains active until 13Z; this checkpoint is not a deployment release.
+
+Stage 13Z: [Signed migration protocol and stopped database activation](docs/stage-13-update-orchestration.md), unchanged schema 26. CI and 13AA updater transition required before deployment.

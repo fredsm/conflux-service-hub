@@ -171,3 +171,5 @@ Stage 13S–13U: [Security boundary hardening, dependency audit reporting and na
 Stage 13V–13X: [Consolidated Operations console, mixed-load and operational recovery fixtures, dependency release gate and LXC checklist](stage-13-acceptance.md). Schema 26 remains unchanged. Stage 13 implementation is complete pending CI and target-host acceptance; no signed release has been published by this checkpoint.
 
 Stage 13Y: [Versioned standalone migrator, migration preservation and validation, fresh native installation](stage-13-migration.md). Schema 26 unchanged; legacy Core migration startup remains available pending 13Z. CI verification required before 13Z; secure updater replacement remains 13AA.
+
+Stage 13Z: [Independent candidate migration orchestration and durable database promotion](stage-13-update-orchestration.md), unchanged schema 26. Both CI workflows and 13AA secure updater transition remain required before release.

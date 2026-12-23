@@ -26,6 +26,9 @@ type Candidate struct {
 	Schema  int    `json:"schema"`
 	Channel string `json:"channel"`
 	Digest  string `json:"digest"`
+	MigrationProtocol int `json:"migration_protocol,omitempty"`
+	MinimumSourceSchema int `json:"minimum_source_schema,omitempty"`
+	Compatibility string `json:"compatibility,omitempty"`
 	Notes   string `json:"notes,omitempty"`
 }
 
@@ -47,7 +50,9 @@ type Transaction struct {
 
 type Status struct {
 	Current         string        `json:"current"`
-	SupportedSchema int           `json:"supported_schema"`
+	SupportedSchema int           `json:"supported_schema,omitempty"` // legacy brokers
+	UpdateProtocol int `json:"update_protocol,omitempty"`
+	MigrationProtocol int `json:"migration_protocol,omitempty"`
 	KeyReady        bool          `json:"key_ready"`
 	Channel         string        `json:"channel"`
 	Automatic       string        `json:"automatic"`

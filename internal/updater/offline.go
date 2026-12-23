@@ -37,7 +37,7 @@ func LoadOffline(dir string,pub []byte)(Manifest,Asset,[]byte,error){
 // Extract only the explicitly supported package members. The destination must
 // be a newly created private directory. Bounds apply to decompressed bytes too.
 func extractPackage(dir string,data []byte,full bool)error{
- allowed:=map[string]os.FileMode{"conflux":0755}
+ allowed:=map[string]os.FileMode{"conflux":0755,"conflux-migrator":0755}
  if full{
   allowed["conflux-updater"]=0755
   allowed["conflux-migrator"]=0755

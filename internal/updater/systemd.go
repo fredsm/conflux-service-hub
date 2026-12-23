@@ -13,8 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/fredsm/conflux-service-hub/internal/schema"
 )
 
 type Systemd struct{ address, legacy string }
@@ -54,9 +52,9 @@ func(s Systemd)probe(ctx context.Context,c *http.Client,v string,expected int)er
 	exe,e:=os.Readlink(filepath.Join("/proc",pid,"exe"));if e!=nil{return e}
 	if exe!=filepath.Join("/opt/conflux/releases",v,"conflux"){return fmt.Errorf("unexpected executable")}
 	var ready struct{Status string `json:"status"`;Version string `json:"version"`;Schema int `json:"database_schema"`}
-	if e=readProbe(ctx,c,s.address,"/internal/ready",&ready);e==nil&&ready.Status=="ok"&&ready.Version==v&&schema.Supported(ready.Schema)&&(expected==0||expected==ready.Schema){return nil}
+	if e=readProbe(ctx,c,s.address,"/internal/ready",&ready);e==nil&&ready.Status=="ok"&&ready.Version==v&&validSchema(ready.Schema)&&(expected==0||expected==ready.Schema){return nil}
 	// Legacy fallback is solely for a Stage 2 source or schema-3 release.
-	if expected!=0&&expected!=schema.Legacy{return fmt.Errorf("schema-aware health probe failed")}
+	if expected!=0&&expected!=legacySchema{return fmt.Errorf("schema-aware health probe failed")}
 	var health,system map[string]string
 	if e=readProbe(ctx,c,s.legacy,"/healthz",&health);e!=nil||health["status"]!="ok"{return fmt.Errorf("legacy health failed")}
 	if e=readProbe(ctx,c,s.legacy,"/management/v1/system",&system);e!=nil||system["version"]!=v||system["database"]!="ready"{return fmt.Errorf("legacy version or database mismatch")}
