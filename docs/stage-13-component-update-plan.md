@@ -34,3 +34,12 @@ One verified catalog check populates eligible independent Core/updater candidate
 Old brokers without the capability flag display the existing independent update controls, enabling migration from v0.0.7. Development remains manual Core-only; scheduled automatic installation remains stable same-schema Core-only. The backend retains all signed manifest, permission, conflict and migration checks. No new UI path replaces the supervisor, alters signing trust or bypasses confirmation.
 
 The deterministic Node component test covers exact approval payloads and disabled actions. Browser smoke covers legacy fallback, recommended combined approval with exact plan ID, cancellation, temporary control service loss, mutation fencing, Core-only/updater-only options, incompatible/current catalogs and supervisor advisory. Native failure/recovery acceptance follows in 13AC.4–5. Schema 26 and release packaging are unchanged.
+
+
+## 13AC.4: fail-closed handoff and restart reconciliation
+
+The replacement broker re-reads the exact committed supervisor journal under the shared update lock, verifies the retained Ed25519 catalog against the original plan digest and pinned key, and checks the installed updater executable digest. It rechecks the supervisor identity and the original Core/source schema before delegating Core. Approval publication also rechecks installed versions and transaction history under the shared lock. Supervisor replacement is still a local operation.
+
+Core activation records an optional plan ID in its existing filesystem transaction journal (not SQLite). Restart reconciliation recognizes a completed combined Core installation only when the active link, previous/next versions, schemas, committed transaction, approval ID and updater identity match. Older or ambiguous journals are reported as interrupted without automatic replay or database downgrade. A terminal failure/interruption clears cached candidates and disables automatic installation. Failed durable control-state writes retain the unfinished in-memory operation and mutation fence rather than reporting success.
+
+Regression fixtures cover altered signed catalogs, invalid signatures, payload identity mismatch, persistence failures, stale candidate invalidation, and matching versus unrelated/legacy/interrupted Core transactions. Existing supervisor and migration/rollback tests remain applicable; real native handoff and release acceptance remain 13AC.5. Schema remains 26.

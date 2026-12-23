@@ -62,7 +62,7 @@ func (b *controlBroker) load() error {
    }
    if o.Phase=="core"{
     h,he:=ReadHistory(b.root,b.state)
-    if he==nil&&h.Current==o.Plan.CoreVersion&&h.Pending!=nil&&h.Pending.Previous==o.Plan.CoreFrom&&h.Pending.Next==o.Plan.CoreVersion&&h.Pending.PreviousSchema==o.Plan.SourceSchema&&h.Pending.NextSchema==o.Plan.TargetSchema&&h.Pending.Phase=="committed"{
+    if he==nil&&h.Current==o.Plan.CoreVersion&&h.Pending!=nil&&h.Pending.Previous==o.Plan.CoreFrom&&h.Pending.Next==o.Plan.CoreVersion&&h.Pending.PreviousSchema==o.Plan.SourceSchema&&h.Pending.NextSchema==o.Plan.TargetSchema&&h.Pending.Phase=="committed"&&h.Pending.PlanID==o.Plan.ID{
      correctUpdater:=BuildVersion==o.Plan.UpdaterFrom
      if o.Plan.UpgradeUpdater{t,te:=readReplacement(b.state);ok,oe:=handoffOutcome(*o,t,BuildVersion);correctUpdater=te==nil&&oe==nil&&ok}
      if correctUpdater{return b.finishCombined(nil)}
@@ -70,7 +70,7 @@ func (b *controlBroker) load() error {
    }
   }
   // Never replay preparation or an interrupted writable Core activation.
-  b.status.Plan=nil;o.Phase="interrupted";o.Error="Inspect component and Core transaction history before retrying."
+  b.status.Plan=nil;b.status.Candidate=nil;b.status.Staged="";b.status.UpdaterCandidate=nil;o.Phase="interrupted";o.Error="Inspect component and Core transaction history before retrying."
   o.Finished=time.Now().Unix();b.status.Job.Phase=o.Phase;b.status.Job.Finished=o.Finished;b.status.Job.Error=o.Error
   b.status.Automatic="disabled";b.status.NextCheck=0
   return b.saveLocked()
@@ -151,6 +151,9 @@ func (b *controlBroker) currentSchema(ctx context.Context)(int,error){
 	return ready.Schema,nil
 }
 func (b *controlBroker) apply(ctx context.Context,c updatecontrol.Candidate,install bool)error{
+ return b.applyWithPlan(ctx,c,install,"")
+}
+func (b *controlBroker) applyWithPlan(ctx context.Context,c updatecontrol.Candidate,install bool,planID string)error{
 	r,m,a,verified,e:=b.release(ctx,c.Channel,c.Version);if e!=nil{return e}
 	if c.Digest!=verified.Digest{return errors.New("release changed; check again")}
 	current,e:=currentVersion(b.root);if e!=nil{return e}
@@ -164,7 +167,7 @@ func (b *controlBroker) apply(ctx context.Context,c updatecontrol.Candidate,inst
 	b.mu.Lock();b.status.Staged=c.Version;e=b.saveLocked();b.mu.Unlock();if e!=nil{return e}
 	if !install{return nil}
 	if e=b.phase("activating");e!=nil{return e}
-	return ActivateManifest(ctx,b.root,b.state,b.database,m,b.service)
+	return activateManifestWithPlan(ctx,b.root,b.state,b.database,m,b.service,prepareMigration,planID)
 }
 
 func (b *controlBroker) perform(req updatecontrol.Request, c *updatecontrol.Candidate, scheduled bool) {
@@ -266,6 +269,8 @@ func (b *controlBroker) request(req updatecontrol.Request,scheduled bool)(update
   lock,le:=lockUpdates(b.root);if le!=nil{return updatecontrol.Status{},409}
   defer unlockUpdates(lock)
   if LocalInstallPending(b.root)||replacementPending(b.state)!=nil{return updatecontrol.Status{},409}
+  h,he:=ReadHistory(b.root,b.state);if he!=nil{return updatecontrol.Status{},503}
+  if h.Current!=selectedPlan.CoreFrom||BuildVersion!=selectedPlan.UpdaterFrom||b.supervisorIdentity()!=selectedPlan.SupervisorFrom||h.Pending!=nil&&(h.Pending.Phase!="committed"&&h.Pending.Phase!="rolled-back"){return updatecontrol.Status{},409}
  }
  old:=b.status
 	b.status.Job=updatecontrol.Job{Action:req.Action,Phase:"queued",Started:time.Now().Unix()}

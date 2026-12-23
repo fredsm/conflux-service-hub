@@ -245,7 +245,7 @@ func validCombined(o *updatecontrol.CombinedOperation) bool {
 	case "handoff":
 		return o.Plan.UpgradeUpdater && o.ReplacementStarted >= o.Started
 	case "core":
-		return o.Plan.UpgradeCore && (!o.Plan.UpgradeUpdater || o.ReplacementStarted >= o.Started)
+		return o.Plan.UpgradeCore && ((!o.Plan.UpgradeUpdater && o.ReplacementStarted == 0) || (o.Plan.UpgradeUpdater && o.ReplacementStarted >= o.Started))
 	}
 	return false
 }
@@ -254,7 +254,7 @@ func validCombined(o *updatecontrol.CombinedOperation) bool {
 // queued/starting are not success; the new broker must allow readiness probes
 // before the supervisor commits, then wait for that durable commit.
 func handoffOutcome(o updatecontrol.CombinedOperation, t *replacement, running string) (bool, error) {
-	if t == nil || t.Started != o.ReplacementStarted || t.Previous != o.Plan.UpdaterFrom || t.Next != o.Plan.UpdaterVersion || t.NewSHA != o.Plan.UpdaterSHA {
+	if !validCombined(&o) || !o.Plan.UpgradeUpdater || (o.Phase != "handoff" && o.Phase != "core") || t == nil || t.Started != o.ReplacementStarted || t.Previous != o.Plan.UpdaterFrom || t.Next != o.Plan.UpdaterVersion || t.NewSHA != o.Plan.UpdaterSHA {
 		return false, errors.New("replacement journal does not match approved plan")
 	}
 	if t.Phase == "committed" {
@@ -275,21 +275,35 @@ func (b *controlBroker) combinedPhase(phase string, replacementStarted int64) er
 	if b.status.Combined == nil {
 		return errors.New("combined operation missing")
 	}
-	b.status.Combined.Phase = phase
+	old := b.status
+	next := *b.status.Combined
+	next.Phase = phase
 	if replacementStarted != 0 {
-		b.status.Combined.ReplacementStarted = replacementStarted
+		next.ReplacementStarted = replacementStarted
 	}
+	if !validCombined(&next) {
+		return errors.New("invalid combined transition")
+	}
+	b.status.Combined = &next
 	b.status.Job.Phase = phase
-	return b.saveLocked()
+	if e := b.saveLocked(); e != nil {
+		b.status = old
+		b.busy = true
+		return e
+	}
+	return nil
 }
 
 func (b *controlBroker) finishCombined(e error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	o := b.status.Combined
-	if o == nil {
+	old := b.status
+	if b.status.Combined == nil {
 		return errors.New("combined operation missing")
 	}
+	next := *b.status.Combined
+	o := &next
+	b.status.Combined = o
 	o.Finished = time.Now().Unix()
 	b.status.Job.Finished = o.Finished
 	if e != nil {
@@ -303,14 +317,15 @@ func (b *controlBroker) finishCombined(e error) error {
 	} else {
 		o.Phase = "completed"
 		b.status.Job.Phase = o.Phase
-		b.status.Candidate = nil
-		b.status.Staged = ""
-		b.status.UpdaterCandidate = nil
 	}
+	b.status.Candidate = nil
+	b.status.Staged = ""
+	b.status.UpdaterCandidate = nil
 	b.status.Plan = nil
 	if se := b.saveLocked(); se != nil {
 		// Keep mutations blocked in this process if the terminal state is not durable.
 		log.Printf("cannot persist combined update outcome: %v", se)
+		b.status = old
 		b.busy = true
 		return se
 	}
@@ -403,7 +418,24 @@ func (b *controlBroker) resumeCombined(o updatecontrol.CombinedOperation) {
 			// committed journal becomes visible. Wait for release before staging Core.
 			lock, le := lockUpdates(b.root)
 			if le == nil {
+				// Re-read under the shared lock: a visible commit alone is not
+				// proof that the protected replacement still matches approval.
+				latest, ve := readReplacement(b.state)
+				if ve == nil {
+					var committed bool
+					committed, ve = handoffOutcome(o, latest, BuildVersion)
+					if ve == nil && !committed {
+						ve = errors.New("replacement commit changed")
+					}
+				}
+				if ve == nil {
+					ve = b.verifyHandoff(o.Plan)
+				}
 				unlockUpdates(lock)
+				if ve != nil {
+					b.finishCombined(ve)
+					return
+				}
 				break
 			}
 		}
@@ -430,6 +462,39 @@ func (b *controlBroker) resumeCombined(o updatecontrol.CombinedOperation) {
 	b.finishCombined(b.applyCombinedCore(ctx2, o.Plan))
 }
 
+// The retained, signed catalog and installed executable must still be the
+// exact approved artifact, not merely another binary reporting the same version.
+func verifyHandoffCatalog(p updatecontrol.ComponentPlan, raw, sig, key []byte) error {
+	if hashBytes(raw) != p.ManifestDigest {
+		return errors.New("retained replacement catalog changed")
+	}
+	m, a, e := VerifyUpdater(raw, sig, key)
+	if e != nil || m.Version != p.Release || m.Updater.Version != p.UpdaterVersion || a.SHA256 != p.UpdaterSHA {
+		return errors.New("retained replacement catalog is not approved")
+	}
+	return nil
+}
+
+func (b *controlBroker) verifyHandoff(p updatecontrol.ComponentPlan) error {
+	key, e := b.publicKey()
+	if e != nil {
+		return e
+	}
+	raw, e := readBounded(filepath.Join(replacementDir(b.state), "manifest.json"), 1<<20)
+	if e != nil {
+		return e
+	}
+	sig, e := readBounded(filepath.Join(replacementDir(b.state), "manifest.sig"), 64)
+	if e != nil {
+		return e
+	}
+	if e = verifyHandoffCatalog(p, raw, sig, key); e != nil {
+		return e
+	}
+	_, e = checkFileDigest(updaterPath(b.root), p.UpdaterSHA)
+	return e
+}
+
 // Core activation always goes through the established stage/migration/
 // transaction path. Only the originally authorized source and target may be
 // used. Re-fetch by tag and verify the original manifest digest.
@@ -449,7 +514,7 @@ func (b *controlBroker) applyCombinedCore(ctx context.Context, p updatecontrol.C
 	if p.UpgradeUpdater {
 		wantUpdater = p.UpdaterVersion
 	}
-	if BuildVersion != wantUpdater || LocalInstallPending(b.root) {
+	if BuildVersion != wantUpdater || b.supervisorIdentity() != p.SupervisorFrom || LocalInstallPending(b.root) {
 		return errors.New("installed updater or lifecycle changed")
 	}
 	r, e := b.fetchPlanRelease(ctx, p.Release)
@@ -481,5 +546,5 @@ func (b *controlBroker) applyCombinedCore(ctx context.Context, p updatecontrol.C
 	if e = b.combinedPhase("core", 0); e != nil {
 		return e
 	}
-	return b.apply(ctx, updatecontrol.Candidate{Version: p.CoreVersion, Schema: p.TargetSchema, Channel: "stable", Digest: p.ManifestDigest}, true)
+	return b.applyWithPlan(ctx, updatecontrol.Candidate{Version: p.CoreVersion, Schema: p.TargetSchema, Channel: "stable", Digest: p.ManifestDigest}, true, p.ID)
 }

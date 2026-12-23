@@ -18,6 +18,7 @@ type Service interface {
  Healthy(context.Context,string) error
 }
 type Transaction struct {
+ PlanID string `json:"plan_id,omitempty"`
  Database string `json:"database,omitempty"`
  Previous string `json:"previous"`
  Next string `json:"next"`
@@ -62,7 +63,11 @@ func ActivateManifest(ctx context.Context,root,state,database string,m Manifest,
  return activateManifest(ctx,root,state,database,m,svc,prepareMigration)
 }
 
-func activateManifest(ctx context.Context,root,state,database string,m Manifest,svc Service,prepare migrationPrepare)(result error){
+func activateManifest(ctx context.Context,root,state,database string,m Manifest,svc Service,prepare migrationPrepare)error{
+ return activateManifestWithPlan(ctx,root,state,database,m,svc,prepare,"")
+}
+func activateManifestWithPlan(ctx context.Context,root,state,database string,m Manifest,svc Service,prepare migrationPrepare,planID string)(result error){
+ if planID!=""&&!validDigest(planID){return errors.New("invalid approved plan identity")}
  next,targetSchema:=m.Version,m.Schema
  if !validSchema(targetSchema)||!validProtocols(m){return errors.New("unsupported target schema or protocol")}
  if !versionPattern.MatchString(next){return errors.New("invalid candidate version")}
@@ -82,7 +87,7 @@ func activateManifest(ctx context.Context,root,state,database string,m Manifest,
  if err=verifyServiceDatabase(ctx,svc,database);err!=nil{return err}
  st,err:=ownedFile(database);if err!=nil{return err}
  boot,err:=os.ReadFile("/proc/sys/kernel/random/boot_id");if err!=nil{return err}
- t:=Transaction{DatabaseUID:int(st.Uid),DatabaseGID:int(st.Gid),BootID:string(boot),Database:database,Previous:previous,Next:next,Backup:filepath.Join(state,"backups",fmt.Sprintf("%d.db",time.Now().UnixNano())),Phase:"stopping",NextSchema:targetSchema}
+ t:=Transaction{PlanID:planID,DatabaseUID:int(st.Uid),DatabaseGID:int(st.Gid),BootID:string(boot),Database:database,Previous:previous,Next:next,Backup:filepath.Join(state,"backups",fmt.Sprintf("%d.db",time.Now().UnixNano())),Phase:"stopping",NextSchema:targetSchema}
  if err=saveTransaction(journal,t);err!=nil{return err}
  // Any failure after recording intent attempts recovery, including backup,
  // journal writes and switching. A durable journal remains if recovery fails.

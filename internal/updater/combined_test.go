@@ -252,3 +252,122 @@ func TestComponentPlanCapabilityAdvertisedWithoutPlan(t *testing.T) {
 		t.Fatalf("invalid capability: %+v", status)
 	}
 }
+
+func TestRetainedHandoffCatalogMustMatchApproval(t *testing.T) {
+	m, sign := planFixture(t)
+	raw, sig, key := sign(m)
+	p, e := componentPlan(raw, sig, key, "v0.0.7", "v0.0.7", "v0.0.7", 26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = verifyHandoffCatalog(p, raw, sig, key); e != nil {
+		t.Fatal(e)
+	}
+	bad := append([]byte(nil), sig...)
+	bad[0] ^= 1
+	if verifyHandoffCatalog(p, raw, bad, key) == nil {
+		t.Fatal("invalid signature accepted")
+	}
+	m.MinimumSourceSchema++
+	changed, changedSig, _ := sign(m)
+	if verifyHandoffCatalog(p, changed, changedSig, key) == nil {
+		t.Fatal("different signed manifest accepted")
+	}
+	p.UpdaterSHA = hashBytes([]byte("different binary"))
+	if verifyHandoffCatalog(p, raw, sig, key) == nil {
+		t.Fatal("different approved updater digest accepted")
+	}
+}
+
+func TestCombinedFinishPersistenceAndCandidateInvalidation(t *testing.T) {
+	o := combinedFixture(t)
+	b := &controlBroker{state: filepath.Join(t.TempDir(), "missing"), busy: true}
+	b.status = updatecontrol.Status{
+		Channel: "stable", Automatic: "install", Combined: &o, Plan: &o.Plan,
+		Candidate: &updatecontrol.Candidate{Version: o.Plan.CoreVersion}, Staged: o.Plan.CoreVersion,
+		UpdaterCandidate: &updatecontrol.UpdaterCandidate{Version: o.Plan.UpdaterVersion},
+		Job:              updatecontrol.Job{Action: "install-plan", Started: o.Started, Phase: o.Phase},
+	}
+	if e := b.combinedPhase("core", 0); e == nil {
+		t.Fatal("phase persisted to missing directory")
+	}
+	if b.status.Combined.Phase != "handoff" || b.status.Job.Phase != "handoff" {
+		t.Fatal("failed persistence exposed a new phase")
+	}
+	if e := b.finishCombined(nil); e == nil {
+		t.Fatal("outcome persisted to missing directory")
+	}
+	if !b.busy || b.status.Combined.Finished != 0 || b.status.Job.Finished != 0 {
+		t.Fatal("failed persistence exposed completion or unlocked mutation")
+	}
+	if e := os.Mkdir(b.state, 0700); e != nil {
+		t.Fatal(e)
+	}
+	if e := b.finishCombined(os.ErrInvalid); e != nil {
+		t.Fatal(e)
+	}
+	if b.busy || CombinedPending(b.state) || b.status.Combined.Phase != "failed" || b.status.Automatic != "disabled" {
+		t.Fatal("failure not durably fenced and finalized")
+	}
+	if b.status.Plan != nil || b.status.Candidate != nil || b.status.UpdaterCandidate != nil || b.status.Staged != "" {
+		t.Fatal("stale candidates remain after failed combined job")
+	}
+}
+
+func TestCombinedCoreRestartRequiresApprovedTransaction(t *testing.T) {
+	m, sign := planFixture(t)
+	raw, sig, key := sign(m)
+	p, e := componentPlan(raw, sig, key, "v0.0.7", "v0.0.8", "", 26)
+	if e != nil {
+		t.Fatal(e)
+	}
+	previousBuild := BuildVersion
+	BuildVersion = p.UpdaterFrom
+	t.Cleanup(func() { BuildVersion = previousBuild })
+	for _, tc := range []struct {
+		name, id, phase, active string
+		schema                  int
+		completed               bool
+	}{
+		{"exact", p.ID, "committed", p.CoreVersion, 26, true},
+		{"legacy", "", "committed", p.CoreVersion, 26, false},
+		{"other approval", hashBytes([]byte("another plan")), "committed", p.CoreVersion, 26, false},
+		{"unfinished", p.ID, "starting", p.CoreVersion, 26, false},
+		{"schema mismatch", p.ID, "committed", p.CoreVersion, 25, false},
+		{"old active", p.ID, "committed", p.CoreFrom, 26, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state := t.TempDir(), t.TempDir()
+			if e := os.Symlink("releases/"+tc.active, filepath.Join(root, "current")); e != nil {
+				t.Fatal(e)
+			}
+			if e := os.Mkdir(filepath.Join(state, "updates"), 0700); e != nil {
+				t.Fatal(e)
+			}
+			o := updatecontrol.CombinedOperation{Plan: p, Phase: "core", Started: 123}
+			b := &controlBroker{root: root, state: state, status: updatecontrol.Status{Channel: "stable", Automatic: "check", Combined: &o,
+				Candidate: &updatecontrol.Candidate{Version: p.CoreVersion}, Job: updatecontrol.Job{Action: "install-plan", Phase: "activating", Started: o.Started}}}
+			if e := b.saveLocked(); e != nil {
+				t.Fatal(e)
+			}
+			tr := Transaction{PlanID: tc.id, Previous: p.CoreFrom, Next: p.CoreVersion, Phase: tc.phase, PreviousSchema: 26, NextSchema: tc.schema}
+			if e := saveTransaction(filepath.Join(state, "transaction.json"), tr); e != nil {
+				t.Fatal(e)
+			}
+			next := &controlBroker{root: root, state: state}
+			if e := next.load(); e != nil {
+				t.Fatal(e)
+			}
+			want := "interrupted"
+			if tc.completed {
+				want = "completed"
+			}
+			if next.status.Combined.Phase != want || next.status.Job.Finished == 0 || next.status.Candidate != nil || CombinedPending(state) {
+				t.Fatalf("unexpected restart result: %+v", next.status)
+			}
+			if !tc.completed && next.status.Automatic != "disabled" {
+				t.Fatal("automatic update not disabled after interruption")
+			}
+		})
+	}
+}
