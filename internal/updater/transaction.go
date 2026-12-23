@@ -60,13 +60,14 @@ func ActivateSchema(ctx context.Context,root,state,database,next string,targetSc
 }
 
 func ActivateManifest(ctx context.Context,root,state,database string,m Manifest,svc Service)error{
- return activateManifest(ctx,root,state,database,m,svc,prepareMigration)
+ return activateManifestWithPlan(ctx,root,state,database,m,svc,prepareMigration,"")
 }
 
-func activateManifest(ctx context.Context,root,state,database string,m Manifest,svc Service,prepare migrationPrepare)error{
- return activateManifestWithPlan(ctx,root,state,database,m,svc,prepare,"")
+type migrationPreflight func(context.Context,string,string,Manifest)error
+func activateManifestWithPlan(ctx context.Context,root,state,database string,m Manifest,svc Service,prepare migrationPrepare,planID string)error{
+ return activateManifest(ctx,root,state,database,m,svc,preflightMigration,prepare,planID)
 }
-func activateManifestWithPlan(ctx context.Context,root,state,database string,m Manifest,svc Service,prepare migrationPrepare,planID string)(result error){
+func activateManifest(ctx context.Context,root,state,database string,m Manifest,svc Service,preflight migrationPreflight,prepare migrationPrepare,planID string)(result error){
  if planID!=""&&!validDigest(planID){return errors.New("invalid approved plan identity")}
  next,targetSchema:=m.Version,m.Schema
  if !validSchema(targetSchema)||!validProtocols(m){return errors.New("unsupported target schema or protocol")}
@@ -86,6 +87,9 @@ func activateManifestWithPlan(ctx context.Context,root,state,database string,m M
  if err=svc.Healthy(ctx,previous);err!=nil{return fmt.Errorf("current service is not healthy: %w",err)}
  if err=verifyServiceDatabase(ctx,svc,database);err!=nil{return err}
  st,err:=ownedFile(database);if err!=nil{return err}
+ if m.MigrationProtocol!=0{
+  if err=preflight(ctx,root,database,m);err!=nil{return fmt.Errorf("migration sandbox preflight failed before Core stop: %w",err)}
+ }
  boot,err:=os.ReadFile("/proc/sys/kernel/random/boot_id");if err!=nil{return err}
  t:=Transaction{PlanID:planID,DatabaseUID:int(st.Uid),DatabaseGID:int(st.Gid),BootID:string(boot),Database:database,Previous:previous,Next:next,Backup:filepath.Join(state,"backups",fmt.Sprintf("%d.db",time.Now().UnixNano())),Phase:"stopping",NextSchema:targetSchema}
  if err=saveTransaction(journal,t);err!=nil{return err}

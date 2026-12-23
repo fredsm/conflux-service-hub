@@ -72,33 +72,98 @@ func (l *limitedOutput)Write(p []byte)(int,error){
 }
 
 // A distinct non-login UID cannot access live Core state or updater backups.
-// The transient unit limits network families, writes, capabilities and runtime.
-// A failure is never treated as permission to run without the sandbox.
-func runMigration(ctx context.Context,binary,workspace,action string,source int)(migrationReport,error){
- var r migrationReport
- args:=[]string{"-action",action,"-workspace",workspace}
+// Mask /run with a read-only temporary filesystem, rather than marking the
+// entire mount-namespace setup directory inaccessible (fails on Debian LXC).
+// Preflight and all migration phases use this exact same sandbox.
+func migrationUnitOptions(unit,binary,workspace,action string,source int)[]string{
+ args:=[]string{"-action",action}
+ if action!="capabilities"{args=append(args,"-workspace",workspace)}
  if action=="migrate"{args=append(args,"-source-schema",strconv.Itoa(source),"-confirm-staged-copy")}
- unit:=fmt.Sprintf("conflux-migration-%d",time.Now().UnixNano())
  options:=[]string{"--unit="+unit,"--wait","--collect","--pipe","--quiet","--service-type=exec",
  "--property=User=conflux-migrate","--property=Group=conflux-migrate","--property=NoNewPrivileges=yes",
  "--property=ProtectSystem=strict","--property=ProtectHome=yes","--property=PrivateTmp=yes",
+ "--property=TemporaryFileSystem=/run:ro",
  "--property=RestrictAddressFamilies=AF_UNIX","--property=CapabilityBoundingSet=",
  "--property=UMask=0077","--property=RuntimeMaxSec=900","--property=TimeoutStopSec=5",
  "--property=ReadWritePaths="+workspace,"--property=WorkingDirectory="+workspace,
- "--property=InaccessiblePaths=/var/lib/conflux /var/lib/conflux-updater /etc/conflux /run",
+ "--property=InaccessiblePaths=/var/lib/conflux /var/lib/conflux-updater /etc/conflux",
  "--",binary}
- options=append(options,args...)
+ return append(options,args...)
+}
+
+func migrationCommandError(action,unit string,e error)error{
+ var exit *exec.ExitError
+ if errors.As(e,&exit)&&exit.ExitCode()==226{
+  return fmt.Errorf("candidate migrator %s failed: %w (systemd NAMESPACE; inspect journalctl -u %s.service)",action,e,unit)
+ }
+ return fmt.Errorf("candidate migrator %s failed: %w (inspect journalctl -u %s.service)",action,e,unit)
+}
+
+// A failure is never treated as permission to run without the sandbox.
+// Candidate stderr is deliberately not logged: it could contain staged data.
+func runMigrationCommand(ctx context.Context,binary,workspace,action string,source int)([]byte,error){
+ unit:=fmt.Sprintf("conflux-migration-%d",time.Now().UnixNano())
  call,cancel:=context.WithTimeout(ctx,15*time.Minute);defer cancel()
- cmd:=exec.CommandContext(call,"/usr/bin/systemd-run",options...)
+ cmd:=exec.CommandContext(call,"/usr/bin/systemd-run",migrationUnitOptions(unit,binary,workspace,action,source)...)
  var output limitedOutput;cmd.Stdout=&output;cmd.Stderr=io.Discard
  if e:=cmd.Run();e!=nil{
   stop,done:=context.WithTimeout(context.Background(),15*time.Second);defer done()
   _,_=systemctl(stop,"stop",unit+".service")
-  return r,fmt.Errorf("candidate migrator %s failed: %w",action,e)
+  return nil,migrationCommandError(action,unit,e)
  }
- d:=json.NewDecoder(bytes.NewReader(output.b.Bytes()))
+ return output.b.Bytes(),nil
+}
+
+func runMigration(ctx context.Context,binary,workspace,action string,source int)(migrationReport,error){
+ var r migrationReport
+ raw,e:=runMigrationCommand(ctx,binary,workspace,action,source);if e!=nil{return r,e}
+ d:=json.NewDecoder(bytes.NewReader(raw))
  if d.Decode(&r)!=nil||d.Decode(new(any))!=io.EOF{return r,errors.New("invalid migration report")}
  return r,nil
+}
+
+type migrationLocation struct{ binary,base string;uid,gid int }
+
+func locateMigration(root,database string,m Manifest)(migrationLocation,error){
+ var loc migrationLocation
+ account,e:=user.Lookup("conflux-migrate");if e!=nil{return loc,errors.New("dedicated migration account missing; complete native updater transition")}
+ uid,e:=strconv.Atoi(account.Uid);if e!=nil||uid<=0{return loc,errors.New("invalid migration UID")}
+ gid,e:=strconv.Atoi(account.Gid);if e!=nil||gid<=0{return loc,errors.New("invalid migration GID")}
+ db,e:=ownedFile(database);if e!=nil{return loc,e};if uint32(uid)==db.Uid||uint32(gid)==db.Gid{return loc,errors.New("migration identity must be separate from Core")}
+ groups,e:=account.GroupIds();if e!=nil||len(groups)!=1||groups[0]!=account.Gid{return loc,errors.New("migration account has unexpected group membership")}
+ base:=filepath.Join(root,"migration-work")
+ i,e:=os.Lstat(base);if e!=nil{return loc,e}
+ st,ok:=i.Sys().(*syscall.Stat_t);if !ok||st.Uid!=0||!i.IsDir()||i.Mode().Perm()!=0711{return loc,errors.New("untrusted migration workspace parent")}
+ if e=checkSpace(database,base);e!=nil{return loc,e}
+ binary:=filepath.Join(root,"releases",m.Version,"conflux-migrator")
+ bi,e:=os.Lstat(binary);if e!=nil{return loc,e};bst,e:=ownedFile(binary);if e!=nil||bst.Uid!=0||bi.Mode().Perm()!=0755{return loc,errors.New("untrusted migrator executable")}
+ return migrationLocation{binary:binary,base:base,uid:uid,gid:gid},nil
+}
+
+func checkMigrationCapabilities(raw []byte,m Manifest)error{
+ var c struct{
+  Protocol int `json:"migration_protocol"`
+  Target int `json:"target_schema"`
+  Minimum int `json:"minimum_source_schema"`
+  Actions []string `json:"actions"`
+ }
+ d:=json.NewDecoder(bytes.NewReader(raw))
+ if d.Decode(&c)!=nil||d.Decode(new(any))!=io.EOF||c.Protocol!=m.MigrationProtocol||c.Target!=m.Schema||c.Minimum<1||c.Minimum>m.MinimumSourceSchema{return errors.New("migrator capabilities do not match signed release")}
+ actions:=map[string]bool{};for _,a:=range c.Actions{actions[a]=true}
+ for _,a:=range []string{"plan","migrate","validate"}{if !actions[a]{return errors.New("migrator required action missing")}}
+ return nil
+}
+
+// Probe the signed candidate in an empty private workspace before stopping
+// Core or writing an activation journal. No database or Vault copy is exposed.
+func preflightMigration(ctx context.Context,root,database string,m Manifest)error{
+ loc,e:=locateMigration(root,database,m);if e!=nil{return e}
+ workspace,e:=os.MkdirTemp(loc.base,"preflight-");if e!=nil{return e}
+ defer os.RemoveAll(workspace)
+ if e=os.Chown(workspace,loc.uid,loc.gid);e!=nil{return e}
+ call,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()
+ raw,e:=runMigrationCommand(call,loc.binary,workspace,"capabilities",0);if e!=nil{return e}
+ return checkMigrationCapabilities(raw,m)
 }
 
 func checkMigrationReport(r migrationReport,action string,source,target int)error{
@@ -112,17 +177,9 @@ func checkMigrationReport(r migrationReport,action string,source,target int)erro
 
 func prepareMigration(ctx context.Context,root,database,backup string,m Manifest,source int)(string,func(),error){
  noop:=func(){}
- account,e:=user.Lookup("conflux-migrate");if e!=nil{return "",noop,errors.New("dedicated migration account missing; complete native updater transition")}
- uid,e:=strconv.Atoi(account.Uid);if e!=nil||uid<=0{return "",noop,errors.New("invalid migration UID")}
- gid,e:=strconv.Atoi(account.Gid);if e!=nil||gid<=0{return "",noop,errors.New("invalid migration GID")}
- db,e:=ownedFile(database);if e!=nil{return "",noop,e};if uint32(uid)==db.Uid||uint32(gid)==db.Gid{return "",noop,errors.New("migration identity must be separate from Core")}
- groups,e:=account.GroupIds();if e!=nil||len(groups)!=1||groups[0]!=account.Gid{return "",noop,errors.New("migration account has unexpected group membership")}
- base:=filepath.Join(root,"migration-work")
- i,e:=os.Lstat(base);if e!=nil{return "",noop,e}
- st,ok:=i.Sys().(*syscall.Stat_t);if !ok||st.Uid!=0||!i.IsDir()||i.Mode().Perm()!=0711{return "",noop,errors.New("untrusted migration workspace parent")}
- if e=checkSpace(database,base);e!=nil{return "",noop,e}
- binary:=filepath.Join(root,"releases",m.Version,"conflux-migrator")
- bi,e:=os.Lstat(binary);if e!=nil{return "",noop,e};bst,e:=ownedFile(binary);if e!=nil||bst.Uid!=0||bi.Mode().Perm()!=0755{return "",noop,errors.New("untrusted migrator executable")}
+ loc,e:=locateMigration(root,database,m);if e!=nil{return "",noop,e}
+ uid,gid:=loc.uid,loc.gid
+ binary,base:=loc.binary,loc.base
  workspace,e:=os.MkdirTemp(base,"stage-");if e!=nil{return "",noop,e}
  cleanup:=func(){_ = os.RemoveAll(workspace)}
  fail:=func(e error)(string,func(),error){cleanup();return "",noop,e}

@@ -36,7 +36,7 @@ component_catalog() {
     local stage
     stage=$(mktemp -d "$work/component-payload.XXXXXXXX")
     cp "$core" "$stage/conflux"
-    cp "$work/conflux-migrator" "$stage/"
+    cp "${5:-$work/conflux-migrator}" "$stage/conflux-migrator"
     tar -C "$stage" -czf "$d/$payload" conflux conflux-migrator
     rm -rf -- "$stage"
   fi
@@ -56,6 +56,11 @@ component_catalog v0.5.0 v0.5.0 missing "$work/component-updater-bad"
 component_catalog v0.6.0 v0.5.0 "$work/component-core-6" "$work/component-updater-5"
 component_catalog v0.7.0 v0.5.0 "$work/component-core-7" "$work/component-updater-5"
 component_catalog v0.8.0 v0.6.0 missing "$work/component-updater-6"
+# Signed archive with a failing capabilities command; neither the running
+# Core nor its database should be stopped or touched by preflight rejection.
+printf '#!/bin/sh\nexit 42\n' > "$work/component-migrator-bad"
+chmod 755 "$work/component-migrator-bad"
+component_catalog v0.9.0 v0.6.0 "$work/component-core-7" "$work/component-updater-6" "$work/component-migrator-bad"
 printf '%s\n' v0.4.0 > "$catalogs/latest"
 
 # Exercise the unchanged GitHub HTTPS client with a disposable CA and
@@ -212,6 +217,15 @@ health v0.7.0
 test "$(sudo systemctl show -p MainPID --value conflux)" = "$before_core"
 sudo test ! -e /opt/conflux/releases/v0.8.0
 grep -F "v0.8.0 conflux-v0.8.0-linux-$arch.tar.gz" "$work/component-downloads.log"
+# The actual candidate capabilities command fails in the same sandbox
+# before activation intent is written or Core is stopped.
+component_login
+before_core=$(sudo systemctl show -p MainPID --value conflux)
+component_check v0.9.0 yes no
+component_install failed
+health v0.7.0
+test "$(sudo systemctl show -p MainPID --value conflux)" = "$before_core"
+sudo test ! -e /var/lib/conflux-updater/transaction.json
 sudo cmp "$supervisor" "$work/supervisor-local-next"
 sudo cmp "$updater" "$work/component-updater-6"
 test "$(sudo cat /opt/conflux/updater/.local-supervisor-version)" = v0.3.0

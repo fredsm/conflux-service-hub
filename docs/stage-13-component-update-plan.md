@@ -60,3 +60,12 @@ The acceptance sequence checks updater-only (unchanged Core PID), wrong plan app
 5. If failure occurs, inspect updater control, replacement and Core transaction journals before a new check. Never reset the database or force a reverse migration to recover an update. Keep a verified pre-upgrade backup and local recovery bundle available.
 
 13AC implementation is complete at this checkpoint; CI and target-LXC acceptance are distinct gates. Schema 26, the release artifact structure and the installer modes are unchanged.
+
+
+## 13AD: Debian LXC migrator sandbox correction
+
+Target-host v0.0.7 and v0.0.8 upgrades failed before the migrator executed with systemd 226/NAMESPACE. The local installer successfully restored v0.0.7 and schema 26. Isolated LXC probes identified the full `InaccessiblePaths=/run` mask as the cause; the dedicated UID, system protection, private temporary directory and live data masks succeeded. A read-only temporary filesystem at /run succeeded with the real migrator's capabilities action and original AF_UNIX restriction. The host's transient-property parser rejects RestrictAddressFamilies=none, so this checkpoint does not introduce that change.
+
+Preflight and actual migration actions now share the same sandbox options, using `TemporaryFileSystem=/run:ro` and retaining all other existing controls. The updater checks the signed candidate's capabilities, protocol, advertised target and supported actions in an empty private workspace before Core stop or activation intent. Failures are closed, include a transient unit journal reference and identify NAMESPACE status without logging candidate data or falling back to unconfined execution. The original staged-copy verification and rollback remain unchanged.
+
+Unit and native regression fixtures cover the corrected sandbox options, capabilities validation, and a signed candidate whose preflight fails without changing Core PID or writing a transaction. Both CI workflows and v0.0.7-to-v0.0.9 signed all-component upgrade on the actual LXC remain required. Schema 26 is unchanged.
