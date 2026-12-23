@@ -32,8 +32,19 @@ root_file(){
   [[ -f "$1" && ! -L "$1" && $(stat -c %u:%h "$1") == 0:1 ]] || die "Untrusted file: $1"
   (( (8#$(stat -c %a "$1") & 022) == 0 )) || die "Writable privileged file: $1"
 }
+write_private_line(){
+  local dest=$1 value=$2 tmp
+  # mktemp requests mode 0600 even on a filesystem with a default ACL.
+  tmp=$(mktemp "$(dirname "$dest")/.private-line.XXXXXXXX") || return 1
+  chmod 0600 "$tmp" || return 1
+  printf '%s\n' "$value" > "$tmp" || return 1
+  sync -f "$tmp" || return 1
+  mv -T -- "$tmp" "$dest" || return 1
+  sync -f "$(dirname "$dest")"
+}
 set_phase(){
   printf '%s\n' "$1" > "$journal/.phase" || return 1
+  chmod 0600 "$journal/.phase" || return 1
   sync -f "$journal/.phase" || return 1
   mv -T "$journal/.phase" "$journal/phase" || return 1
   sync -f "$journal"
@@ -106,12 +117,12 @@ lock_install(){
   root_dir /opt
   root_dir /var/lib
   private_dir "$state"
-  if exists "$state/install.lock"; then root_file "$state/install.lock"; fi
+  if exists "$state/install.lock"; then root_file "$state/install.lock"; else install -o root -g root -m 0600 /dev/null "$state/install.lock"; fi
   exec 9>>"$state/install.lock"
   flock -n 9 || die "Another installer is running"
   if ! exists "$root"; then install -d -o root -g root -m 0755 "$root"; fi
   root_dir "$root"
-  if exists "$root/.update.lock"; then root_file "$root/.update.lock"; fi
+  if exists "$root/.update.lock"; then root_file "$root/.update.lock"; else install -o root -g root -m 0600 /dev/null "$root/.update.lock"; fi
   exec 8>"$root/.update.lock"
   flock -n 8 || die "An updater transaction is running"
 }
@@ -131,6 +142,7 @@ restore_before_start(){
   # a restored original back out of the way.
   if [[ $phase != restoring-prestart ]]; then
     printf '%s\n' "$phase" > "$journal/rollback-scope" || return 1
+    chmod 0600 "$journal/rollback-scope" || return 1
     sync -f "$journal/rollback-scope" || return 1
     set_phase restoring-prestart || return 1
   fi
@@ -417,18 +429,22 @@ run_upgrade(){
   printf '%s\n' "$old_release" > "$journal/core-source"
   printf '%s\n' "$updater_version" > "$journal/updater-version"
   printf '%s\n' "$supervisor_version" > "$journal/supervisor-version"
+  chmod 0600 "$journal/originals" "$journal/active" "$journal/selection" "$journal/core-source" "$journal/updater-version" "$journal/supervisor-version"
   cp -a "$work/manifest.json" "$work/manifest.sig" "$work/verified-updater" "$journal/"
+  chmod 0600 "$journal/manifest.json" "$journal/manifest.sig"
+  chmod 0700 "$journal/verified-updater"
   while IFS= read -r name; do
     [[ -n $name ]] || continue
     if exists "$root/updater/$name"; then
       cp -a -- "$root/updater/$name" "$journal/backup/$name"
-      (cd "$journal/backup" && sha256sum -- "$name" > "$name.sha256")
+      (cd "$journal/backup" && sha256sum -- "$name" > "$name.sha256" && chmod 0600 "$name.sha256")
       echo "$name" >> "$journal/originals"
     fi
   done < <(selected_files "$component")
   sync -f "$journal"
   set_phase upgrade-prepared
   printf '%s\n' "$id" > "$state/.pending"
+  chmod 0600 "$state/.pending"
   sync -f "$state/.pending"
   mv -T "$state/.pending" "$state/pending"
   sync -f "$state"
@@ -438,12 +454,12 @@ run_upgrade(){
   set_phase upgrade-components
   if [[ $component == updater || $component == all ]]; then
     atomic_component "$package/conflux-updater" conflux-updater
-    printf '%s\n' "$updater_version" > "$work/.local-updater-version"
+    write_private_line "$work/.local-updater-version" "$updater_version"
     atomic_component "$work/.local-updater-version" .local-updater-version
   fi
   if [[ $component == supervisor || $component == all ]]; then
     atomic_component "$package/conflux-updater-supervisor" conflux-updater-supervisor
-    printf '%s\n' "$supervisor_version" > "$work/.local-supervisor-version"
+    write_private_line "$work/.local-supervisor-version" "$supervisor_version"
     atomic_component "$work/.local-supervisor-version" .local-supervisor-version
   fi
   if [[ $component != core ]]; then
@@ -553,6 +569,7 @@ if [[ ${1:-} == --bundle ]]; then
   for p in "$bundle/manifest.json" "$bundle/manifest.sig"; do root_file "$p"; done
   [[ $(stat -c %s "$bundle/manifest.json") -le 1048576 && $(stat -c %s "$bundle/manifest.sig") == 64 ]] || die "Invalid signed manifest size"
   cp "$bundle/manifest.json" "$bundle/manifest.sig" "$work/"
+  chmod 0600 "$work/manifest.json" "$work/manifest.sig"
   openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in "$work/manifest.json" -sigfile "$work/manifest.sig"
   python3 -I - "$bundle" "$work" <<'PY'
 import hashlib, json, pathlib, platform, re, stat, sys
@@ -742,9 +759,11 @@ PY
     fi
   done
   printf '%s\n' "$mode $db_choice $config_choice $release" > "$journal/selection"
+  chmod 0600 "$journal/active" "$journal/originals" "$journal/selection"
   sync -f "$journal"
   set_phase prepared
   printf '%s\n' "$id" > "$state/.pending"
+  chmod 0600 "$state/.pending"
   sync -f "$state/.pending"
   mv -T "$state/.pending" "$state/pending"
   sync -f "$state"
@@ -807,7 +826,7 @@ fi
 if [[ $manager == 0 ]]; then
 root_dir /var/lib
 private_dir "$state"
-if exists "$state/install.lock"; then root_file "$state/install.lock"; fi
+if exists "$state/install.lock"; then root_file "$state/install.lock"; else install -o root -g root -m 0600 /dev/null "$state/install.lock"; fi
 exec 9>>"$state/install.lock"
 flock -n 9
 [[ ! -e /opt/conflux/current && ! -L /opt/conflux/current && ! -e /etc/systemd/system/conflux.service ]] || { echo "Existing installation; use future updater, not this installer" >&2; exit 1; }
@@ -898,8 +917,10 @@ if [[ -n $supervisor ]]; then
   chmod 0644 /etc/systemd/system/conflux-updater-control.service.d/replacement-guard.conf
 fi
 if [[ $manager == 1 ]]; then
-  printf '%s\n' "$updater_version" > "$root/updater/.local-updater-version"
-  printf '%s\n' "$supervisor_version" > "$root/updater/.local-supervisor-version"
+  # A default directory ACL may override umask during file creation.
+  # Publish private version records atomically in the trusted component dir.
+  write_private_line "$root/updater/.local-updater-version" "$updater_version"
+  write_private_line "$root/updater/.local-supervisor-version" "$supervisor_version"
 fi
 ln -s "releases/$release" /opt/conflux/current
 systemctl daemon-reload

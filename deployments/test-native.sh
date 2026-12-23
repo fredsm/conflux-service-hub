@@ -670,6 +670,10 @@ for j in committed:
 PY
   sudo rm -rf -- "$signed"
 
+  # Version records must be private even under an inherited directory ACL.
+  test "$(sudo stat -c '%u:%a' /opt/conflux/updater/.local-updater-version)" = 0:600
+  test "$(sudo stat -c '%u:%a' /opt/conflux/updater/.local-supervisor-version)" = 0:600
+
   # 13AB.4: build one full signed catalog with independently versioned
   # maintenance components, then exercise repairs without invoking incumbents.
   go build -trimpath -ldflags '-X main.version=v0.3.0' -o "$work/core-local-next" ./cmd/conflux
@@ -718,6 +722,7 @@ PY
   test "$(sudo systemctl show -p MainPID --value conflux)" = "$unchanged_core"
   sudo bash deployments/install.sh --bundle "$signed" --mode upgrade --component supervisor --confirm-repair
   sudo cmp "$supervisor" "$work/supervisor-local-next"
+  test "$(sudo stat -c '%u:%a' /opt/conflux/updater/.local-supervisor-version)" = 0:600
   sudo "$updater" -updater-health
   test "$(sudo systemctl show -p MainPID --value conflux)" = "$unchanged_core"
   health v0.2.0
@@ -727,6 +732,7 @@ PY
   sudo install -o root -g root -m 0755 "$work/broken-component" "$updater"
   sudo bash deployments/install.sh --bundle "$signed" --mode upgrade --component updater
   sudo cmp "$updater" "$work/updater-local-next"
+  test "$(sudo stat -c '%u:%a' /opt/conflux/updater/.local-updater-version)" = 0:600
   sudo "$updater" -updater-health
   test "$(sudo systemctl show -p MainPID --value conflux)" = "$unchanged_core"
   test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" = "$preserved_key"
