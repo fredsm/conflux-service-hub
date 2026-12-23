@@ -26,6 +26,17 @@ jobs:
           go-version: '1.26.12'
           cache: false
       - run: go mod tidy && go mod verify
+      # GitHub-hosted images may make /opt writable or runner-owned for
+      # tool caches. The lifecycle fixture models a production root-owned
+      # installation parent. Only change the directory itself on this
+      # disposable current-baseline runner, never its children.
+      - name: Prepare trusted native installation parent
+        if: matrix.baseline == 'current'
+        run: |
+          sudo stat -c '%U:%G %a %n' /opt
+          sudo chown root:root /opt
+          sudo chmod go-w /opt
+          sudo stat -c '%U:%G %a %n' /opt
       - name: Native installation, offline upgrade and rollback
         run: |
           if [[ "${{ matrix.baseline }}" == current ]]; then

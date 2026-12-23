@@ -593,13 +593,17 @@ PY
   before_pid=$(sudo systemctl show -p MainPID --value conflux)
   # Tampered raw binary must fail before stopping or executing anything.
   sudo sh -c 'printf x >> "$1"' sh "$signed/$raw"
-  if sudo bash deployments/install.sh --bundle "$signed" --mode reinstall --database keep --configuration keep --confirm-reset; then
+  if sudo bash deployments/install.sh --bundle "$signed" --mode reinstall --database keep --configuration keep --confirm-reset >"$work/lifecycle-tampered.log" 2>&1; then
     echo "Tampered installer bundle unexpectedly accepted"; exit 1
   fi
+  cat "$work/lifecycle-tampered.log"
+  grep -q "Unsupported or invalid signed installation bundle" "$work/lifecycle-tampered.log"
   test "$(sudo systemctl show -p MainPID --value conflux)" = "$before_pid"
   sudo install -o root -g root -m 0600 "$dir/$raw" "$signed/$raw"
   # Existing installs require explicit archive/reset confirmation.
-  if sudo bash deployments/install.sh --bundle "$signed" --mode fresh; then exit 1; fi
+  if sudo bash deployments/install.sh --bundle "$signed" --mode fresh >"$work/lifecycle-confirm.log" 2>&1; then exit 1; fi
+  cat "$work/lifecycle-confirm.log"
+  grep -q "Existing installation requires --confirm-reset" "$work/lifecycle-confirm.log"
   test "$(sudo systemctl show -p MainPID --value conflux)" = "$before_pid"
   # Signed fixture whose migration capability matches, but fails before
   # first candidate start. The installer must restore the previous state.
@@ -625,9 +629,12 @@ p.write_text(json.dumps(m))
 PY
   openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$dir/manifest.json" -out "$dir/manifest.sig"
   sudo install -o root -g root -m 0600 "$dir/manifest.json" "$dir/manifest.sig" "$good_archive" "$signed/"
-  if sudo bash deployments/install.sh --bundle "$signed" --mode reinstall --database keep --configuration keep --confirm-reset; then
+  if sudo bash deployments/install.sh --bundle "$signed" --mode reinstall --database keep --configuration keep --confirm-reset >"$work/lifecycle-rollback.log" 2>&1; then
     echo "Broken migrator unexpectedly accepted"; exit 1
   fi
+  cat "$work/lifecycle-rollback.log"
+  grep -q "Installation failed before candidate start; previous installation restored." "$work/lifecycle-rollback.log"
+  sudo python3 -c 'import pathlib; root=pathlib.Path("/var/lib/conflux-install"); phases=[p.read_text().strip() for p in root.glob("install-*/phase")]; assert phases==["rolled-back"],phases'
   health v0.2.0
   sudo test ! -e /var/lib/conflux-install/pending
   test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" = "$key_hash"

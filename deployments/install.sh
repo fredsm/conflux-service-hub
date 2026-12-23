@@ -102,6 +102,9 @@ if exists(p):
 PY
 }
 lock_install(){
+  # Check privileged parents before creating lock/state paths beneath them.
+  root_dir /opt
+  root_dir /var/lib
   exec 9>/run/lock/conflux-install.lock
   flock -n 9 || die "Another installer is running"
   private_dir "$state"
@@ -216,6 +219,7 @@ if [[ ${1:-} == --bundle ]]; then
   [[ $bundle == "$(realpath -e "$bundle")" ]] || die "Use a canonical absolute bundle directory"
   [[ -d "$bundle" && ! -L "$bundle" && $(stat -c '%u:%a' "$bundle") == 0:700 ]] || die "Bundle must be a root-private 0700 directory"
   key=/etc/conflux/release-public.pem
+  root_dir /etc
   root_dir /etc/conflux
   root_file "$key"
   [[ $(stat -c %s "$key") -le 4096 ]] || die "Invalid pinned release key"
