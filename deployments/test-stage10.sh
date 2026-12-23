@@ -12,9 +12,10 @@ openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest.json
 for arch in amd64 arm64; do
   python3 deployments/install-software-tools.py --bundle "$work" --public-key "$work/public.pem" --verify-only --arch "$arch"
   python3 deployments/install-remote-agent.py --bundle "$work" --public-key "$work/public.pem" --verify-only --arch "$arch"
-  # Legacy Core extractor has a closed archive member set. Do not add companion files.
+  # Core archive has a closed member set; the one-shot migrator is now an
+  # explicitly supported signed member. Companion packages remain separate.
   tar -tzf "$work/conflux-$version-linux-$arch.tar.gz" | sort > "$work/core-members"
-  printf '%s\n' conflux conflux-updater deployments/ deployments/conflux.env deployments/install.sh deployments/systemd/ deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service | sort | diff - "$work/core-members"
+  printf '%s\n' conflux conflux-updater conflux-migrator deployments/ deployments/conflux.env deployments/install.sh deployments/systemd/ deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service | sort | diff - "$work/core-members"
 done
 cp "$work/conflux-software-tools-$version-linux-amd64.tar.gz" "$work/original.tar.gz"
 printf x >> "$work/conflux-software-tools-$version-linux-amd64.tar.gz"

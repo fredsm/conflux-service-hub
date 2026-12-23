@@ -51,11 +51,15 @@ PY
 }
 bundle v0.1.0 "$work/conflux" "$source_schema"
 sudo "$work/conflux-updater" -key "$work/public.pem" -offline "$work/v0.1.0" -prepare-install "$work/verified"
-if [[ -x "$work/verified/conflux-migrator" ]]; then
+if [[ "${CONFLUX_TEST_NEW_INSTALL:-0}" == 1 ]]; then
+  # PrepareInstall deliberately creates a root-private (0700) directory.
+  # Check the expected migration member as root, never relax its permissions.
+  sudo test -x "$work/verified/conflux-migrator"
   sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater" "$work/verified/conflux-migrator"
   sudo test -f /etc/systemd/system/conflux.service.d/require-initialized.conf
   sudo -u conflux /opt/conflux/current/conflux-migrator -action validate -workspace /var/lib/conflux | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["target_schema"]==26 and d["integrity_ok"],d'
 else
+  sudo test ! -e "$work/verified/conflux-migrator"
   sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater"
 fi
 sudo install -m 0644 "$work/public.pem" /etc/conflux/release-public.pem
