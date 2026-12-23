@@ -37,6 +37,9 @@ func run()error{
  if os.Geteuid()!=0{return fmt.Errorf("run updater as root")}
  const root="/opt/conflux"
  const state="/var/lib/conflux-updater"
+ // A pending local install owns the host lifecycle. Read-only preparation,
+ // diagnostics and the new broker health/start path remain possible.
+ if (*self||*stage||*activate||*recoverUpdate)&&updater.LocalInstallPending(root){return fmt.Errorf("local installation pending; inspect installer journal")}
  database:=*databasePath
  if !filepath.IsAbs(database)||filepath.Clean(database)!=database{return fmt.Errorf("updater database must be a canonical absolute path")}
  ctx:=context.Background()

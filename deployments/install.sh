@@ -1,8 +1,451 @@
 #!/usr/bin/env bash
-# Initial installation only. Run as root with a trusted, locally built binary.
+# Native installation. Run this script only from independently trusted/verified media.
 set -euo pipefail
 umask 077
 [[ $EUID == 0 ]] || { echo "Run as root" >&2; exit 1; }
+# Signed lifecycle manager. Keep the archive member set unchanged so v0.0.6
+# can still verify and stage releases. The positional local-build path below
+# remains initial-install-only.
+manager=0
+state=/var/lib/conflux-install
+root=/opt/conflux
+units=(conflux.service conflux-updater-control.service conflux-updater-replace.service)
+paths=("$root/releases" "$root/current" "$root/updater" "$root/migration-work"
+       /var/lib/conflux /var/lib/conflux-updater /etc/conflux
+       /etc/systemd/system/conflux.service
+       /etc/systemd/system/conflux-updater-control.service
+       /etc/systemd/system/conflux-updater-replace.service
+       /etc/systemd/system/conflux.service.d/require-initialized.conf
+       /etc/systemd/system/conflux.service.d/activation-guard.conf
+       /etc/systemd/system/conflux-updater-control.service.d/replacement-guard.conf)
+die(){ echo "Installation: $*" >&2; exit 1; }
+exists(){ [[ -e "$1" || -L "$1" ]]; }
+private_dir(){
+  if ! exists "$1"; then install -d -o root -g root -m 0700 "$1"; fi
+  [[ -d "$1" && ! -L "$1" && $(stat -c '%u:%a' "$1") == 0:700 ]] || die "Untrusted private directory: $1"
+}
+root_dir(){
+  [[ -d "$1" && ! -L "$1" && $(stat -c %u "$1") == 0 ]] || die "Untrusted directory: $1"
+  (( (8#$(stat -c %a "$1") & 022) == 0 )) || die "Writable privileged directory: $1"
+}
+root_file(){
+  [[ -f "$1" && ! -L "$1" && $(stat -c %u:%h "$1") == 0:1 ]] || die "Untrusted file: $1"
+  (( (8#$(stat -c %a "$1") & 022) == 0 )) || die "Writable privileged file: $1"
+}
+set_phase(){
+  printf '%s\n' "$1" > "$journal/.phase" || return 1
+  sync -f "$journal/.phase" || return 1
+  mv -T "$journal/.phase" "$journal/phase" || return 1
+  sync -f "$journal"
+}
+archive_slot(){
+  local p=$1 area
+  case "$p" in /opt/*) area=/opt;; /var/lib/*) area=/var/lib;; /etc/*) area=/etc;; *) return 1;; esac
+  printf '%s/.conflux-install-archives/%s/%s\n' "$area" "$id" "${p//\//_}"
+}
+durable_move(){
+  local src=$1 dest=$2
+  [[ $(stat -c %d "$(dirname "$src")") == "$(stat -c %d "$(dirname "$dest")")" ]] || return 1
+  ! exists "$dest" || return 1
+  mv -T -- "$src" "$dest" || return 1
+  sync -f "$(dirname "$src")" || return 1
+  sync -f "$(dirname "$dest")"
+}
+unit_loaded(){ [[ $(systemctl show -p LoadState --value "$1") != not-found ]]; }
+stop_units(){
+  local u
+  for u in "${units[2]}" "${units[1]}" "${units[0]}"; do
+    if unit_loaded "$u"; then
+      systemctl stop "$u" || return 1
+      [[ $(systemctl show -p MainPID --value "$u") == 0 ]] || return 1
+      if systemctl is-active --quiet "$u"; then return 1; fi
+    fi
+  done
+}
+fence(){
+  local u d g
+  touch "$state/activation-block" || return 1
+  sync -f "$state" || return 1
+  for u in "${units[@]}"; do
+    d="/etc/systemd/system/$u.d"
+    if exists "$d"; then root_dir "$d"; else install -d -o root -g root -m 0755 "$d" || return 1; fi
+    g="$d/99-conflux-install-guard.conf"
+    if exists "$g"; then root_file "$g"; fi
+    printf '%s\n' '[Service]' 'ExecCondition=+/usr/bin/test ! -e /var/lib/conflux-install/activation-block' > "$g" || return 1
+    chmod 0644 "$g" || return 1
+    sync -f "$d" || return 1
+  done
+  systemctl daemon-reload
+}
+unfence(){ rm -f -- "$state/activation-block" && sync -f "$state"; }
+check_journals(){
+  python3 -I - /var/lib/conflux-updater <<'PY'
+import json, pathlib, sys
+s=pathlib.Path(sys.argv[1])
+def require(condition):
+    if not condition: raise SystemExit("Unresolved updater journal; recover locally before installation")
+def load(p):
+    require(p.is_file() and not p.is_symlink() and p.stat().st_size<=1048576)
+    return json.loads(p.read_text())
+def exists(p): return p.exists() or p.is_symlink()
+require(not exists(s/"activation-block"))
+p=s/"transaction.json"
+if exists(p): require(load(p).get("phase") in ("committed","rolled-back"))
+p=s/"updater-replacement"
+if exists(p):
+    require(p.is_dir() and not p.is_symlink())
+    require(load(p/"journal.json").get("phase") in ("committed","rolled-back","failed"))
+p=s/"control.json"
+if exists(p):
+    job=load(p).get("job",{})
+    require(not job.get("started") or job.get("finished"))
+PY
+}
+lock_install(){
+  exec 9>/run/lock/conflux-install.lock
+  flock -n 9 || die "Another installer is running"
+  private_dir "$state"
+  if ! exists "$root"; then install -d -o root -g root -m 0755 "$root"; fi
+  root_dir "$root"
+  if exists "$root/.update.lock"; then root_file "$root/.update.lock"; fi
+  exec 8>"$root/.update.lock"
+  flock -n 8 || die "An updater transaction is running"
+}
+# This recovery never overwrites a candidate that may have accepted writes.
+# It is also usable after a reboot before the first candidate start.
+restore_before_start(){
+  local phase p a failed u
+  phase=$(cat "$journal/phase") || return 1
+  case "$phase" in
+    committed|rolled-back) [[ ! -e "$state/activation-block" ]] && rm -f -- "$state/pending" && sync -f "$state"; return $?;;
+    prepared|archiving|installing|restoring-prestart) ;;
+    *) return 1;;
+  esac
+  fence || return 1
+  stop_units || return 1
+  # Store the original rollback scope durably; retrying recovery cannot move
+  # a restored original back out of the way.
+  if [[ $phase != restoring-prestart ]]; then
+    printf '%s\n' "$phase" > "$journal/rollback-scope" || return 1
+    sync -f "$journal/rollback-scope" || return 1
+    set_phase restoring-prestart || return 1
+  fi
+  phase=$(cat "$journal/rollback-scope") || return 1
+  [[ $phase == prepared || $phase == archiving || $phase == installing ]] || return 1
+  for p in "${paths[@]}"; do
+    a=$(archive_slot "$p") || return 1
+    failed="$a.failed"
+    # Only the installing phase may have created new top-level paths.
+    # If original exists in archive, move any candidate aside before restore.
+    if exists "$a"; then
+      if exists "$p"; then durable_move "$p" "$failed" || return 1; fi
+      durable_move "$a" "$p" || return 1
+    elif [[ $phase == installing ]]; then
+      if grep -Fxq -- "$p" "$journal/originals"; then
+        exists "$p" || return 1
+      elif exists "$p"; then
+        durable_move "$p" "$failed" || return 1
+      fi
+    fi
+  done
+  systemctl daemon-reload || return 1
+  # Do not restart an originally stopped service. Preserve enabled state:
+  # enabling is only performed after candidate readiness has passed.
+  unfence || return 1
+  for u in "${units[0]}" "${units[1]}"; do
+    if grep -Fxq "$u" "$journal/active"; then
+      systemctl reset-failed "$u" || true
+      systemctl start "$u" || return 1
+      systemctl is-active --quiet "$u" || return 1
+    fi
+  done
+  set_phase rolled-back || return 1
+  rm -f -- "$state/pending" || return 1
+  sync -f "$state"
+}
+manager_exit(){
+  local rc=$?
+  trap - EXIT INT TERM
+  if [[ $rc != 0 && -n ${journal:-} && -f "$journal/phase" && -f "$state/pending" ]]; then
+    if restore_before_start; then
+      echo "Installation failed before candidate start; previous installation restored." >&2
+    else
+      # A candidate may have opened the database. Never discard its writes.
+      fence || true
+      stop_units || true
+      echo "Installation interrupted; services fenced. Preserve candidate and archives. Inspect $journal/phase and $journal." >&2
+    fi
+  fi
+  if [[ -n ${work:-} && -d "$work" ]]; then rm -rf -- "$work"; fi
+  exit "$rc"
+}
+if [[ ${1:-} == --recover-install ]]; then
+  [[ $# == 1 ]] || die "Usage: install.sh --recover-install"
+  lock_install
+  root_file "$state/pending"
+  id=$(cat "$state/pending")
+  [[ $id =~ ^install-[A-Za-z0-9]{12}$ ]] || die "Invalid pending installation ID"
+  journal="$state/$id"
+  [[ -d "$journal" ]] || die "Missing pending journal"
+  private_dir "$journal"
+  for area in /opt /var/lib /etc; do private_dir "$area/.conflux-install-archives"; private_dir "$area/.conflux-install-archives/$id"; done
+  if ! restore_before_start; then
+    fence || true; stop_units || true
+    die "Automatic recovery is not safe. Inspect $journal; do not overwrite candidate database or archives."
+  fi
+  echo "Previous installation restored."
+  exit 0
+fi
+
+if [[ ${1:-} == --bundle ]]; then
+  manager=1
+  [[ $# -ge 2 ]] || die "Missing signed bundle"
+  bundle=$2
+  shift 2
+  mode= db_choice= config_choice= confirmed=0
+  while (($#)); do
+    case "$1" in
+      --mode) [[ $# -ge 2 ]] || die "Missing mode"; mode=$2; shift 2;;
+      --database) [[ $# -ge 2 ]] || die "Missing database choice"; db_choice=$2; shift 2;;
+      --configuration) [[ $# -ge 2 ]] || die "Missing configuration choice"; config_choice=$2; shift 2;;
+      --confirm-reset) confirmed=1; shift;;
+      *) die "Unsupported argument: $1";;
+    esac
+  done
+  [[ $(uname -s) == Linux && -d /run/systemd/system ]] || die "Linux with systemd required"
+  [[ $bundle == "$(realpath -e "$bundle")" ]] || die "Use a canonical absolute bundle directory"
+  [[ -d "$bundle" && ! -L "$bundle" && $(stat -c '%u:%a' "$bundle") == 0:700 ]] || die "Bundle must be a root-private 0700 directory"
+  key=/etc/conflux/release-public.pem
+  root_dir /etc/conflux
+  root_file "$key"
+  [[ $(stat -c %s "$key") -le 4096 ]] || die "Invalid pinned release key"
+  # Verify the bootstrap raw updater before executing ANY candidate code.
+  # Stage into root-private memory/disk; do not execute paths in download dir.
+  work=$(mktemp -d /var/tmp/conflux-install.XXXXXXXX)
+  trap manager_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  for p in "$bundle/manifest.json" "$bundle/manifest.sig"; do root_file "$p"; done
+  [[ $(stat -c %s "$bundle/manifest.json") -le 1048576 && $(stat -c %s "$bundle/manifest.sig") == 64 ]] || die "Invalid signed manifest size"
+  cp "$bundle/manifest.json" "$bundle/manifest.sig" "$work/"
+  openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in "$work/manifest.json" -sigfile "$work/manifest.sig"
+  python3 -I - "$bundle" "$work" <<'PY'
+import hashlib, json, pathlib, platform, re, stat, sys
+bundle,work=map(pathlib.Path,sys.argv[1:])
+def require(ok):
+    if not ok: raise SystemExit("Unsupported or invalid signed installation bundle")
+def object_pairs(pairs):
+    d=dict(pairs); require(len(d)==len(pairs)); return d
+m=json.loads((work/"manifest.json").read_text(),object_pairs_hook=object_pairs)
+arch={"x86_64":"amd64","aarch64":"arm64"}.get(platform.machine())
+stable=lambda x: isinstance(x,str) and len(x)<=80 and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",x)
+require(arch and m["format"]==1 and m.get("channel","stable")=="stable" and stable(m["version"]))
+require(m["update_protocol"]==m["migration_protocol"]==1 and 3<=m["minimum_source_schema"]<=m["database_schema"]<=2147483647)
+u=m["updater"]; require(stable(u["version"]) and u["replacement_protocol"]==1)
+for assets,name,dest in ((u["assets"],f"conflux-updater-{u['version']}-linux-{arch}","verified-updater"),
+                         (m["assets"],f"conflux-{m['version']}-linux-{arch}.tar.gz",None)):
+    matches=[a for a in assets if a["os"]=="linux" and a["arch"]==arch]
+    require(len(matches)==1)
+    a=matches[0]; require(a["name"]==name and 0<a["size"]<=256*1024*1024 and re.fullmatch(r"[0-9a-f]{64}",a["sha256"]))
+    src=bundle/name; st=src.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_uid==0 and not st.st_mode&0o022 and st.st_size==a["size"])
+    h=hashlib.sha256()
+    with src.open("rb") as i,(work/(dest or name)).open("xb") as o:
+        while data:=i.read(1024*1024): h.update(data); o.write(data)
+    require(h.hexdigest()==a["sha256"])
+    if dest: (work/dest).chmod(0o700)
+(work/"release").write_text(m["version"])
+(work/"schema").write_text(str(m["database_schema"]))
+(work/"minimum").write_text(str(m["minimum_source_schema"]))
+(work/"updater-version").write_text(u["version"])
+PY
+  release=$(cat "$work/release")
+  target_schema=$(cat "$work/schema")
+  updater_version=$(cat "$work/updater-version")
+  "$work/verified-updater" -build-info | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not (d["version"]==sys.argv[1] and d["replacement_protocol"]==d["update_protocol"]==d["migration_protocol"]==1))' "$updater_version"
+  "$work/verified-updater" -offline "$work" -prepare-install "$work/package"
+  package="$work/package"
+  cmp "$work/verified-updater" "$package/conflux-updater"
+  for p in conflux conflux-migrator conflux-updater-supervisor; do [[ -x "$package/$p" ]] || die "Missing signed $p"; done
+  "$package/conflux" -build-info | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not (d["version"]==sys.argv[1] and d["database_schema"]==int(sys.argv[2])))' "$release" "$target_schema"
+  "$package/conflux" -h > "$work/core-help" 2>&1
+  grep -q -- "-setup-token" "$work/core-help" || die "Release predates secure setup-token support"
+  "$package/conflux-migrator" -action capabilities | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not (d["migration_protocol"]==1 and d["target_schema"]==int(sys.argv[1])))' "$target_schema"
+  # Validate the signed deployment files before any changes.
+  for u in "${units[@]}"; do [[ -f "$package/deployments/systemd/$u" ]] || die "Missing signed unit $u"; done
+
+  lock_install
+  ! exists "$state/pending" && ! exists "$state/activation-block" || die "Previous installation pending; inspect or use --recover-install"
+  # Detect and reject custom/mounted layouts; never move external data or
+  # custom units. Only standard Stage 13AA native installations are accepted.
+  python3 -I - "$package" "${paths[@]}" <<'PY'
+import pathlib, os, stat, sys, re
+package=pathlib.Path(sys.argv[1]); paths=[pathlib.Path(p) for p in sys.argv[2:]]
+def require(ok,msg):
+    if not ok: raise SystemExit(msg)
+def exists(p): return p.exists() or p.is_symlink()
+def protected(p, directory=False):
+    st=p.lstat()
+    require((stat.S_ISDIR(st.st_mode) if directory else stat.S_ISREG(st.st_mode)) and st.st_uid==0 and not st.st_mode&0o022, f"Untrusted path: {p}")
+for p in map(pathlib.Path,("/opt","/var/lib","/etc","/etc/systemd","/etc/systemd/system","/opt/conflux","/etc/conflux")): protected(p,True)
+allowed={"releases","current","updater","migration-work",".update.lock"}
+require(all(p.name in allowed for p in pathlib.Path("/opt/conflux").iterdir()),"Unsupported /opt/conflux contents; inspect manually")
+for p in paths:
+    if not exists(p): continue
+    if str(p)=="/opt/conflux/current":
+        require(p.is_symlink() and re.fullmatch(r"releases/v[0-9]+\.[0-9]+\.[0-9]+",os.readlink(p)),"Unsupported active release link")
+    elif str(p)=="/var/lib/conflux":
+        require(p.is_dir() and not p.is_symlink(),"Unsupported data directory")
+    elif str(p).startswith("/etc/systemd/"): protected(p)
+    else: protected(p,True)
+# Reject custom DB/Vault/probe paths and environment overrides without sourcing
+# the files or executing values. Non-default storage roots are left untouched.
+for name in ("common.env","conflux.env","updater.env"):
+    p=pathlib.Path("/etc/conflux")/name
+    if not exists(p): continue
+    protected(p)
+    used=set()
+    for line in p.read_text().splitlines():
+        if not line.strip() or line.lstrip().startswith(("#",";")): continue
+        require(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*",line) is not None,"Unsupported environment syntax")
+        k,v=line.split("=",1)
+        require(k not in used and not v.endswith("\\") and "\x00" not in v,"Duplicate or multiline environment assignment")
+        used.add(k)
+        if k in ("CONFLUX_DATABASE","CONFLUX_HEALTH_LISTEN"):
+            require(name=="common.env" and v=={"CONFLUX_DATABASE":"/var/lib/conflux/conflux.db","CONFLUX_HEALTH_LISTEN":"127.0.0.1:8444"}[k],"Custom database or probe requires manual maintenance")
+        if k=="CONFLUX_VAULT_KEY_DIR":
+            require(v=="/var/lib/conflux/conflux.db.vault-keys","Custom Vault key path requires manual maintenance")
+known={"require-initialized.conf":"[Service]\nExecStart=\nExecStart=/opt/conflux/current/conflux -require-initialized-db\n",
+       "activation-guard.conf":"[Service]\nExecCondition=+/usr/bin/test ! -e /var/lib/conflux-updater/activation-block\n",
+       "replacement-guard.conf":"[Service]\nExecStartPre=/opt/conflux/updater/conflux-updater-supervisor -guard-start\n",
+       "99-conflux-install-guard.conf":"[Service]\nExecCondition=+/usr/bin/test ! -e /var/lib/conflux-install/activation-block\n"}
+for unit in ("conflux.service","conflux-updater-control.service","conflux-updater-replace.service"):
+    p=pathlib.Path("/etc/systemd/system")/unit
+    if exists(p):
+        require(p.read_bytes()==(package/"deployments/systemd"/unit).read_bytes(),"Custom or unsupported unit: "+unit)
+    for base in ("/etc/systemd/system","/run/systemd/system"):
+        d=pathlib.Path(base)/(unit+".d")
+        if not exists(d): continue
+        protected(d,True)
+        for f in d.iterdir():
+            permitted={"conflux.service":{"require-initialized.conf","activation-guard.conf"},"conflux-updater-control.service":{"replacement-guard.conf"},"conflux-updater-replace.service":set()}[unit]|{"99-conflux-install-guard.conf"}
+            require(base=="/etc/systemd/system" and f.name in permitted,"Unsupported unit override: "+str(f))
+            protected(f); require(f.read_text()==known[f.name],"Modified managed override: "+str(f))
+    require(not exists(pathlib.Path("/run/systemd/system")/unit),"Runtime unit override present")
+# Refuse active mount points anywhere inside affected trees.
+for line in pathlib.Path("/proc/self/mountinfo").read_text().splitlines():
+    mp=pathlib.Path(re.sub(r"\\([0-7]{3})",lambda m:chr(int(m[1],8)),line.split()[4]))
+    require(not any(mp==p or p in mp.parents for p in paths),"Mounted installation path requires manual maintenance")
+PY
+  for u in "${units[@]}"; do
+    fragment=$(systemctl show -p FragmentPath --value "$u")
+    [[ -z $fragment || $fragment == "/etc/systemd/system/$u" ]] || die "Unsupported effective unit: $u"
+    for drop in $(systemctl show -p DropInPaths --value "$u"); do
+      [[ $drop == "/etc/systemd/system/$u.d/require-initialized.conf" || $drop == "/etc/systemd/system/$u.d/activation-guard.conf" || $drop == "/etc/systemd/system/$u.d/replacement-guard.conf" || $drop == "/etc/systemd/system/$u.d/99-conflux-install-guard.conf" ]] || die "Unsupported effective override: $drop"
+    done
+  done
+  existing=0
+  for p in "$root/current" "$root/releases" "$root/updater" /var/lib/conflux /var/lib/conflux-updater /etc/systemd/system/conflux.service /etc/conflux/common.env /etc/conflux/conflux.env; do if exists "$p"; then existing=1; fi; done
+  if [[ -z $mode ]]; then
+    [[ -t 0 ]] || die "Specify --mode fresh or reinstall in unattended installations"
+    echo "CONFLUX installation manager (existing=$existing), verified release $release"
+    echo "1) Fresh install  2) Reinstall  3) Upgrade (next checkpoint)  4) Exit"
+    read -r -p "Selection: " choice
+    case "$choice" in 1) mode=fresh;; 2) mode=reinstall;; 3) die "Use existing signed updater for Core; local component upgrades follow 13AB.4";; 4) exit 0;; *) die "Invalid selection";; esac
+    if [[ $mode == reinstall ]]; then
+      read -r -p "Database, users and Vault keys (keep/reset): " db_choice
+      read -r -p "Configuration (keep/reset): " config_choice
+    fi
+    if [[ $existing == 1 ]]; then
+      read -r -p "Archive and replace existing installation? Type CONFIRM: " answer
+      [[ $answer == CONFIRM ]] || die "Cancelled"
+      confirmed=1
+    fi
+  fi
+  case "$mode" in
+    fresh) [[ -z $db_choice && -z $config_choice ]] || die "Fresh always resets data and configuration"; db_choice=reset; config_choice=reset;;
+    reinstall) [[ $existing == 1 && -L "$root/current" && -f /etc/systemd/system/conflux.service ]] || die "Reinstall requires an existing standard installation; use fresh for partial installations"
+       [[ $db_choice == keep || $db_choice == reset ]] && [[ $config_choice == keep || $config_choice == reset ]] || die "Specify --database keep/reset and --configuration keep/reset";;
+    upgrade) die "Local selected component upgrade follows 13AB.4";;
+    *) die "Unknown installation mode";;
+  esac
+  [[ $existing == 0 || $confirmed == 1 ]] || die "Existing installation requires --confirm-reset (archives all affected state)"
+  if [[ $db_choice == keep ]]; then
+    [[ -f /var/lib/conflux/conflux.db && ! -L /var/lib/conflux/conflux.db ]] || die "Missing database"
+  fi
+  if [[ $config_choice == keep ]]; then
+    [[ -f /etc/conflux/common.env && -f /etc/conflux/conflux.env ]] || die "Missing native configuration"
+    grep -qx 'CONFLUX_DATABASE=/var/lib/conflux/conflux.db' /etc/conflux/common.env || die "Missing default database setting"
+    grep -qx 'CONFLUX_HEALTH_LISTEN=127.0.0.1:8444' /etc/conflux/common.env || die "Missing default health setting"
+  fi
+  if [[ -L "$root/current" ]]; then
+    old_release=$(basename "$(readlink "$root/current")")
+    python3 -I -c 'import sys; v=lambda s:tuple(map(int,s[1:].split("."))); sys.exit(v(sys.argv[1])<v(sys.argv[2]))' "$release" "$old_release" || die "Release downgrade is not supported"
+  fi
+  check_journals
+  # Record before stopping services. The one-shot supervisor must be idle.
+  if systemctl is-active --quiet "${units[2]}"; then die "Replacement supervisor active"; fi
+  journal=$(mktemp -d "$state/install-XXXXXXXXXXXX")
+  id=$(basename "$journal")
+  for area in /opt /var/lib /etc; do
+    private_dir "$area/.conflux-install-archives"
+    private_dir "$area/.conflux-install-archives/$id"
+  done
+  : > "$journal/active"; : > "$journal/originals"
+  for u in "${units[0]}" "${units[1]}"; do
+    status=$(systemctl show -p ActiveState --value "$u")
+    case "$status" in active) echo "$u" >> "$journal/active";; inactive|failed) ;; *) die "Service transition in progress: $u";; esac
+  done
+  for p in "${paths[@]}"; do
+    if exists "$p"; then
+      a=$(archive_slot "$p")
+      [[ $(stat -c %d "$(dirname "$p")") == "$(stat -c %d "$(dirname "$a")")" ]] || die "Archive must be on same filesystem: $p"
+      echo "$p" >> "$journal/originals"
+    fi
+  done
+  printf '%s\n' "$mode $db_choice $config_choice $release" > "$journal/selection"
+  sync -f "$journal"
+  set_phase prepared
+  printf '%s\n' "$id" > "$state/.pending"
+  sync -f "$state/.pending"
+  mv -T "$state/.pending" "$state/pending"
+  sync -f "$state"
+  fence
+  stop_units
+  check_journals
+  set_phase archiving
+  for p in "${paths[@]}"; do if exists "$p"; then durable_move "$p" "$(archive_slot "$p")"; fi; done
+  set_phase installing
+  # Keep copies, not the archived originals, so a failed candidate cannot
+  # mutate the recovery data.
+  if [[ $db_choice == keep ]]; then
+    cp -a --reflink=auto "$(archive_slot /var/lib/conflux)" /var/lib/conflux
+    for sub in cache data; do
+      if exists "/var/lib/conflux/$sub"; then
+        [[ -d "/var/lib/conflux/$sub" && ! -L "/var/lib/conflux/$sub" ]] || die "Linked application state directory"
+      fi
+    done
+  fi
+  if [[ $config_choice == keep ]]; then cp -a --reflink=auto "$(archive_slot /etc/conflux)" /etc/conflux
+  else
+    install -d -o root -g root -m 0750 /etc/conflux
+    cp -a "$(archive_slot /etc/conflux)/release-public.pem" "$key"
+  fi
+  # Preserve selected updater preferences but never stale jobs, transactions,
+  # cached candidates or unattended install authority across a reinstall.
+  if [[ $config_choice == keep && -f "$(archive_slot /var/lib/conflux-updater)/control.json" ]]; then
+    install -d -o root -g root -m 0700 /var/lib/conflux-updater
+    python3 -I - "$(archive_slot /var/lib/conflux-updater)/control.json" /var/lib/conflux-updater/control.json <<'PY'
+import json,sys
+d=json.load(open(sys.argv[1]))
+channel=d.get("channel","stable")
+if channel not in ("stable","development"): raise SystemExit("Invalid retained release channel")
+with open(sys.argv[2],"x") as f: json.dump({"channel":channel,"automatic":"disabled"},f)
+PY
+  fi
+  set -- "$package/conflux" "$release" "$package/conflux-updater" "$package/conflux-migrator" "$package/conflux-updater-supervisor"
+fi
+
 [[ $# == 2 || $# == 3 || $# == 4 || $# == 5 ]] || { echo "Usage: $0 BINARY RELEASE_ID [UPDATER_BINARY [MIGRATOR_BINARY [SUPERVISOR_BINARY]]]" >&2; exit 2; }
 binary=$(realpath "$1")
 release=$2
@@ -15,6 +458,7 @@ if [[ -n $updater ]]; then updater=$(realpath "$updater"); [[ -f $updater && -x 
 [[ $release =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$ && -f $binary && -x $binary ]] || exit 2
 [[ $(uname -s) == Linux && -d /run/systemd/system ]] || { echo "Linux with systemd required" >&2; exit 1; }
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+if [[ $manager == 1 ]]; then here="$package/deployments"; fi
 # New signed packages must use the explicitly supplied verified migrator.
 if [[ -f "$here/../conflux-migrator" && -z $migrator ]]; then
   echo "Pass the verified conflux-migrator as the fourth argument" >&2; exit 2
@@ -22,6 +466,7 @@ fi
 if [[ -f "$here/../conflux-updater-supervisor" && -z $supervisor ]]; then
   echo "Pass the verified supervisor as the fifth argument" >&2; exit 2
 fi
+if [[ $manager == 0 ]]; then
 exec 9>/run/lock/conflux-install.lock
 flock -n 9
 [[ ! -e /opt/conflux/current && ! -L /opt/conflux/current && ! -e /etc/systemd/system/conflux.service ]] || { echo "Existing installation; use future updater, not this installer" >&2; exit 1; }
@@ -32,6 +477,8 @@ if [[ -n $migrator ]]; then
       grep -qx 'CONFLUX_DATABASE=/var/lib/conflux/conflux.db' /etc/conflux/common.env ||
       { echo "Custom database path requires explicit offline initialization; stop" >&2; exit 1; }
   fi
+fi
+  [[ ! -e /var/lib/conflux-install/pending && ! -e /var/lib/conflux-install/activation-block ]] || die "Pending signed installation requires recovery"
 fi
 getent group conflux >/dev/null || groupadd --system conflux
 id conflux >/dev/null 2>&1 || useradd --system --gid conflux --home-dir /var/lib/conflux --no-create-home --shell /usr/sbin/nologin conflux
@@ -47,12 +494,35 @@ install -d -o root -g root -m 0700 /var/lib/conflux-updater /var/lib/conflux-upd
 target=/opt/conflux/releases/$release
 [[ ! -e $target && ! -L $target ]] || { echo "Release already exists" >&2; exit 1; }
 stage=$(mktemp -d /opt/conflux/releases/.install.XXXXXXXX)
-trap 'rm -rf -- "$stage"' EXIT
+if [[ $manager == 0 ]]; then trap 'rm -rf -- "$stage"' EXIT; fi
 install -o root -g root -m 0755 "$binary" "$stage/conflux"
 chmod 0755 "$stage"
 if [[ -n $migrator ]]; then
   install -o root -g root -m 0755 "$migrator" "$stage/conflux-migrator"
-  runuser -u conflux -- "$stage/conflux-migrator" -action initialize -workspace /var/lib/conflux -source-schema 0 -confirm-staged-copy
+  if [[ $manager == 1 && $db_choice == keep ]]; then
+    # Work on the offline copy only. Reject linked files and recover any copied
+    # SQLite sidecars with SQLite as the state owner, never as root.
+    runuser -u conflux -- python3 -I - /var/lib/conflux/conflux.db <<'PY'
+import os,pathlib,sqlite3,stat,sys
+p=pathlib.Path(sys.argv[1])
+for name in ("","-wal","-shm","-journal"):
+    f=pathlib.Path(str(p)+name)
+    if not f.exists() and not f.is_symlink() and name: continue
+    s=f.lstat()
+    if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.geteuid() or s.st_nlink!=1 or s.st_mode&0o077: raise SystemExit("Unsafe copied SQLite file")
+c=sqlite3.connect(p.as_uri()+"?mode=rw",uri=True)
+if c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]!=0: raise SystemExit("Copied database is busy")
+if c.execute("PRAGMA journal_mode=DELETE").fetchone()[0]!="delete": raise SystemExit("Copied database journal mode")
+c.close()
+PY
+    source_schema=$(runuser -u conflux -- "$stage/conflux-migrator" -action plan -workspace /var/lib/conflux | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["source_schema"])')
+    (( source_schema >= $(cat "$work/minimum") && source_schema <= target_schema )) || die "Preserved database outside signed migration range"
+    if (( source_schema < target_schema )); then
+      runuser -u conflux -- "$stage/conflux-migrator" -action migrate -workspace /var/lib/conflux -source-schema "$source_schema" -confirm-staged-copy
+    fi
+  else
+    runuser -u conflux -- "$stage/conflux-migrator" -action initialize -workspace /var/lib/conflux -source-schema 0 -confirm-staged-copy
+  fi
   runuser -u conflux -- "$stage/conflux-migrator" -action validate -workspace /var/lib/conflux
 fi
 
@@ -88,4 +558,38 @@ if [[ -n $supervisor ]]; then
 fi
 ln -s "releases/$release" /opt/conflux/current
 systemctl daemon-reload
-echo "Installed. Start explicitly with: systemctl enable --now conflux"
+if [[ $manager == 1 ]]; then
+  # Persist the point of no automatic rollback BEFORE unblocking Core.
+  sync -f "$root"; sync -f /var/lib/conflux; sync -f /etc/conflux; sync -f /etc/systemd/system
+  set_phase starting
+  unfence
+  systemctl reset-failed conflux.service conflux-updater-control.service || true
+  systemctl start conflux.service
+  ready=0
+  for ((attempt=0; attempt<30; attempt++)); do
+    pid=$(systemctl show -p MainPID --value conflux.service)
+    if [[ $pid =~ ^[1-9][0-9]*$ && $(readlink "/proc/$pid/exe") == "$target/conflux" ]] &&
+       curl --noproxy '*' --fail --silent --max-time 2 http://127.0.0.1:8444/internal/ready | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not(d["status"]=="ok" and d["version"]==sys.argv[1] and d["database_schema"]==int(sys.argv[2])))' "$release" "$target_schema"; then
+      ready=1; break
+    fi
+    sleep 1
+  done
+  [[ $ready == 1 ]] || die "Candidate Core readiness failed"
+  systemctl start conflux-updater-control.service
+  "$root/updater/conflux-updater" -updater-health
+  systemctl enable conflux.service conflux-updater-control.service
+  set_phase committed
+  rm -f -- "$state/pending"
+  sync -f "$state"
+  echo "Installed and verified $release. Archives: /{opt,var/lib,etc}/.conflux-install-archives/$id"
+  if [[ $db_choice == reset ]]; then
+    if [[ -t 1 ]]; then
+      runuser -u conflux -- "$root/current/conflux" -require-initialized-db -database /var/lib/conflux/conflux.db -setup-token || echo "Generate the administrator setup token locally when ready."
+    else
+      echo "Generate the administrator setup token at a trusted console (not in unattended logs):"
+      echo "runuser -u conflux -- /opt/conflux/current/conflux -require-initialized-db -database /var/lib/conflux/conflux.db -setup-token"
+    fi
+  fi
+else
+  echo "Installed. Start explicitly with: systemctl enable --now conflux"
+fi

@@ -561,3 +561,105 @@ if sudo "$updater" -self-update -offline "$work/updater-v0.2.0"; then
   echo "Updater replay unexpectedly accepted"; exit 1
 fi
 sudo systemctl stop conflux-updater-control
+
+# Stage 13AB: only the current fixture supports the setup-token CLI. Reuse
+# the real binaries and signed bundle to test archive/reinstall/fresh modes.
+if [[ "${CONFLUX_TEST_NEW_INSTALL:-0}" == 1 ]]; then
+  sudo rm -f /opt/conflux/migration-fixture
+  dir="$work/lifecycle-bundle"
+  mkdir -p "$dir/payload/deployments/systemd"
+  cp "$work/candidate" "$dir/payload/conflux"
+  cp "$work/updater-next" "$dir/payload/conflux-updater"
+  cp "$work/conflux-updater-supervisor" "$work/conflux-migrator" "$dir/payload/"
+  cp deployments/install.sh deployments/upgrade-updater.sh deployments/conflux.env "$dir/payload/deployments/"
+  cp deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service deployments/systemd/conflux-updater-replace.service "$dir/payload/deployments/systemd/"
+  arch=$(go env GOARCH)
+  raw="conflux-updater-v0.2.0-linux-$arch"
+  cp "$work/updater-next" "$dir/$raw"
+  tar -C "$dir/payload" -czf "$dir/conflux-v0.2.0-linux-$arch.tar.gz" conflux conflux-updater conflux-updater-supervisor conflux-migrator deployments
+  python3 - "$dir" "$arch" "$target_schema" <<'PY'
+import sys,json,hashlib,pathlib
+d,a,schema=sys.argv[1:];d=pathlib.Path(d)
+def asset(name):
+    p=d/name
+    return dict(name=name,os="linux",arch=a,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())
+m=dict(format=1,version="v0.2.0",channel="stable",database_schema=int(schema),update_protocol=1,migration_protocol=1,minimum_source_schema=3,assets=[asset(f"conflux-v0.2.0-linux-{a}.tar.gz")],updater=dict(version="v0.2.0",replacement_protocol=1,assets=[asset(f"conflux-updater-v0.2.0-linux-{a}")]))
+(d/"manifest.json").write_text(json.dumps(m))
+PY
+  openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$dir/manifest.json" -out "$dir/manifest.sig"
+  signed=$(sudo mktemp -d /var/tmp/conflux-lifecycle-ci.XXXXXXXX)
+  sudo install -o root -g root -m 0600 "$dir/manifest.json" "$dir/manifest.sig" "$dir/$raw" "$dir/conflux-v0.2.0-linux-$arch.tar.gz" "$signed/"
+  pinned=$(sudo sha256sum /etc/conflux/release-public.pem)
+  before_pid=$(sudo systemctl show -p MainPID --value conflux)
+  # Tampered raw binary must fail before stopping or executing anything.
+  sudo sh -c 'printf x >> "$1"' sh "$signed/$raw"
+  if sudo bash deployments/install.sh --bundle "$signed" --mode reinstall --database keep --configuration keep --confirm-reset; then
+    echo "Tampered installer bundle unexpectedly accepted"; exit 1
+  fi
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$before_pid"
+  sudo install -o root -g root -m 0600 "$dir/$raw" "$signed/$raw"
+  # Existing installs require explicit archive/reset confirmation.
+  if sudo bash deployments/install.sh --bundle "$signed" --mode fresh; then exit 1; fi
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$before_pid"
+  # Signed fixture whose migration capability matches, but fails before
+  # first candidate start. The installer must restore the previous state.
+  good_archive="$dir/conflux-v0.2.0-linux-$arch.tar.gz"
+  cp "$good_archive" "$dir/good.tar.gz"
+  cp "$dir/manifest.json" "$dir/good.json"
+  cp "$dir/manifest.sig" "$dir/good.sig"
+  cat > "$dir/payload/conflux-migrator" <<'SH'
+#!/bin/sh
+if [ "$1" = "-action" ] && [ "$2" = "capabilities" ]; then
+  printf '%s\n' '{"migration_protocol":1,"target_schema":26}'
+  exit 0
+fi
+exit 1
+SH
+  chmod 755 "$dir/payload/conflux-migrator"
+  tar -C "$dir/payload" -czf "$good_archive" conflux conflux-updater conflux-updater-supervisor conflux-migrator deployments
+  python3 - "$dir/manifest.json" "$good_archive" <<'PY'
+import hashlib,json,pathlib,sys
+p,a=map(pathlib.Path,sys.argv[1:]);m=json.loads(p.read_text())
+m["assets"][0].update(size=a.stat().st_size,sha256=hashlib.sha256(a.read_bytes()).hexdigest())
+p.write_text(json.dumps(m))
+PY
+  openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$dir/manifest.json" -out "$dir/manifest.sig"
+  sudo install -o root -g root -m 0600 "$dir/manifest.json" "$dir/manifest.sig" "$good_archive" "$signed/"
+  if sudo bash deployments/install.sh --bundle "$signed" --mode reinstall --database keep --configuration keep --confirm-reset; then
+    echo "Broken migrator unexpectedly accepted"; exit 1
+  fi
+  health v0.2.0
+  sudo test ! -e /var/lib/conflux-install/pending
+  test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" = "$key_hash"
+  sudo install -o root -g root -m 0600 "$dir/good.json" "$signed/manifest.json"
+  sudo install -o root -g root -m 0600 "$dir/good.sig" "$signed/manifest.sig"
+  sudo install -o root -g root -m 0600 "$dir/good.tar.gz" "$signed/conflux-v0.2.0-linux-$arch.tar.gz"
+  # Preserve users, data, deployment configuration and the exact Vault keys.
+  sudo bash deployments/install.sh --bundle "$signed" --mode reinstall --database keep --configuration keep --confirm-reset
+  health v0.2.0
+  sudo "$updater" -updater-health
+  test "$(sudo sha256sum /etc/conflux/release-public.pem)" = "$pinned"
+  test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" = "$key_hash"
+  curl --fail --silent "$proxy_base/management/v1/auth/login" "${proxy_headers[@]}" -H 'Origin: https://conflux.test' -H 'Content-Type: application/json' -d '{"username":"admin","password":"native-test password"}' | python3 -c 'import json,sys;assert json.load(sys.stdin)["csrf_token"]'
+  sudo -u conflux python3 -c 'import sqlite3; c=sqlite3.connect("/var/lib/conflux/conflux.db"); assert c.execute("SELECT value FROM platform_settings WHERE key=?",("native-check",)).fetchone()==("retained",);c.close()'
+  sudo test ! -e /var/lib/conflux-install/pending
+  # A clean reset retains old state in root-private archive, not in fresh DB.
+  sudo bash deployments/install.sh --bundle "$signed" --mode fresh --confirm-reset
+  health v0.2.0
+  sudo "$updater" -updater-health
+  test "$(sudo sha256sum /etc/conflux/release-public.pem)" = "$pinned"
+  sudo -u conflux python3 -c 'import sqlite3; c=sqlite3.connect("/var/lib/conflux/conflux.db"); assert c.execute("SELECT count(*) FROM users").fetchone()==(0,);assert c.execute("SELECT count(*) FROM platform_settings WHERE key=?",("native-check",)).fetchone()==(0,);c.close()'
+  sudo test ! -e /var/lib/conflux-install/pending
+  sudo python3 - <<'PY'
+import pathlib,stat
+state=pathlib.Path("/var/lib/conflux-install")
+committed=[x for x in state.glob("install-*") if (x/"phase").read_text().strip()=="committed"]
+assert len(committed)==2,committed
+for j in committed:
+    for base in ("/opt","/etc","/var/lib"):
+        a=pathlib.Path(base)/".conflux-install-archives"/j.name
+        assert a.stat().st_uid==0 and stat.S_IMODE(a.stat().st_mode)==0o700
+    assert (pathlib.Path("/var/lib/.conflux-install-archives")/j.name/"_var_lib_conflux/conflux.db").is_file()
+PY
+  sudo rm -rf -- "$signed"
+fi

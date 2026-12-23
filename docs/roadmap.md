@@ -177,3 +177,5 @@ Stage 13Z: [Independent candidate migration orchestration and durable database p
 Stage 13AA: [Signed updater versioning, one-shot replacement supervisor, rollback and v0.0.5 bridge](stage-13-updater-self-update.md), unchanged schema 26. CI and release/LXC acceptance remain gates.
 
 Stage 13AB.1: [Native installation modes plan and secure first-administrator setup](stage-13-installation-modes.md), unchanged schema 26. Installer lifecycle and independent component repair are subsequent checkpoints; both CI workflows required.
+
+Stage 13AB.2–3: signed native installer preflight, Fresh and Reinstall modes, persistent installation journal and archival/recovery on unchanged schema 26. Component-only Upgrade remains 13AB.4. Both CI workflows and target-host acceptance required.

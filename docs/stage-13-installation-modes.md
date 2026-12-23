@@ -29,4 +29,22 @@ runuser -u conflux -- /opt/conflux/current/conflux -require-initialized-db \
 ```
 The token is displayed once; generating another invalidates the old one. Open the configured HTTPS management console, select First-time administrator setup, enter token, username and password, then sign in. No token in URLs. No setup is allowed after any user exists. An operator may continue to use the local `-bootstrap-admin` or `-recover-admin` commands. If the token expires, locally generate a replacement. Issuance never creates or migrates a database. Restoring an old empty database may restore its unexpired token digest; rotate locally before exposing that restored instance.
 
-This checkpoint does **not** yet implement installer archive/reinstall/component-upgrade modes. Do not try them using the legacy installer.
+## 13AB.2–3: signed native lifecycle manager
+
+The legacy positional invocation remains initial-install-only. For the new lifecycle modes, provision the pinned Ed25519 key under `/etc/conflux/release-public.pem` from a trusted source, obtain the signed stable release bundle (manifest, signature, architecture-specific tar and raw updater), and independently verify the release before executing the packaged installer. Use a root-owned mode 0700 bundle directory containing root-owned, non-writable-by-others files.
+
+From the independently verified package:
+
+```sh
+bash /root/verified/deployments/install.sh --bundle /root/conflux-release
+bash /root/verified/deployments/install.sh --bundle /root/conflux-release --mode fresh --confirm-reset
+bash /root/verified/deployments/install.sh --bundle /root/conflux-release --mode reinstall --database keep --configuration keep --confirm-reset
+```
+
+For reinstall, select `keep` or `reset` independently for database and configuration. Existing installations require explicit confirmation even when preserving both. Only stable versions, the standard native filesystem layout, default database and probe paths, and known managed units/drop-ins are supported. A custom mount, environment syntax, service override, unresolved updater transaction, missing required signed members, incompatible database, or downgrade is rejected. Fresh reset replaces configuration with the default local-management settings; configure HTTPS/trusted proxy before using browser setup. The pinned release key is always copied unchanged.
+
+The installer verifies the raw updater and whole package against the pinned key before executing candidate code, checks build and migration identity, obtains both installer and updater locks, and records the transaction in `/var/lib/conflux-install/install-<id>/`. Existing directories and units are renamed on their own filesystems into root-private `/opt/.conflux-install-archives/<id>/`, `/var/lib/.conflux-install-archives/<id>/`, and `/etc/.conflux-install-archives/<id>/`. All previous releases, SQLite sidecars and Vault keys, updater state and deployment settings are archived; no old installation is deleted. Kept data/configuration are copied, then the candidate migrator validates or migrates the stopped copy against the signed schema range. Updater history is archived rather than replayed; when retaining configuration, the release channel is retained but automatic updates are deliberately disabled pending administrator review. External service data and proxy settings outside the managed paths are not modified. The Linux service accounts are reused, not deleted.
+
+Systemd guard drop-ins block normal starts across preparation and archival. Before the first candidate start, failure automatically attempts rollback with the previous originally active services restored. Following an interruption, use the trusted install script with `--recover-install` **only** for pre-start recovery. The journal is durable; after the point where the candidate might write, recovery refuses automatic database rollback, fences the services and leaves candidate and archive for manual review. An interrupted install blocks new native updater mutations until resolved. A successful fresh/reinstall starts and enables both services and verifies Core's exact executable/version/schema and the updater's readiness. A new DB receives a setup token on an interactive terminal; unattended operations print the local issuance command instead of logging a token.
+
+No new archive members or schema changes. Component-only Upgrade is intentionally not yet implemented (13AB.4); normal signed UI updates remain available. Native CI exercises bad raw signature/hash, missing confirmation, pre-start migration failure recovery, retain-data reinstall and reset on an existing installation. Power-loss and real LXC acceptance remain 13AB.5.

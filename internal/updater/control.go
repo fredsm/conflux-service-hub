@@ -182,7 +182,7 @@ func (b *controlBroker) perform(req updatecontrol.Request, c *updatecontrol.Cand
 func (b *controlBroker) request(req updatecontrol.Request,scheduled bool)(updatecontrol.Status,int){
 	b.mu.Lock();defer b.mu.Unlock()
 	if req.Action=="status"{if req.Version!=""||req.Channel!=""||req.Automatic!=""{return updatecontrol.Status{},400};return b.snapshotLocked(),200}
-	if b.busy{return updatecontrol.Status{},409}
+	if b.busy||LocalInstallPending(b.root){return updatecontrol.Status{},409}
 	if e:=replacementPending(b.state);e!=nil{return updatecontrol.Status{},409}
 	if scheduled&&(b.status.Automatic=="disabled"||b.status.NextCheck==0||time.Now().Unix()<b.status.NextCheck){return updatecontrol.Status{},409}
 	if req.Action=="settings" {
