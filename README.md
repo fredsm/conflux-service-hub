@@ -164,3 +164,5 @@ Stage 13Y: [Versioned standalone migration foundation and strict fresh installat
 Stage 13Z: [Signed migration protocol and stopped database activation](docs/stage-13-update-orchestration.md), unchanged schema 26. CI and 13AA updater transition required before deployment.
 
 Stage 13AA: [Secure independent updater replacement and v0.0.5 bridge](docs/stage-13-updater-self-update.md), unchanged schema 26. CI and real LXC acceptance required before release/deployment.
+
+Stage 13AB: [Signed native Fresh/Reinstall/Upgrade, administrator setup and lifecycle recovery acceptance](docs/stage-13-installation-modes.md). Schema 26 unchanged; CI and target-LXC acceptance are separate release gates.

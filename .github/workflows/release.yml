@@ -12,6 +12,10 @@ on:
         description: Independent updater version (defaults to release tag; never reuse a version for changed bytes)
         required: false
         type: string
+      supervisor_version:
+        description: Independent supervisor version (defaults to updater version)
+        required: false
+        type: string
       channel:
         description: Signed release channel
         required: true
@@ -23,6 +27,7 @@ permissions:
 env:
   VERSION: ${{ inputs.version || github.ref_name }}
   UPDATER_VERSION: ${{ inputs.updater_version || inputs.version || github.ref_name }}
+  SUPERVISOR_VERSION: ${{ inputs.supervisor_version || inputs.updater_version || inputs.version || github.ref_name }}
   CHANNEL: ${{ inputs.channel || 'stable' }}
 jobs:
   package:
@@ -59,7 +64,8 @@ jobs:
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$CHANNEL" == stable || "$CHANNEL" == development ]]
           [[ "$UPDATER_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          CONFLUX_UPDATER_VERSION="$UPDATER_VERSION" CONFLUX_RELEASE_CHANNEL="$CHANNEL" bash deployments/package-release.sh "$VERSION" "$GITHUB_SHA" dist
+          [[ "$SUPERVISOR_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          CONFLUX_SUPERVISOR_VERSION="$SUPERVISOR_VERSION" CONFLUX_UPDATER_VERSION="$UPDATER_VERSION" CONFLUX_RELEASE_CHANNEL="$CHANNEL" bash deployments/package-release.sh "$VERSION" "$GITHUB_SHA" dist
       - name: Sign manifest
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}

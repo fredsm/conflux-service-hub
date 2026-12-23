@@ -71,3 +71,45 @@ Known component versions are checked against downgrade (same-version component r
 The component transaction journal and originals are retained under `/var/lib/conflux-install/install-<id>/backup/`; control-only guards block automatic replacement while pending. The installer and updater share their lifecycle and update locks; during Core activation the candidate acquires the normal update lock under the exact pending local journal authorization. Normal CLI/UI updater mutations remain fenced. Interrupted operations can be inspected and recovered with the trusted installer `--recover-install`. Recovery verifies the saved candidate against the pinned signature, restores maintenance binaries only where Core has not committed, and delegates unresolved Core recovery to the existing updater migration/recovery logic. It never overrides the safety guard against losing writes after schema promotion.
 
 Native CI covers broken updater and supervisor repair, failed signed supervisor rollback, unchanged Core PID, selected Core and all-component upgrades, pinned signing key and preserved SQLite/Vault/admin state. Final target-LXC and interrupted-system acceptance remain 13AB.5.
+
+
+## 13AB.5: release and interruption acceptance
+
+The native test runner now exercises the real signed lifecycle manager with an unrelated signing key, an incompatible signed supervisor protocol, an interrupted supervisor replacement, an interrupted outer installation with a committed Core transaction, and partial pre-start archival. It also verifies that recovery refuses to overwrite state once a Fresh/Reinstall candidate may have written. These are deterministic durable-journal fixtures on a disposable systemd host, not physical power-cut experiments. Core PID, exact maintenance binaries, version-file permissions, SQLite integrity and retained rows, administrator sign-in, Vault key bytes and pinned release trust key are checked at the appropriate points. The existing cross-schema native baseline matrix and package fixtures remain in CI.
+
+### Release gate
+
+- Require both Go Foundation CI and Native Deployment CI to pass on the exact `dev` commit to be released.
+- Dispatch the existing signed-release workflow from that commit with an unused numeric tag, stable channel, and optionally distinct updater and supervisor versions. Both default to the release tag unless overridden (supervisor defaults to the updater version). Do not reuse a component version for changed binaries. The release workflow still runs dependency checks and signs the manifest; no new assets are introduced.
+- On an existing schema-26 v0.0.6 host, test an independently verified full bundle using the procedure below. The supervisor may have no trusted installed version record, so review its signed identity and explicitly authorize `--confirm-repair` if requested. Core-only UI upgrade and local maintenance-component upgrades are separate operations.
+- Do not publish a release or claim target-LXC acceptance merely because the CI fixtures are present.
+
+### Target Debian 13 LXC checklist
+
+Take a Proxmox snapshot/clone and separately retain a protected database/configuration and Vault-key backup before lifecycle testing. Perform reset, broken-component and interruption drills only on a disposable clone; do not manufacture pending journals or remove guard files on a real installation.
+
+1. From the signed stable release, download `manifest.json`, `manifest.sig`, the matching Linux Core archive and the architecture-specific standalone updater named in the manifest. Keep the bundle in a root-owned 0700 directory. Use the existing independently trusted Ed25519 public key, never a key downloaded alongside the release.
+2. Verify the detached signature and compare the raw updater size and SHA-256 against its entry in the signed manifest before making that binary executable. Use the authenticated raw updater with `-key /etc/conflux/release-public.pem -offline /root/conflux-release -prepare-install /root/conflux-verified` to verify and extract the Core package into a new directory. Do not run the unpacked installer before verification.
+3. On the v0.0.6 clone, use the verified installer and the full signed bundle with `--mode upgrade --component all` (or the separate component modes followed by Core). Confirm the existing administrator can sign in, data and Vault entries are readable, pinned key remains unchanged, and the Core/migrator report schema 26.
+4. Check the Core and updater control service status, independent updater and supervisor build info, updater health and exact active release. The one-shot replacement supervisor service is normally inactive. For updater-only and supervisor-only tests, record the Core PID before and after; it must not change.
+5. On clones, test Reinstall with database/configuration retained; database reset with configuration retained (new administrator required); and Fresh with explicit confirmation. Confirm old SQLite, configuration and Vault keys remain accessible only in the protected archives. For empty databases, generate a local setup token, complete browser setup through configured HTTPS, and verify it cannot be reused.
+6. Reboot the clone after a successful change and recheck the services and sign-in. Review journal states and retained archives. If an actual interruption occurs, follow the recovery procedure below instead of manually copying SQLite.
+
+Useful non-destructive service checks as root:
+```sh
+systemctl is-active conflux conflux-updater-control
+systemctl status conflux-updater-replace --no-pager
+readlink /opt/conflux/current
+systemctl show -p MainPID conflux
+/opt/conflux/current/conflux -build-info
+/opt/conflux/updater/conflux-updater -build-info
+/opt/conflux/updater/conflux-updater-supervisor -build-info
+/opt/conflux/updater/conflux-updater -updater-health
+journalctl -u conflux -u conflux-updater-control -u conflux-updater-replace -n 100 --no-pager
+```
+
+### Recovery rules
+
+If an install is pending, retain its journal under `/var/lib/conflux-install/` and any updater transaction under `/var/lib/conflux-updater/`. Do not remove pending markers, service guard files or backups to force startup. Use the trusted verified install script with `--recover-install`. A pre-start archive can be restored; an interrupted maintenance replacement can roll back only when Core did not commit; a committed Core must retain its database and new release. If Fresh/Reinstall reached the first candidate start or the updater cannot establish a safe Core state, stop and preserve both old and candidate copies for operator inspection. Never copy a live SQLite database or assume returning the release symlink also rolls back the database.
+
+Schema 26 and signed package members remain unchanged. Actual LXC execution and physical interruption testing are operator acceptance items.

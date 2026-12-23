@@ -600,6 +600,33 @@ PY
   grep -q "Unsupported or invalid signed installation bundle" "$work/lifecycle-tampered.log"
   test "$(sudo systemctl show -p MainPID --value conflux)" = "$before_pid"
   sudo install -o root -g root -m 0600 "$dir/$raw" "$signed/$raw"
+  # Reject a manifest signed by an unrelated key, then a valid signature
+  # over an incompatible supervisor protocol. Neither may stop Core.
+  openssl genpkey -algorithm ED25519 -out "$work/lifecycle-wrong.pem"
+  openssl pkeyutl -sign -rawin -inkey "$work/lifecycle-wrong.pem" -in "$dir/manifest.json" -out "$work/lifecycle-wrong.sig"
+  sudo install -o root -g root -m 0600 "$work/lifecycle-wrong.sig" "$signed/manifest.sig"
+  if sudo bash deployments/install.sh --bundle "$signed" --mode reinstall --database keep --configuration keep --confirm-reset; then
+    echo "Untrusted signing key accepted"; exit 1
+  fi
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$before_pid"
+  python3 - "$dir/manifest.json" "$work/lifecycle-protocol.json" <<'PY'
+import json,pathlib,sys
+m=json.loads(pathlib.Path(sys.argv[1]).read_text())
+m["supervisor"]["replacement_protocol"]=999
+pathlib.Path(sys.argv[2]).write_text(json.dumps(m))
+PY
+  openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/lifecycle-protocol.json" -out "$work/lifecycle-protocol.sig"
+  sudo install -o root -g root -m 0600 "$work/lifecycle-protocol.json" "$signed/manifest.json"
+  sudo install -o root -g root -m 0600 "$work/lifecycle-protocol.sig" "$signed/manifest.sig"
+  if sudo bash deployments/install.sh --bundle "$signed" --mode reinstall --database keep --configuration keep --confirm-reset >"$work/lifecycle-protocol.log" 2>&1; then
+    echo "Incompatible replacement protocol accepted"; exit 1
+  fi
+  cat "$work/lifecycle-protocol.log"
+  grep -q "Unsupported or invalid signed installation bundle" "$work/lifecycle-protocol.log"
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$before_pid"
+  sudo test ! -e /var/lib/conflux-install/pending
+  sudo install -o root -g root -m 0600 "$dir/manifest.json" "$signed/manifest.json"
+  sudo install -o root -g root -m 0600 "$dir/manifest.sig" "$signed/manifest.sig"
   # Existing installs require explicit archive/reset confirmation.
   if sudo bash deployments/install.sh --bundle "$signed" --mode fresh >"$work/lifecycle-confirm.log" 2>&1; then exit 1; fi
   cat "$work/lifecycle-confirm.log"
@@ -783,5 +810,145 @@ SH
   sudo -u conflux python3 -c 'import sqlite3;c=sqlite3.connect("/var/lib/conflux/conflux.db");assert c.execute("SELECT value FROM platform_settings WHERE key=?",("local-upgrade-check",)).fetchone()==("retained",);assert c.execute("SELECT count(*) FROM users WHERE username=?",("upgradeadmin",)).fetchone()==(1,);c.close()'
   sudo test ! -e /var/lib/conflux-install/pending
   sudo test ! -e /var/lib/conflux-install/control-block
+
+  # 13AB.5: construct the durable state left by an interrupted installer.
+  # Use real retained signed artifacts and require the production recovery
+  # entry point; no test-only hooks in privileged production code.
+  install_state=/var/lib/conflux-install
+  recovery_pid=$(sudo systemctl show -p MainPID --value conflux)
+  # A component swap was interrupted before any Core operation. Clone
+  # the actual all-upgrade journal, but snapshot today's known-good
+  # supervisor as the original and record a supervisor-only selection.
+  all_journal=$(sudo python3 - "$install_state" <<'PY'
+import pathlib,sys
+state=pathlib.Path(sys.argv[1])
+matches=[j for j in state.glob("install-*") if (j/"selection").read_text().strip()=="upgrade all v0.4.0" and (j/"phase").read_text().strip()=="committed"]
+assert len(matches)==1,matches
+print(matches[0])
+PY
+)
+  interrupted=$(sudo mktemp -d "$install_state/install-XXXXXXXXXXXX")
+  sudo cp -a "$all_journal/." "$interrupted/"
+  sudo python3 - "$interrupted" <<'PY'
+import hashlib,pathlib,shutil,sys
+j=pathlib.Path(sys.argv[1]); base=pathlib.Path("/opt/conflux/updater")
+def record(name,value):
+    p=j/name;p.write_text(value+"\n");p.chmod(0o600)
+record("selection","upgrade supervisor v0.4.0")
+record("core-source","v0.4.0")
+record("phase","upgrade-components")
+record("originals","conflux-updater-supervisor\n.local-supervisor-version")
+record("active","conflux-updater-control.service")
+for name in ("conflux-updater-supervisor",".local-supervisor-version"):
+    p=j/"backup"/name
+    shutil.copy2(base/name,p)
+    record("backup/"+name+".sha256",hashlib.sha256(p.read_bytes()).hexdigest()+"  "+name)
+PY
+  printf '%s\n' "$(basename "$interrupted")" | sudo tee "$install_state/pending" >/dev/null
+  sudo chmod 0600 "$install_state/pending"
+  sudo touch "$install_state/control-block"
+  sudo systemctl stop conflux-updater-control
+  sudo install -o root -g root -m 0755 "$work/broken-component" "$supervisor"
+  printf '%s\n' v0.9.0 | sudo tee /opt/conflux/updater/.local-supervisor-version >/dev/null
+  # A normal service start and an unrelated updater mutation must be fenced.
+  sudo systemctl start conflux-updater-control || true
+  test "$(sudo systemctl show -p MainPID --value conflux-updater-control)" = 0
+  if sudo "$updater" -offline "$signed" -stage >"$work/interrupted-pending.log" 2>&1; then
+    echo "Updater mutation accepted during pending installer"; exit 1
+  fi
+  grep -q "local installation pending" "$work/interrupted-pending.log"
+  health v0.4.0
+  # Recovery itself must not execute a tampered retained candidate.
+  sudo sh -c 'printf x >> "$1"' sh "$interrupted/verified-updater"
+  if sudo bash deployments/install.sh --recover-install >"$work/interrupted-tampered.log" 2>&1; then
+    echo "Tampered recovery updater accepted"; exit 1
+  fi
+  cat "$work/interrupted-tampered.log"
+  grep -q "Invalid retained updater asset" "$work/interrupted-tampered.log"
+  test "$(sudo cat "$install_state/pending")" = "$(basename "$interrupted")"
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$recovery_pid"
+  sudo install -o root -g root -m 0700 "$all_journal/verified-updater" "$interrupted/verified-updater"
+  sudo bash deployments/install.sh --recover-install
+  test "$(sudo cat "$interrupted/phase")" = rolled-back
+  sudo cmp "$supervisor" "$work/supervisor-local-next"
+  test "$(sudo cat /opt/conflux/updater/.local-supervisor-version)" = v0.3.0
+  test "$(sudo stat -c '%u:%a' /opt/conflux/updater/.local-supervisor-version)" = 0:600
+  sudo "$updater" -updater-health
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$recovery_pid"
+  sudo test ! -e "$install_state/pending"
+  sudo test ! -e "$install_state/control-block"
+
+  # Core has already committed but the outer installer was interrupted
+  # before recording completion. Recovery must finish, not reverse it.
+  interrupted=$(sudo mktemp -d "$install_state/install-XXXXXXXXXXXX")
+  sudo cp -a "$all_journal/." "$interrupted/"
+  printf '%s\n' upgrade-core | sudo tee "$interrupted/phase" >/dev/null
+  printf '%s\n' "$(basename "$interrupted")" | sudo tee "$install_state/pending" >/dev/null
+  sudo chmod 0600 "$install_state/pending"
+  sudo touch "$install_state/control-block"
+  sudo systemctl stop conflux-updater-control
+  sudo bash deployments/install.sh --recover-install
+  test "$(sudo cat "$interrupted/phase")" = committed
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$recovery_pid"
+  sudo cmp "$updater" "$work/updater-local-next"
+  sudo cmp "$supervisor" "$work/supervisor-local-next"
+  sudo "$updater" -updater-health
+  health v0.4.0
+  sudo test ! -e "$install_state/pending"
+  sudo test ! -e "$install_state/control-block"
+
+  # Simulate an interruption during archival, before any candidate startup.
+  # Only the current link has been moved; the database is still the original.
+  interrupted=$(sudo mktemp -d "$install_state/install-XXXXXXXXXXXX")
+  sudo python3 - "$interrupted" <<'PY'
+import pathlib,sys
+j=pathlib.Path(sys.argv[1])
+for name,value in (("phase","archiving"),("selection","reinstall keep keep v0.4.0"),("originals","/opt/conflux/current"),("active","conflux.service\nconflux-updater-control.service")):
+    p=j/name;p.write_text(value+"\n");p.chmod(0o600)
+PY
+  printf '%s\n' "$(basename "$interrupted")" | sudo tee "$install_state/pending" >/dev/null
+  sudo chmod 0600 "$install_state/pending"
+  sudo touch "$install_state/activation-block"
+  sudo systemctl stop conflux-updater-control conflux
+  archive="/opt/.conflux-install-archives/$(basename "$interrupted")"
+  sudo install -d -o root -g root -m 0700 "$archive"
+  sudo mv -T /opt/conflux/current "$archive/_opt_conflux_current"
+  sudo bash deployments/install.sh --recover-install
+  test "$(sudo cat "$interrupted/phase")" = rolled-back
+  test "$(readlink /opt/conflux/current)" = releases/v0.4.0
+  sudo test ! -L "$archive/_opt_conflux_current"
+  sudo test ! -e "$install_state/pending"
+  sudo test ! -e "$install_state/activation-block"
+  health v0.4.0
+  sudo "$updater" -updater-health
+  test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" = "$preserved_key"
+  test "$(sudo sha256sum /etc/conflux/release-public.pem)" = "$pinned"
+  sudo -u conflux python3 -c 'import sqlite3;c=sqlite3.connect("/var/lib/conflux/conflux.db");assert c.execute("PRAGMA integrity_check").fetchone()==("ok",);assert c.execute("SELECT value FROM platform_settings WHERE key=?",("local-upgrade-check",)).fetchone()==("retained",);assert c.execute("SELECT count(*) FROM users WHERE username=?",("upgradeadmin",)).fetchone()==(1,);c.close()'
+  curl --fail --silent "$proxy_base/management/v1/auth/login" "${proxy_headers[@]}" -H 'Origin: https://conflux.test' -H 'Content-Type: application/json' -d '{"username":"upgradeadmin","password":"local upgrade password"}' | python3 -c 'import json,sys;assert json.load(sys.stdin)["csrf_token"]'
+
+  # Last, on this disposable runner only: once a candidate may have
+  # written, automatic Fresh/Reinstall rollback must refuse and retain
+  # the pending journal and the database. Deliberately leave it fenced.
+  interrupted=$(sudo mktemp -d "$install_state/install-XXXXXXXXXXXX")
+  sudo python3 - "$interrupted" <<'PY'
+import pathlib,sys
+j=pathlib.Path(sys.argv[1])
+for name,value in (("phase","starting"),("selection","reinstall keep keep v0.4.0"),("originals","/opt/conflux/current"),("active","conflux.service\nconflux-updater-control.service")):
+    p=j/name;p.write_text(value+"\n");p.chmod(0o600)
+PY
+  printf '%s\n' "$(basename "$interrupted")" | sudo tee "$install_state/pending" >/dev/null
+  sudo chmod 0600 "$install_state/pending"
+  if sudo bash deployments/install.sh --recover-install >"$work/interrupted-starting.log" 2>&1; then
+    echo "Unsafe post-start recovery accepted"; exit 1
+  fi
+  cat "$work/interrupted-starting.log"
+  grep -q "Automatic recovery is not safe" "$work/interrupted-starting.log"
+  test "$(sudo cat "$interrupted/phase")" = starting
+  test "$(sudo cat "$install_state/pending")" = "$(basename "$interrupted")"
+  sudo test -e "$install_state/activation-block"
+  test "$(sudo systemctl show -p MainPID --value conflux)" = 0
+  test "$(sudo systemctl show -p MainPID --value conflux-updater-control)" = 0
+  test "$(readlink /opt/conflux/current)" = releases/v0.4.0
+  sudo -u conflux python3 -c 'import sqlite3;c=sqlite3.connect("file:/var/lib/conflux/conflux.db?mode=ro",uri=True);assert c.execute("SELECT value FROM platform_settings WHERE key=?",("local-upgrade-check",)).fetchone()==("retained",);c.close()'
   sudo rm -rf -- "$signed"
 fi

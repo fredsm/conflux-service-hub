@@ -5,7 +5,7 @@ work=$(mktemp -d)
 ci_root=
 trap 'if [[ -n "$ci_root" && "$ci_root" == /var/lib/conflux-software-tools-ci.* ]]; then sudo rm -rf -- "$ci_root"; fi; rm -rf "$work"' EXIT
 version=v0.0.0-stage10-test
-CONFLUX_UPDATER_VERSION=v0.0.1 bash deployments/package-release.sh "$version" "$(git rev-parse HEAD)" "$work"
+CONFLUX_SUPERVISOR_VERSION=v0.0.2 CONFLUX_UPDATER_VERSION=v0.0.1 bash deployments/package-release.sh "$version" "$(git rev-parse HEAD)" "$work"
 openssl genpkey -algorithm ED25519 -out "$work/private.pem"
 openssl pkey -in "$work/private.pem" -pubout -out "$work/public.pem"
 openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$work/manifest.json" -out "$work/manifest.sig"
@@ -19,12 +19,19 @@ for arch in amd64 arm64; do
   tar -xOzf "$work/conflux-$version-linux-$arch.tar.gz" conflux-updater | cmp - "$work/conflux-updater-v0.0.1-linux-$arch"
   python3 - "$work" "$arch" <<'PY'
 import hashlib,json,pathlib,sys
-root=pathlib.Path(sys.argv[1]);u=json.loads((root/"manifest.json").read_text())["updater"]
+root=pathlib.Path(sys.argv[1]);m=json.loads((root/"manifest.json").read_text());u=m["updater"]
+assert m["supervisor"]=={"version":"v0.0.2","replacement_protocol":1}
+assert m["database_schema"]==26
 assert u["version"]=="v0.0.1" and u["replacement_protocol"]==1
 a,=[a for a in u["assets"] if a["arch"]==sys.argv[2]]
 p=root/a["name"];assert p.stat().st_size==a["size"] and hashlib.sha256(p.read_bytes()).hexdigest()==a["sha256"]
 PY
 done
+# Native supervisor identity matches the signed independently versioned catalog.
+native_arch=$(go env GOARCH)
+tar -xOzf "$work/conflux-$version-linux-$native_arch.tar.gz" conflux-updater-supervisor > "$work/supervisor-check"
+chmod 0700 "$work/supervisor-check"
+"$work/supervisor-check" -build-info | python3 -c 'import json,sys;assert json.load(sys.stdin)=={"version":"v0.0.2","replacement_protocol":1}'
 cp "$work/conflux-software-tools-$version-linux-amd64.tar.gz" "$work/original.tar.gz"
 printf x >> "$work/conflux-software-tools-$version-linux-amd64.tar.gz"
 if python3 deployments/install-software-tools.py --bundle "$work" --public-key "$work/public.pem" --verify-only --arch amd64; then
