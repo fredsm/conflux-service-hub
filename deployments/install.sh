@@ -105,9 +105,10 @@ lock_install(){
   # Check privileged parents before creating lock/state paths beneath them.
   root_dir /opt
   root_dir /var/lib
-  exec 9>/run/lock/conflux-install.lock
-  flock -n 9 || die "Another installer is running"
   private_dir "$state"
+  if exists "$state/install.lock"; then root_file "$state/install.lock"; fi
+  exec 9>>"$state/install.lock"
+  flock -n 9 || die "Another installer is running"
   if ! exists "$root"; then install -d -o root -g root -m 0755 "$root"; fi
   root_dir "$root"
   if exists "$root/.update.lock"; then root_file "$root/.update.lock"; fi
@@ -166,11 +167,323 @@ restore_before_start(){
   rm -f -- "$state/pending" || return 1
   sync -f "$state"
 }
+# The local component journal has a narrower fence than Fresh/Reinstall.
+# In particular, component-only repair never stops or fences Core.
+control_fence(){
+  local u d g
+  touch "$state/control-block" || return 1
+  sync -f "$state" || return 1
+  for u in "${units[1]}" "${units[2]}"; do
+    d="/etc/systemd/system/$u.d"
+    if exists "$d"; then root_dir "$d"; else install -d -o root -g root -m 0755 "$d" || return 1; fi
+    g="$d/98-conflux-component-guard.conf"
+    if exists "$g"; then root_file "$g"; fi
+    printf '%s\n' '[Service]' 'ExecCondition=+/usr/bin/test ! -e /var/lib/conflux-install/control-block' > "$g" || return 1
+    chmod 0644 "$g" || return 1
+    sync -f "$d" || return 1
+  done
+  systemctl daemon-reload
+}
+control_unfence(){ rm -f -- "$state/control-block" && sync -f "$state"; }
+stop_control(){
+  local u
+  for u in "${units[2]}" "${units[1]}"; do
+    if unit_loaded "$u"; then
+      systemctl stop "$u" || return 1
+      [[ $(systemctl show -p MainPID --value "$u") == 0 ]] || return 1
+      if systemctl is-active --quiet "$u"; then return 1; fi
+    fi
+  done
+}
+# No incumbent executable is invoked to obtain version or perform the swap.
+# Health uses the candidate's authenticated socket query and the running inode.
+start_control_verified(){
+  local expected=${1:-} info i
+  control_unfence || return 1
+  systemctl reset-failed "${units[1]}" || true
+  systemctl start "${units[1]}" || return 1
+  for ((i=0;i<30;i++)); do
+    if info=$("$journal/verified-updater" -installed-updater-info 2>/dev/null) &&
+       python3 -I -c 'import json,sys;d=json.loads(sys.argv[1]);sys.exit(bool(sys.argv[2]) and d["version"]!=sys.argv[2])' "$info" "$expected"; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+selected_files(){
+  case "$1" in
+    core) ;;
+    updater) printf '%s\n' conflux-updater .local-updater-version;;
+    supervisor) printf '%s\n' conflux-updater-supervisor .local-supervisor-version;;
+    all) printf '%s\n' conflux-updater conflux-updater-supervisor .local-updater-version .local-supervisor-version;;
+    *) return 1;;
+  esac
+}
+# Atomic file replacement on the executable's filesystem. Retained originals
+# are root-private copies made before the pending marker is published.
+atomic_component(){
+  local src=$1 name=$2 tmp
+  case "$name" in conflux-updater|conflux-updater-supervisor|.local-updater-version|.local-supervisor-version) ;; *) return 1;; esac
+  tmp=$(mktemp "$root/updater/.local-swap.XXXXXXXX") || return 1
+  cp --preserve=mode,ownership -- "$src" "$tmp" || return 1
+  sync -f "$tmp" || return 1
+  mv -T -- "$tmp" "$root/updater/$name" || return 1
+  sync -f "$root/updater"
+}
+verify_recovery_updater(){
+  local key=/etc/conflux/release-public.pem
+  root_file "$key"
+  for p in manifest.json manifest.sig verified-updater; do root_file "$journal/$p"; done
+  [[ $(stat -c %s "$journal/manifest.json") -le 1048576 && $(stat -c %s "$journal/manifest.sig") == 64 ]] || return 1
+  openssl pkeyutl -verify -pubin -inkey "$key" -rawin -in "$journal/manifest.json" -sigfile "$journal/manifest.sig" || return 1
+  python3 -I - "$journal" <<'PY'
+import hashlib,json,pathlib,platform,sys
+p=pathlib.Path(sys.argv[1]); m=json.loads((p/"manifest.json").read_text())
+arch={"x86_64":"amd64","aarch64":"arm64"}.get(platform.machine())
+a=[a for a in m["updater"]["assets"] if a["os"]=="linux" and a["arch"]==arch]
+b=p/"verified-updater"
+if len(a)!=1 or not 0<a[0]["size"]<=256*1024*1024 or b.stat().st_size!=a[0]["size"]: raise SystemExit("Invalid retained updater asset")
+with b.open("rb") as f: digest=hashlib.file_digest(f,"sha256").hexdigest()
+if digest!=a[0]["sha256"]: raise SystemExit("Retained updater digest mismatch")
+PY
+}
+# Return old/new only if an unambiguous terminal Core state is observed.
+# An unresolved database promotion must be handled by the existing updater
+# recovery rules, never by swapping release links or copying SQLite here.
+core_ready(){
+  local expected=$1 schema=$2 pid i
+  for ((i=0;i<30;i++)); do
+    pid=$(systemctl show -p MainPID --value conflux.service) || return 1
+    if [[ $pid =~ ^[1-9][0-9]*$ && $(readlink "/proc/$pid/exe") == "$root/releases/$expected/conflux" ]] &&
+       curl --noproxy '*' --fail --silent --max-time 2 http://127.0.0.1:8444/internal/ready 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not(d["status"]=="ok" and d["version"]==sys.argv[1] and d["database_schema"]==int(sys.argv[2])))' "$expected" "$schema" 2>/dev/null; then return 0; fi
+    sleep 1
+  done
+  return 1
+}
+core_outcome(){
+  python3 -I - "$journal" "$root" <<'PY'
+import json, pathlib, sys, os
+j,r=map(pathlib.Path,sys.argv[1:])
+old=(j/"core-source").read_text().strip()
+target=(j/"selection").read_text().split()[2]
+current=os.readlink(r/"current")
+p=pathlib.Path("/var/lib/conflux-updater/transaction.json")
+t=json.loads(p.read_text()) if p.exists() else None
+if current=="releases/"+target and t and t.get("next")==target and t.get("phase")=="committed": print("new")
+elif current=="releases/"+old and (not t or (t.get("phase")=="committed" and t.get("next")==old) or (t.get("phase")=="rolled-back" and t.get("previous")==old)): print("old")
+else: print("unknown")
+PY
+}
+# Only the native updater transaction is permitted to touch Core and SQLite.
+# Hand off the common update lock while retaining the installer lock and
+# the pending journal; the verified candidate takes the standard update lock.
+delegate_core(){
+  local operation=$1 rc=0
+  shift
+  flock -u 8 || return 1
+  update_locked=0
+  "$journal/verified-updater" "$operation" -local-install-id "$id" "$@" || rc=$?
+  flock -n 8 || return 1
+  update_locked=1
+  return "$rc"
+}
+restore_upgrade(){
+  local phase selected target outcome name expected
+  phase=$(cat "$journal/phase") || return 1
+  read -r kind selected target < "$journal/selection" || return 1
+  [[ $kind == upgrade && ( $selected == core || $selected == updater || $selected == supervisor || $selected == all ) ]] || return 1
+  if [[ $phase == committed || $phase == rolled-back ]]; then
+    [[ ! -e "$state/control-block" ]] && rm -f -- "$state/pending" && sync -f "$state"
+    return $?
+  fi
+  # Never mutate components if another update transaction took the lock.
+  if [[ ${update_locked:-1} == 0 ]]; then flock -n 8 || return 1; update_locked=1; fi
+  verify_recovery_updater || return 1
+  control_fence || return 1
+  stop_control || return 1
+  if [[ $phase == upgrade-core || $phase == upgrade-core-finished ]]; then
+    outcome=$(core_outcome) || return 1
+    if [[ $outcome == unknown && ${explicit_recovery:-0} == 1 && $phase == upgrade-core ]]; then
+      delegate_core -recover || return 1
+      outcome=$(core_outcome) || return 1
+    fi
+    [[ $outcome != unknown ]] || return 1
+    if [[ $outcome == new ]]; then
+      "$journal/verified-updater" -build-info >/dev/null || return 1
+      core_ready "$target" "$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["database_schema"])' "$journal/manifest.json")" || return 1
+      # Core committed. Do NOT replace its database or reverse its release.
+      set_phase upgrade-core-finished || return 1
+      if [[ $selected == all ]]; then
+        expected=$(cat "$journal/updater-version") || return 1
+        start_control_verified "$expected" || return 1
+      elif grep -Fxq "${units[1]}" "$journal/active"; then
+        start_control_verified || return 1
+      else control_unfence || return 1; fi
+      set_phase committed || return 1
+      rm -f -- "$state/pending" || return 1
+      sync -f "$state"
+      return $?
+    fi
+    # A durable old state (including an updater-verified rollback) permits
+    # restoring component files without touching the database.
+    [[ $phase != upgrade-core-finished ]] || return 1
+  elif [[ $phase != upgrade-prepared && $phase != upgrade-components && $phase != upgrade-restoring ]]; then return 1
+  fi
+  set_phase upgrade-restoring || return 1
+  while IFS= read -r name; do
+    [[ -n $name ]] || continue
+    if grep -Fxq -- "$name" "$journal/originals"; then
+      root_file "$journal/backup/$name"
+      (cd "$journal/backup" && sha256sum -c -- "$name.sha256") || return 1
+      atomic_component "$journal/backup/$name" "$name" || return 1
+    elif exists "$root/updater/$name"; then
+      root_file "$root/updater/$name"
+      # Preserve the newly introduced file before removing it from the live
+      # namespace. A missing original must remain missing after rollback.
+      if ! exists "$journal/backup/$name.failed"; then
+        cp -a -- "$root/updater/$name" "$journal/backup/$name.failed" || return 1
+        sync -f "$journal/backup" || return 1
+      fi
+      rm -f -- "$root/updater/$name" || return 1
+      sync -f "$root/updater" || return 1
+    fi
+  done < <(selected_files "$selected")
+  if grep -Fxq "${units[1]}" "$journal/active"; then
+    start_control_verified || return 1
+  else control_unfence || return 1; fi
+  set_phase rolled-back || return 1
+  rm -f -- "$state/pending" || return 1
+  sync -f "$state"
+}
+version_at_least(){
+  python3 -I -c 'import re,sys;v=lambda s:tuple(map(int,s[1:].split(".")));sys.exit(not(all(re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+",x) for x in sys.argv[1:]) and v(sys.argv[1])>=v(sys.argv[2])))' "$1" "$2"
+}
+check_component_version(){
+  local kind=$1 wanted=$2 known=0 old info meta="$root/updater/.local-$1-version"
+  if exists "$meta"; then
+    root_file "$meta"
+    old=$(cat "$meta")
+    version_at_least "$wanted" "$old" || die "$kind component downgrade or invalid recorded identity"
+    known=1
+  fi
+  if [[ $kind == updater ]]; then
+    if info=$("$work/verified-updater" -installed-updater-info 2>/dev/null); then
+      old=$(python3 -I -c 'import json,sys;print(json.loads(sys.argv[1])["version"])' "$info")
+      version_at_least "$wanted" "$old" || die "Updater downgrade is not supported"
+      known=1
+    fi
+    # The normal independent self-updater can advance past the installer
+    # record; terminal replacement history is another trusted lower bound.
+    if [[ -f /var/lib/conflux-updater/updater-replacement/journal.json ]]; then
+      old=$(python3 -I -c 'import json;d=json.load(open("/var/lib/conflux-updater/updater-replacement/journal.json"));print(d["next"] if d["phase"]=="committed" else d["previous"])')
+      version_at_least "$wanted" "$old" || die "Updater downgrade relative to replacement history"
+      known=1
+    fi
+  fi
+  if [[ $known == 0 && $repair_confirmed == 0 ]]; then
+    if [[ -t 0 ]]; then
+      read -r -p "Installed $kind identity unavailable. Repair using signed $wanted? Type REPAIR: " answer
+      [[ $answer == REPAIR ]] || die "Repair cancelled"
+    else die "Installed $kind version unavailable; explicit --confirm-repair required"; fi
+  fi
+}
+run_upgrade(){
+  local p name expected old_pid new_pid active
+  [[ -L "$root/current" && -d /var/lib/conflux-updater && ! -L /var/lib/conflux-updater ]] || die "Upgrade requires an established native installation"
+  root_dir "$root/updater"
+  for u in "${units[@]}"; do [[ -f /etc/systemd/system/$u ]] || die "Missing managed unit $u; use reinstall"; done
+  old_release=$(basename "$(readlink "$root/current")")
+  # A component-only repair can use its independently versioned catalog
+  # even when the bundle's Core is older; it never installs that Core.
+  if [[ $component == core || $component == all ]]; then
+    [[ $release != "$old_release" ]] && version_at_least "$release" "$old_release" || die "Core upgrade requires a newer release; use reinstall to repair same version"
+  fi
+  check_journals
+  if systemctl is-active --quiet "${units[2]}"; then die "Replacement supervisor active"; fi
+  if [[ $component == updater || $component == all ]]; then check_component_version updater "$updater_version"; fi
+  if [[ $component == supervisor || $component == all ]]; then check_component_version supervisor "$supervisor_version"; fi
+  while IFS= read -r name; do
+    [[ -n $name ]] || continue
+    if exists "$root/updater/$name"; then root_file "$root/updater/$name"; fi
+  done < <(selected_files "$component")
+  active=$(systemctl show -p ActiveState --value "${units[1]}")
+  [[ $active == active || $active == inactive || $active == failed ]] || die "Updater service transition in progress"
+  old_pid=$(systemctl show -p MainPID --value "${units[0]}")
+  journal=$(mktemp -d "$state/install-XXXXXXXXXXXX")
+  id=$(basename "$journal")
+  private_dir "$journal/backup"
+  : > "$journal/originals"; : > "$journal/active"
+  if [[ $active == active ]]; then echo "${units[1]}" > "$journal/active"; fi
+  printf '%s\n' "upgrade $component $release" > "$journal/selection"
+  printf '%s\n' "$old_release" > "$journal/core-source"
+  printf '%s\n' "$updater_version" > "$journal/updater-version"
+  printf '%s\n' "$supervisor_version" > "$journal/supervisor-version"
+  cp -a "$work/manifest.json" "$work/manifest.sig" "$work/verified-updater" "$journal/"
+  while IFS= read -r name; do
+    [[ -n $name ]] || continue
+    if exists "$root/updater/$name"; then
+      cp -a -- "$root/updater/$name" "$journal/backup/$name"
+      (cd "$journal/backup" && sha256sum -- "$name" > "$name.sha256")
+      echo "$name" >> "$journal/originals"
+    fi
+  done < <(selected_files "$component")
+  sync -f "$journal"
+  set_phase upgrade-prepared
+  printf '%s\n' "$id" > "$state/.pending"
+  sync -f "$state/.pending"
+  mv -T "$state/.pending" "$state/pending"
+  sync -f "$state"
+  control_fence
+  stop_control
+  check_journals
+  set_phase upgrade-components
+  if [[ $component == updater || $component == all ]]; then
+    atomic_component "$package/conflux-updater" conflux-updater
+    printf '%s\n' "$updater_version" > "$work/.local-updater-version"
+    atomic_component "$work/.local-updater-version" .local-updater-version
+  fi
+  if [[ $component == supervisor || $component == all ]]; then
+    atomic_component "$package/conflux-updater-supervisor" conflux-updater-supervisor
+    printf '%s\n' "$supervisor_version" > "$work/.local-supervisor-version"
+    atomic_component "$work/.local-supervisor-version" .local-supervisor-version
+  fi
+  if [[ $component != core ]]; then
+    expected=
+    if [[ $component == updater || $component == all ]]; then expected=$updater_version; fi
+    start_control_verified "$expected" || die "Candidate control service readiness failed"
+  fi
+  if [[ $component == core || $component == all ]]; then
+    control_fence
+    stop_control
+    set_phase upgrade-core
+    delegate_core -activate -offline "$work" -database /var/lib/conflux/conflux.db -health-address 127.0.0.1:8444 || die "Core update transaction failed; inspect updater journal"
+    [[ $(core_outcome) == new ]] || die "Core transaction did not commit"
+    set_phase upgrade-core-finished
+    if [[ $component == all ]]; then start_control_verified "$updater_version" || die "Post-upgrade updater readiness failed"
+    elif grep -Fxq "${units[1]}" "$journal/active"; then start_control_verified || die "Previous control service failed readiness"
+    else control_unfence; fi
+  else
+    new_pid=$(systemctl show -p MainPID --value "${units[0]}")
+    [[ $new_pid == "$old_pid" ]] || die "Core service changed unexpectedly during component repair"
+  fi
+  set_phase committed
+  rm -f -- "$state/pending"
+  sync -f "$state"
+  echo "Upgrade $component committed. Recovery copies: $journal/backup"
+}
+
 manager_exit(){
   local rc=$?
   trap - EXIT INT TERM
   if [[ $rc != 0 && -n ${journal:-} && -f "$journal/phase" && -f "$state/pending" ]]; then
-    if restore_before_start; then
+    if grep -q "^upgrade " "$journal/selection"; then
+      if restore_upgrade; then echo "Local upgrade recovery: $(cat "$journal/phase")." >&2
+      else
+        # Core may have accepted writes. Fence only the control plane, and
+        # retain both updater and installer journals for explicit recovery.
+        if [[ ${update_locked:-1} == 1 ]]; then control_fence || true; stop_control || true; fi
+        echo "Local upgrade interrupted; preserve Core and inspect $journal and /var/lib/conflux-updater/transaction.json." >&2
+      fi
+    elif restore_before_start; then
       echo "Installation failed before candidate start; previous installation restored." >&2
     else
       # A candidate may have opened the database. Never discard its writes.
@@ -191,6 +504,12 @@ if [[ ${1:-} == --recover-install ]]; then
   journal="$state/$id"
   [[ -d "$journal" ]] || die "Missing pending journal"
   private_dir "$journal"
+  if grep -q "^upgrade " "$journal/selection"; then
+    explicit_recovery=1
+    if restore_upgrade; then echo "Local upgrade recovery: $(cat "$journal/phase")."; exit 0; fi
+    if [[ ${update_locked:-1} == 1 ]]; then control_fence || true; stop_control || true; fi
+    die "Local upgrade recovery requires inspection; preserve Core state and both journals"
+  fi
   for area in /opt /var/lib /etc; do private_dir "$area/.conflux-install-archives"; private_dir "$area/.conflux-install-archives/$id"; done
   if ! restore_before_start; then
     fence || true; stop_units || true
@@ -205,13 +524,15 @@ if [[ ${1:-} == --bundle ]]; then
   [[ $# -ge 2 ]] || die "Missing signed bundle"
   bundle=$2
   shift 2
-  mode= db_choice= config_choice= confirmed=0
+  mode= db_choice= config_choice= component= confirmed=0 repair_confirmed=0
   while (($#)); do
     case "$1" in
       --mode) [[ $# -ge 2 ]] || die "Missing mode"; mode=$2; shift 2;;
       --database) [[ $# -ge 2 ]] || die "Missing database choice"; db_choice=$2; shift 2;;
       --configuration) [[ $# -ge 2 ]] || die "Missing configuration choice"; config_choice=$2; shift 2;;
       --confirm-reset) confirmed=1; shift;;
+      --component) [[ $# -ge 2 ]] || die "Missing component"; component=$2; shift 2;;
+      --confirm-repair) repair_confirmed=1; shift;;
       *) die "Unsupported argument: $1";;
     esac
   done
@@ -246,6 +567,7 @@ stable=lambda x: isinstance(x,str) and len(x)<=80 and re.fullmatch(r"v[0-9]+\.[0
 require(arch and m["format"]==1 and m.get("channel","stable")=="stable" and stable(m["version"]))
 require(m["update_protocol"]==m["migration_protocol"]==1 and 3<=m["minimum_source_schema"]<=m["database_schema"]<=2147483647)
 u=m["updater"]; require(stable(u["version"]) and u["replacement_protocol"]==1)
+s=m.get("supervisor"); require(isinstance(s,dict) and stable(s.get("version")) and s.get("replacement_protocol")==1)
 for assets,name,dest in ((u["assets"],f"conflux-updater-{u['version']}-linux-{arch}","verified-updater"),
                          (m["assets"],f"conflux-{m['version']}-linux-{arch}.tar.gz",None)):
     matches=[a for a in assets if a["os"]=="linux" and a["arch"]==arch]
@@ -262,10 +584,12 @@ for assets,name,dest in ((u["assets"],f"conflux-updater-{u['version']}-linux-{ar
 (work/"schema").write_text(str(m["database_schema"]))
 (work/"minimum").write_text(str(m["minimum_source_schema"]))
 (work/"updater-version").write_text(u["version"])
+(work/"supervisor-version").write_text(s["version"])
 PY
   release=$(cat "$work/release")
   target_schema=$(cat "$work/schema")
   updater_version=$(cat "$work/updater-version")
+  supervisor_version=$(cat "$work/supervisor-version")
   "$work/verified-updater" -build-info | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not (d["version"]==sys.argv[1] and d["replacement_protocol"]==d["update_protocol"]==d["migration_protocol"]==1))' "$updater_version"
   "$work/verified-updater" -offline "$work" -prepare-install "$work/package"
   package="$work/package"
@@ -275,11 +599,12 @@ PY
   "$package/conflux" -h > "$work/core-help" 2>&1
   grep -q -- "-setup-token" "$work/core-help" || die "Release predates secure setup-token support"
   "$package/conflux-migrator" -action capabilities | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(not (d["migration_protocol"]==1 and d["target_schema"]==int(sys.argv[1])))' "$target_schema"
+  "$package/conflux-updater-supervisor" -build-info | python3 -I -c 'import json,sys; d=json.load(sys.stdin);sys.exit(not(d["version"]==sys.argv[1] and d["replacement_protocol"]==1))' "$supervisor_version"
   # Validate the signed deployment files before any changes.
   for u in "${units[@]}"; do [[ -f "$package/deployments/systemd/$u" ]] || die "Missing signed unit $u"; done
 
   lock_install
-  ! exists "$state/pending" && ! exists "$state/activation-block" || die "Previous installation pending; inspect or use --recover-install"
+  ! exists "$state/pending" && ! exists "$state/activation-block" && ! exists "$state/control-block" || die "Previous installation pending; inspect or use --recover-install"
   # Detect and reject custom/mounted layouts; never move external data or
   # custom units. Only standard Stage 13AA native installations are accepted.
   python3 -I - "$package" "${paths[@]}" <<'PY'
@@ -322,7 +647,8 @@ for name in ("common.env","conflux.env","updater.env"):
 known={"require-initialized.conf":"[Service]\nExecStart=\nExecStart=/opt/conflux/current/conflux -require-initialized-db\n",
        "activation-guard.conf":"[Service]\nExecCondition=+/usr/bin/test ! -e /var/lib/conflux-updater/activation-block\n",
        "replacement-guard.conf":"[Service]\nExecStartPre=/opt/conflux/updater/conflux-updater-supervisor -guard-start\n",
-       "99-conflux-install-guard.conf":"[Service]\nExecCondition=+/usr/bin/test ! -e /var/lib/conflux-install/activation-block\n"}
+       "99-conflux-install-guard.conf":"[Service]\nExecCondition=+/usr/bin/test ! -e /var/lib/conflux-install/activation-block\n",
+       "98-conflux-component-guard.conf":"[Service]\nExecCondition=+/usr/bin/test ! -e /var/lib/conflux-install/control-block\n"}
 for unit in ("conflux.service","conflux-updater-control.service","conflux-updater-replace.service"):
     p=pathlib.Path("/etc/systemd/system")/unit
     if exists(p):
@@ -332,7 +658,7 @@ for unit in ("conflux.service","conflux-updater-control.service","conflux-update
         if not exists(d): continue
         protected(d,True)
         for f in d.iterdir():
-            permitted={"conflux.service":{"require-initialized.conf","activation-guard.conf"},"conflux-updater-control.service":{"replacement-guard.conf"},"conflux-updater-replace.service":set()}[unit]|{"99-conflux-install-guard.conf"}
+            permitted={"conflux.service":{"require-initialized.conf","activation-guard.conf"},"conflux-updater-control.service":{"replacement-guard.conf","98-conflux-component-guard.conf"},"conflux-updater-replace.service":{"98-conflux-component-guard.conf"}}[unit]|{"99-conflux-install-guard.conf"}
             require(base=="/etc/systemd/system" and f.name in permitted,"Unsupported unit override: "+str(f))
             protected(f); require(f.read_text()==known[f.name],"Modified managed override: "+str(f))
     require(not exists(pathlib.Path("/run/systemd/system")/unit),"Runtime unit override present")
@@ -345,7 +671,7 @@ PY
     fragment=$(systemctl show -p FragmentPath --value "$u")
     [[ -z $fragment || $fragment == "/etc/systemd/system/$u" ]] || die "Unsupported effective unit: $u"
     for drop in $(systemctl show -p DropInPaths --value "$u"); do
-      [[ $drop == "/etc/systemd/system/$u.d/require-initialized.conf" || $drop == "/etc/systemd/system/$u.d/activation-guard.conf" || $drop == "/etc/systemd/system/$u.d/replacement-guard.conf" || $drop == "/etc/systemd/system/$u.d/99-conflux-install-guard.conf" ]] || die "Unsupported effective override: $drop"
+      [[ $drop == "/etc/systemd/system/$u.d/require-initialized.conf" || $drop == "/etc/systemd/system/$u.d/activation-guard.conf" || $drop == "/etc/systemd/system/$u.d/replacement-guard.conf" || $drop == "/etc/systemd/system/$u.d/99-conflux-install-guard.conf" || ( $u != conflux.service && $drop == "/etc/systemd/system/$u.d/98-conflux-component-guard.conf" ) ]] || die "Unsupported effective override: $drop"
     done
   done
   existing=0
@@ -353,14 +679,18 @@ PY
   if [[ -z $mode ]]; then
     [[ -t 0 ]] || die "Specify --mode fresh or reinstall in unattended installations"
     echo "CONFLUX installation manager (existing=$existing), verified release $release"
-    echo "1) Fresh install  2) Reinstall  3) Upgrade (next checkpoint)  4) Exit"
+    echo "1) Fresh install  2) Reinstall  3) Upgrade  4) Exit"
     read -r -p "Selection: " choice
-    case "$choice" in 1) mode=fresh;; 2) mode=reinstall;; 3) die "Use existing signed updater for Core; local component upgrades follow 13AB.4";; 4) exit 0;; *) die "Invalid selection";; esac
+    case "$choice" in 1) mode=fresh;; 2) mode=reinstall;; 3) mode=upgrade;; 4) exit 0;; *) die "Invalid selection";; esac
     if [[ $mode == reinstall ]]; then
       read -r -p "Database, users and Vault keys (keep/reset): " db_choice
       read -r -p "Configuration (keep/reset): " config_choice
     fi
-    if [[ $existing == 1 ]]; then
+    if [[ $mode == upgrade ]]; then
+      echo "1) Core + migrator  2) Updater  3) Updater supervisor  4) All"
+      read -r -p "Component: " choice
+      case "$choice" in 1) component=core;; 2) component=updater;; 3) component=supervisor;; 4) component=all;; *) die "Invalid component";; esac
+    elif [[ $existing == 1 ]]; then
       read -r -p "Archive and replace existing installation? Type CONFIRM: " answer
       [[ $answer == CONFIRM ]] || die "Cancelled"
       confirmed=1
@@ -370,9 +700,13 @@ PY
     fresh) [[ -z $db_choice && -z $config_choice ]] || die "Fresh always resets data and configuration"; db_choice=reset; config_choice=reset;;
     reinstall) [[ $existing == 1 && -L "$root/current" && -f /etc/systemd/system/conflux.service ]] || die "Reinstall requires an existing standard installation; use fresh for partial installations"
        [[ $db_choice == keep || $db_choice == reset ]] && [[ $config_choice == keep || $config_choice == reset ]] || die "Specify --database keep/reset and --configuration keep/reset";;
-    upgrade) die "Local selected component upgrade follows 13AB.4";;
+    upgrade) [[ -z $db_choice && -z $config_choice && $confirmed == 0 ]] || die "Upgrade always preserves data and configuration"
+      [[ $component == core || $component == updater || $component == supervisor || $component == all ]] || die "Specify --component core/updater/supervisor/all"
+      run_upgrade
+      exit 0;;
     *) die "Unknown installation mode";;
   esac
+  [[ -z $component && $repair_confirmed == 0 ]] || die "Component options apply only to upgrade"
   [[ $existing == 0 || $confirmed == 1 ]] || die "Existing installation requires --confirm-reset (archives all affected state)"
   if [[ $db_choice == keep ]]; then
     [[ -f /var/lib/conflux/conflux.db && ! -L /var/lib/conflux/conflux.db ]] || die "Missing database"
@@ -471,7 +805,10 @@ if [[ -f "$here/../conflux-updater-supervisor" && -z $supervisor ]]; then
   echo "Pass the verified supervisor as the fifth argument" >&2; exit 2
 fi
 if [[ $manager == 0 ]]; then
-exec 9>/run/lock/conflux-install.lock
+root_dir /var/lib
+private_dir "$state"
+if exists "$state/install.lock"; then root_file "$state/install.lock"; fi
+exec 9>>"$state/install.lock"
 flock -n 9
 [[ ! -e /opt/conflux/current && ! -L /opt/conflux/current && ! -e /etc/systemd/system/conflux.service ]] || { echo "Existing installation; use future updater, not this installer" >&2; exit 1; }
 if [[ -n $migrator ]]; then
@@ -482,7 +819,7 @@ if [[ -n $migrator ]]; then
       { echo "Custom database path requires explicit offline initialization; stop" >&2; exit 1; }
   fi
 fi
-  [[ ! -e /var/lib/conflux-install/pending && ! -e /var/lib/conflux-install/activation-block ]] || die "Pending signed installation requires recovery"
+  [[ ! -e /var/lib/conflux-install/pending && ! -e /var/lib/conflux-install/activation-block && ! -e /var/lib/conflux-install/control-block ]] || die "Pending signed installation requires recovery"
 fi
 getent group conflux >/dev/null || groupadd --system conflux
 id conflux >/dev/null 2>&1 || useradd --system --gid conflux --home-dir /var/lib/conflux --no-create-home --shell /usr/sbin/nologin conflux
@@ -559,6 +896,10 @@ if [[ -n $supervisor ]]; then
   install -d -o root -g root -m 0755 /etc/systemd/system/conflux-updater-control.service.d
   printf "%s\n" "[Service]" "ExecStartPre=/opt/conflux/updater/conflux-updater-supervisor -guard-start" > /etc/systemd/system/conflux-updater-control.service.d/replacement-guard.conf
   chmod 0644 /etc/systemd/system/conflux-updater-control.service.d/replacement-guard.conf
+fi
+if [[ $manager == 1 ]]; then
+  printf '%s\n' "$updater_version" > "$root/updater/.local-updater-version"
+  printf '%s\n' "$supervisor_version" > "$root/updater/.local-supervisor-version"
 fi
 ln -s "releases/$release" /opt/conflux/current
 systemctl daemon-reload

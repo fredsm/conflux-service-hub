@@ -16,7 +16,7 @@ go build -trimpath -ldflags '-X main.version=v0.2.0' -o "$work/candidate" ./cmd/
 target_schema=$("$work/candidate" -schema-version)
 go build -trimpath -ldflags "-X github.com/fredsm/conflux-service-hub/internal/updater.BuildVersion=v0.1.0" -o "$work/conflux-updater" ./cmd/conflux-updater
 go build -trimpath -ldflags "-X github.com/fredsm/conflux-service-hub/internal/updater.BuildVersion=v0.2.0" -o "$work/updater-next" ./cmd/conflux-updater
-go build -trimpath -o "$work/conflux-updater-supervisor" ./cmd/conflux-updater-supervisor
+go build -trimpath -ldflags "-X main.version=v0.2.0" -o "$work/conflux-updater-supervisor" ./cmd/conflux-updater-supervisor
 go build -trimpath -o "$work/conflux-migrator" ./cmd/conflux-migrator
 openssl genpkey -algorithm ED25519 -out "$work/private.pem"
 openssl pkey -in "$work/private.pem" -pubout -out "$work/public.pem"
@@ -583,7 +583,7 @@ d,a,schema=sys.argv[1:];d=pathlib.Path(d)
 def asset(name):
     p=d/name
     return dict(name=name,os="linux",arch=a,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())
-m=dict(format=1,version="v0.2.0",channel="stable",database_schema=int(schema),update_protocol=1,migration_protocol=1,minimum_source_schema=3,assets=[asset(f"conflux-v0.2.0-linux-{a}.tar.gz")],updater=dict(version="v0.2.0",replacement_protocol=1,assets=[asset(f"conflux-updater-v0.2.0-linux-{a}")]))
+m=dict(format=1,version="v0.2.0",channel="stable",database_schema=int(schema),update_protocol=1,migration_protocol=1,minimum_source_schema=3,assets=[asset(f"conflux-v0.2.0-linux-{a}.tar.gz")],updater=dict(version="v0.2.0",replacement_protocol=1,assets=[asset(f"conflux-updater-v0.2.0-linux-{a}")]),supervisor=dict(version="v0.2.0",replacement_protocol=1))
 (d/"manifest.json").write_text(json.dumps(m))
 PY
   openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$dir/manifest.json" -out "$dir/manifest.sig"
@@ -668,5 +668,114 @@ for j in committed:
         assert a.stat().st_uid==0 and stat.S_IMODE(a.stat().st_mode)==0o700
     assert (pathlib.Path("/var/lib/.conflux-install-archives")/j.name/"_var_lib_conflux/conflux.db").is_file()
 PY
+  sudo rm -rf -- "$signed"
+
+  # 13AB.4: build one full signed catalog with independently versioned
+  # maintenance components, then exercise repairs without invoking incumbents.
+  go build -trimpath -ldflags '-X main.version=v0.3.0' -o "$work/core-local-next" ./cmd/conflux
+  go build -trimpath -ldflags '-X github.com/fredsm/conflux-service-hub/internal/updater.BuildVersion=v0.3.0' -o "$work/updater-local-next" ./cmd/conflux-updater
+  go build -trimpath -ldflags '-X main.version=v0.3.0' -o "$work/supervisor-local-next" ./cmd/conflux-updater-supervisor
+  local_bundle(){
+    local version=$1 core=$2 supervisor_bin=$3 out=$4 unsigned="$work/local-$1"
+    mkdir -p "$unsigned/payload/deployments/systemd"
+    cp "$core" "$unsigned/payload/conflux"
+    cp "$work/updater-local-next" "$unsigned/payload/conflux-updater"
+    cp "$supervisor_bin" "$unsigned/payload/conflux-updater-supervisor"
+    cp "$work/conflux-migrator" "$unsigned/payload/"
+    cp deployments/install.sh deployments/upgrade-updater.sh deployments/conflux.env "$unsigned/payload/deployments/"
+    cp deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service deployments/systemd/conflux-updater-replace.service "$unsigned/payload/deployments/systemd/"
+    cp "$work/updater-local-next" "$unsigned/conflux-updater-v0.3.0-linux-$arch"
+    tar -C "$unsigned/payload" -czf "$unsigned/conflux-$version-linux-$arch.tar.gz" conflux conflux-updater conflux-updater-supervisor conflux-migrator deployments
+    python3 - "$unsigned" "$version" "$arch" "$target_schema" <<'PY'
+import sys,json,hashlib,pathlib
+d,v,a,schema=sys.argv[1:];d=pathlib.Path(d)
+def asset(name):
+    p=d/name
+    return dict(name=name,os="linux",arch=a,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())
+m=dict(format=1,version=v,channel="stable",database_schema=int(schema),update_protocol=1,migration_protocol=1,minimum_source_schema=3,assets=[asset(f"conflux-{v}-linux-{a}.tar.gz")],updater=dict(version="v0.3.0",replacement_protocol=1,assets=[asset(f"conflux-updater-v0.3.0-linux-{a}")]),supervisor=dict(version="v0.3.0",replacement_protocol=1))
+(d/"manifest.json").write_text(json.dumps(m))
+PY
+    openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$unsigned/manifest.json" -out "$unsigned/manifest.sig"
+    sudo install -o root -g root -m 0600 "$unsigned/manifest.json" "$unsigned/manifest.sig" "$unsigned/conflux-updater-v0.3.0-linux-$arch" "$unsigned/conflux-$version-linux-$arch.tar.gz" "$out/"
+  }
+  signed=$(sudo mktemp -d /var/tmp/conflux-local-upgrade-ci.XXXXXXXX)
+  local_bundle v0.3.0 "$work/core-local-next" "$work/supervisor-local-next" "$signed"
+  # A real administrator and SQLite row must survive all upgrade choices.
+  printf '%s\n' 'local upgrade password' | sudo runuser -u conflux -- /opt/conflux/current/conflux -require-initialized-db -database /var/lib/conflux/conflux.db -bootstrap-admin upgradeadmin -password-stdin
+  sudo -u conflux python3 -c 'import sqlite3;c=sqlite3.connect("/var/lib/conflux/conflux.db");c.execute("INSERT INTO platform_settings(key,value) VALUES (?,?)",("local-upgrade-check","retained"));c.commit();c.close()'
+  preserved_key=$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)
+  unchanged_core=$(sudo systemctl show -p MainPID --value conflux)
+  supervisor=/opt/conflux/updater/conflux-updater-supervisor
+  # Broken installed supervisor must not be executed as a repair tool.
+  sudo systemctl stop conflux-updater-control
+  printf '#!/bin/sh\nexit 42\n' > "$work/broken-component"
+  sudo install -o root -g root -m 0755 "$work/broken-component" "$supervisor"
+  # Simulate the pre-13AB supervisor whose version is not recorded.
+  sudo rm -f /opt/conflux/updater/.local-supervisor-version
+  if sudo bash deployments/install.sh --bundle "$signed" --mode upgrade --component supervisor > "$work/local-confirm.log" 2>&1; then exit 1; fi
+  cat "$work/local-confirm.log"
+  grep -q "explicit --confirm-repair required" "$work/local-confirm.log"
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$unchanged_core"
+  sudo bash deployments/install.sh --bundle "$signed" --mode upgrade --component supervisor --confirm-repair
+  sudo cmp "$supervisor" "$work/supervisor-local-next"
+  sudo "$updater" -updater-health
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$unchanged_core"
+  health v0.2.0
+  # Broken installed updater is likewise replaced with the signed standalone
+  # binary, without restarting Core or reading its database from installer.
+  sudo systemctl stop conflux-updater-control
+  sudo install -o root -g root -m 0755 "$work/broken-component" "$updater"
+  sudo bash deployments/install.sh --bundle "$signed" --mode upgrade --component updater
+  sudo cmp "$updater" "$work/updater-local-next"
+  sudo "$updater" -updater-health
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$unchanged_core"
+  test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" = "$preserved_key"
+  # A signed supervisor reporting the correct identity but failing its guard
+  # must restore the previous supervisor and its originally active broker.
+  cat > "$work/supervisor-local-bad" <<'SH'
+#!/bin/sh
+if [ "$1" = "-build-info" ]; then
+  printf '%s\n' '{"version":"v0.3.0","replacement_protocol":1}'
+  exit 0
+fi
+exit 42
+SH
+  chmod 755 "$work/supervisor-local-bad"
+  local_bundle v0.3.0 "$work/core-local-next" "$work/supervisor-local-bad" "$signed"
+  if sudo bash deployments/install.sh --bundle "$signed" --mode upgrade --component supervisor > "$work/local-rollback.log" 2>&1; then
+    echo "Broken supervisor candidate unexpectedly accepted"; exit 1
+  fi
+  cat "$work/local-rollback.log"
+  grep -q 'Local upgrade recovery: rolled-back' "$work/local-rollback.log"
+  sudo cmp "$supervisor" "$work/supervisor-local-next"
+  sudo "$updater" -updater-health
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$unchanged_core"
+  sudo test ! -e /var/lib/conflux-install/pending
+  local_bundle v0.3.0 "$work/core-local-next" "$work/supervisor-local-next" "$signed"
+  if sudo "$updater" -offline "$signed" -activate -local-install-id install-aaaaaaaaaaaa; then
+    echo "Unauthorized local Core activation accepted"; exit 1
+  fi
+  test "$(sudo systemctl show -p MainPID --value conflux)" = "$unchanged_core"
+  sudo bash deployments/install.sh --bundle "$signed" --mode upgrade --component core
+  health v0.3.0
+  sudo "$updater" -updater-health
+  sudo cmp "$supervisor" "$work/supervisor-local-next"
+  sudo cmp "$updater" "$work/updater-local-next"
+  sudo test ! -e /var/lib/conflux-install/pending
+
+  # All may intentionally retain independent maintenance component versions.
+  # Core still advances through the original SQLite migration transaction.
+  go build -trimpath -ldflags '-X main.version=v0.4.0' -o "$work/core-local-all" ./cmd/conflux
+  local_bundle v0.4.0 "$work/core-local-all" "$work/supervisor-local-next" "$signed"
+  sudo bash deployments/install.sh --bundle "$signed" --mode upgrade --component all
+  health v0.4.0
+  sudo "$updater" -updater-health
+  sudo cmp "$supervisor" "$work/supervisor-local-next"
+  sudo cmp "$updater" "$work/updater-local-next"
+  test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" = "$preserved_key"
+  test "$(sudo sha256sum /etc/conflux/release-public.pem)" = "$pinned"
+  sudo -u conflux python3 -c 'import sqlite3;c=sqlite3.connect("/var/lib/conflux/conflux.db");assert c.execute("SELECT value FROM platform_settings WHERE key=?",("local-upgrade-check",)).fetchone()==("retained",);assert c.execute("SELECT count(*) FROM users WHERE username=?",("upgradeadmin",)).fetchone()==(1,);c.close()'
+  sudo test ! -e /var/lib/conflux-install/pending
+  sudo test ! -e /var/lib/conflux-install/control-block
   sudo rm -rf -- "$signed"
 fi

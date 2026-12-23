@@ -179,3 +179,5 @@ Stage 13AA: [Signed updater versioning, one-shot replacement supervisor, rollbac
 Stage 13AB.1: [Native installation modes plan and secure first-administrator setup](stage-13-installation-modes.md), unchanged schema 26. Installer lifecycle and independent component repair are subsequent checkpoints; both CI workflows required.
 
 Stage 13AB.2–3: signed native installer preflight, Fresh and Reinstall modes, persistent installation journal and archival/recovery on unchanged schema 26. Component-only Upgrade remains 13AB.4. Both CI workflows and target-host acceptance required.
+
+Stage 13AB.4: signed independent local Core/migrator, updater, supervisor and all-component upgrades with persistent component backup/recovery and supervisor version identity, unchanged schema 26. Native CI and 13AB.5 acceptance required before signed release.

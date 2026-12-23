@@ -122,6 +122,21 @@ func updaterInfo(ctx context.Context,path string)(UpdaterBuildInfo,error){
  return result,nil
 }
 
+// InstalledUpdaterInfo queries the running broker without invoking its disk
+// executable. This is used by independent local repair and downgrade checks.
+func InstalledUpdaterInfo(ctx context.Context,root string)(UpdaterBuildInfo,error){
+ var info UpdaterBuildInfo
+ ctx,cancel:=context.WithTimeout(ctx,3*time.Second);defer cancel()
+ pid,e:=systemctl(ctx,"show","--property=MainPID","--value",updaterControlUnit)
+ if e!=nil{return info,e}
+ n,e:=strconv.Atoi(pid);if e!=nil||n<=0{return info,errors.New("updater service is not running")}
+ disk,de:=os.Stat(updaterPath(root));running,re:=os.Stat(filepath.Join("/proc",pid,"exe"))
+ if de!=nil||re!=nil||!os.SameFile(disk,running){return info,errors.New("updater process identity mismatch")}
+ status,e:=(updatecontrol.Client{}).Call(ctx,updatecontrol.Request{Action:"status"})
+ if e!=nil||!status.KeyReady||!stableVersion(status.UpdaterVersion)||status.ReplacementProtocol!=ReplacementProtocol||status.UpdateProtocol!=UpdateProtocol||status.MigrationProtocol!=MigrationProtocol{return info,errors.New("incompatible or unavailable installed updater")}
+ return UpdaterBuildInfo{Version:status.UpdaterVersion,ReplacementProtocol:status.ReplacementProtocol,UpdateProtocol:status.UpdateProtocol,MigrationProtocol:status.MigrationProtocol},nil
+}
+
 // Verify the running service executable identity as well as the authenticated
 // root-peer control socket's reported build version. Core is never probed or stopped.
 func ProbeUpdater(ctx context.Context,root,version string)error{
