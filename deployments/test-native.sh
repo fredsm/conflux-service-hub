@@ -697,6 +697,18 @@ for j in committed:
 PY
   sudo rm -rf -- "$signed"
 
+  # Fresh intentionally resets management configuration. Check that the
+  # prior proxy policy was not carried forward, then explicitly configure
+  # the disposable host for the authenticated upgrade/recovery checks.
+  sudo cmp deployments/conflux.env /etc/conflux/conflux.env
+  sudo systemctl stop conflux
+  printf '%s\n' 'CONFLUX_LISTEN=127.0.0.1:8443' 'CONFLUX_MANAGEMENT_MODE=trusted-proxy' 'CONFLUX_TRUSTED_PROXIES=127.0.0.1' 'CONFLUX_PROXY_HOST=conflux.test' | sudo tee /etc/conflux/conflux.env >/dev/null
+  sudo systemctl reset-failed conflux
+  sudo systemctl start conflux
+  health v0.2.0
+  curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "${proxy_headers[@]}" "$proxy_base/healthz" >/dev/null
+  upgrade_config_hash=$(sudo sha256sum /etc/conflux/conflux.env)
+
   # Version records must be private even under an inherited directory ACL.
   test "$(sudo stat -c '%u:%a' /opt/conflux/updater/.local-updater-version)" = 0:600
   test "$(sudo stat -c '%u:%a' /opt/conflux/updater/.local-supervisor-version)" = 0:600
@@ -924,7 +936,9 @@ PY
   test "$(sudo sha256sum /var/lib/conflux/conflux.db.vault-keys/key-0000000001)" = "$preserved_key"
   test "$(sudo sha256sum /etc/conflux/release-public.pem)" = "$pinned"
   sudo -u conflux python3 -c 'import sqlite3;c=sqlite3.connect("/var/lib/conflux/conflux.db");assert c.execute("PRAGMA integrity_check").fetchone()==("ok",);assert c.execute("SELECT value FROM platform_settings WHERE key=?",("local-upgrade-check",)).fetchone()==("retained",);assert c.execute("SELECT count(*) FROM users WHERE username=?",("upgradeadmin",)).fetchone()==(1,);c.close()'
-  curl --fail --silent "$proxy_base/management/v1/auth/login" "${proxy_headers[@]}" -H 'Origin: https://conflux.test' -H 'Content-Type: application/json' -d '{"username":"upgradeadmin","password":"local upgrade password"}' | python3 -c 'import json,sys;assert json.load(sys.stdin)["csrf_token"]'
+  test "$(sudo sha256sum /etc/conflux/conflux.env)" = "$upgrade_config_hash"
+  curl --fail --silent --show-error -o "$work/recovery-login" "${proxy_headers[@]}" -H 'Origin: https://conflux.test' -H 'Content-Type: application/json' -d '{"username":"upgradeadmin","password":"local upgrade password"}' "$proxy_base/management/v1/auth/login"
+  python3 -c 'import json,sys;assert json.load(sys.stdin)["csrf_token"]' < "$work/recovery-login"
 
   # Last, on this disposable runner only: once a candidate may have
   # written, automatic Fresh/Reinstall rollback must refuse and retain
