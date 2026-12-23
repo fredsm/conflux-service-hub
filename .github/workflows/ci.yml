@@ -37,6 +37,7 @@ jobs:
           node --check internal/management/web/network-services.js
           node --check internal/management/web/orchestration.js
           node --check internal/management/web/operations.js
+          node web/update-ui-test.cjs
           node web/orchestration-ui-test.cjs
           node web/network-ui-test.cjs
           node web/software-ui-test.cjs

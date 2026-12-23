@@ -23,3 +23,14 @@ The new broker refetches the originally approved stable tag and revalidates exac
 ## Verification
 
 Unit fixtures exercise signed independent version selection, schema compatibility, unknown protocol deferral, tampered catalog rejection, exact committed handoff matching, old/rolled-back updater rejection, restart reconciliation and mutation fences. Both Go Foundation and Native Deployment CI must pass before 13AC.3. End-to-end real handoff and interrupted Core failure fixtures remain 13AC.4–5.
+
+
+## 13AC.3: Update Manager
+
+The running updater advertises component plan protocol 1 even before a check. Core does not infer updater capability from release versions. On a compatible stable broker, **Check for updates** runs `check-plan`; the component version table shows signed available Core, updater and supervisor versions, actual observed source versions and database schemas. The recommended action is explicitly confirmed with the exact release and plan ID. It selects Core + Migrator only, Updater only, or Updater first then Core + Migrator based on newer independent versions. Supervisor version changes or missing identity are advisory; no supervisor mutation is offered. Incompatible Core and unknown newer Core protocols cannot be installed through the Core-only option.
+
+One verified catalog check populates eligible independent Core/updater candidates with the same signed manifest digest. Advanced independent checks and installs retain the existing separate endpoints and invalidate the old recommendation; combined discovery failure does not prevent a separate eligible component check. Recommendations are not applied on page load, check, or polling. Pending operations and temporary status loss disable conflicting mutations, and status polling preserves the last observed progress through updater handoff without resubmitting anything. The final outcome is reported by the durable broker and component journals. The UI distinguishes preparation, handoff, Core activation, completion and interrupted/failed state.
+
+Old brokers without the capability flag display the existing independent update controls, enabling migration from v0.0.7. Development remains manual Core-only; scheduled automatic installation remains stable same-schema Core-only. The backend retains all signed manifest, permission, conflict and migration checks. No new UI path replaces the supervisor, alters signing trust or bypasses confirmation.
+
+The deterministic Node component test covers exact approval payloads and disabled actions. Browser smoke covers legacy fallback, recommended combined approval with exact plan ID, cancellation, temporary control service loss, mutation fencing, Core-only/updater-only options, incompatible/current catalogs and supervisor advisory. Native failure/recovery acceptance follows in 13AC.4–5. Schema 26 and release packaging are unchanged.

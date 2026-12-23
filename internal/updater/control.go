@@ -101,7 +101,10 @@ func summarize(t Transaction)updatecontrol.Transaction{return updatecontrol.Tran
 
 func (b *controlBroker) snapshotLocked() updatecontrol.Status {
 	s:=b.status
-	s.UpdaterVersion=BuildVersion
+	s.ComponentPlanProtocol=updatecontrol.ComponentPlanProtocol
+ s.PlanInstallable=false
+ s.SupervisorVersion=b.supervisorIdentity()
+ s.UpdaterVersion=BuildVersion
 	s.ReplacementProtocol=ReplacementProtocol
 	if t,e:=readReplacement(b.state);e==nil&&t!=nil{x:=t.UpdaterReplacement;s.UpdaterReplacement=&x}else if e!=nil{s.UpdaterReplacement=&updatecontrol.UpdaterReplacement{Phase:"manual-recovery",Error:"Invalid replacement journal; local inspection required."}}
 	if s.UpdaterCandidate!=nil&&checkUpgrade(BuildVersion,s.UpdaterCandidate.Version)!=nil{s.UpdaterCandidate=nil}
@@ -115,6 +118,7 @@ func (b *controlBroker) snapshotLocked() updatecontrol.Status {
 		if h.Pending!=nil {x:=summarize(*h.Pending);s.Transaction=&x}
 		for _,t:=range h.Completed{s.History=append(s.History,summarize(t))}
 	} else {s.Current="";s.Transaction=nil}
+ if s.Plan!=nil&&s.Plan.CoreFrom==s.Current&&s.Plan.UpdaterFrom==BuildVersion&&s.Plan.SupervisorFrom==s.SupervisorVersion&&s.Channel=="stable"{s.PlanInstallable=installablePlan(*s.Plan)}
 	return s
 }
 func (b *controlBroker) snapshot()updatecontrol.Status{b.mu.Lock();defer b.mu.Unlock();return b.snapshotLocked()}
@@ -190,9 +194,17 @@ func (b *controlBroker) perform(req updatecontrol.Request, c *updatecontrol.Cand
 	case "check-plan":
         e=b.phase("checking-plan")
         if e==nil{
-         var plan updatecontrol.ComponentPlan
-         plan,e=b.checkPlan(ctx)
-         if e==nil{b.mu.Lock();b.status.Plan=&plan;e=b.saveLocked();b.mu.Unlock()}
+         var discovered planDiscovery
+         discovered,e=b.checkPlan(ctx)
+         if e==nil{
+          b.mu.Lock()
+          b.status.Plan=&discovered.plan
+          b.status.Candidate=discovered.core
+          b.status.UpdaterCandidate=discovered.updater
+          b.status.LastCheck=time.Now().Unix()
+          if discovered.core==nil||b.status.Staged!=discovered.core.Version{b.status.Staged=""}
+          e=b.saveLocked();b.mu.Unlock()
+         }
         }
     case "check-updater":
         e=b.phase("checking-updater")
@@ -257,7 +269,10 @@ func (b *controlBroker) request(req updatecontrol.Request,scheduled bool)(update
  }
  old:=b.status
 	b.status.Job=updatecontrol.Job{Action:req.Action,Phase:"queued",Started:time.Now().Unix()}
- if req.Action=="check-plan"||req.Action=="install"||req.Action=="install-updater"{b.status.Plan=nil}
+ if req.Action=="check-plan"||req.Action=="install"||req.Action=="install-updater"||(!scheduled&&(req.Action=="check"||req.Action=="check-updater")){b.status.Plan=nil}
+ if req.Action=="check-plan"{b.status.Candidate=nil;b.status.UpdaterCandidate=nil}
+ if !scheduled&&req.Action=="check"{b.status.Candidate=nil}
+ if req.Action=="check-updater"{b.status.UpdaterCandidate=nil}
  if selectedPlan!=nil{
   b.status.Combined=&updatecontrol.CombinedOperation{Plan:*selectedPlan,Phase:"preparing",Started:b.status.Job.Started}
   b.status.Plan=nil

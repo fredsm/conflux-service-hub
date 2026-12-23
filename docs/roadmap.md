@@ -185,3 +185,5 @@ Stage 13AB.4: signed independent local Core/migrator, updater, supervisor and al
 Stage 13AB.5: [Native signed lifecycle acceptance, interrupted-journal recovery fixtures and target-LXC checklist](stage-13-installation-modes.md#13ab5-release-and-interruption-acceptance), with independent supervisor release-version input and unchanged schema 26. Both CI workflows must pass before publishing the next signed release; target LXC acceptance remains separate.
 
 Stage 13AC.1–2: [Signed component discovery and persistent combined upgrade backend](stage-13-component-update-plan.md) on schema 26. Existing UI/scheduled Core behavior remains unchanged; supervisor replacement local only. 13AC.3–5 complete UI, recovery/security fixtures and acceptance after both CI workflows.
+
+Stage 13AC.3: [Update Manager recommended and advanced component selection, capability negotiation and combined progress](stage-13-component-update-plan.md#13ac3-update-manager) on schema 26. Both CI workflows required before recovery/security and native release acceptance.

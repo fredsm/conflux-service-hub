@@ -327,24 +327,98 @@ function Login({signIn,message,api}){
   secure&&(available||setup)&&h(Button,{type:"button",disabled:busy,onClick:toggle},setup?"Back to sign in":"First-time administrator setup"),
   !available&&!setup&&h("p",{className:"small muted"},"First installation? Generate a setup token or provision the administrator locally.")));
 }
+// This capability is advertised by the independent broker. Core and updater
+// versions are not coupled, so never infer support from the web build version.
 function Updates({api,refresh,open}){
- const [state,setState]=useState(null),[error,setError]=useState(""),[loading,setLoading]=useState(true);
- useEffect(()=>{let live=true,busy=false;const fetchStatus=async()=>{if(busy)return;busy=true;try{const s=await api("/updates");if(live){setState(s);setError("")}}catch(e){if(live)setError(e.message)}finally{busy=false;if(live)setLoading(false)}};fetchStatus();const timer=setInterval(fetchStatus,3000);return()=>{live=false;clearInterval(timer)}},[api,refresh]);
- const action=(name,version)=>api("/updates","POST",{action:name,...(version?{version}:{})}).then(s=>{setState(s);return {message:"Update request accepted. Monitor the progress below."}});
- const candidate=state?.candidate,job=state?.job,tx=state?.transaction,replacement=state?.updater_replacement,updaterCandidate=state?.updater_candidate,replacing=!!replacement&&!["committed","rolled-back","failed"].includes(replacement.phase),working=(!!job?.started&&!job.finished)||replacing;
- const settings=()=>open({title:"Update preferences",description:"Automatic installation is off by default. Stable same-schema releases only may install automatically; schema migrations always require manual confirmation. Scheduled checks run every 24 hours.",fields:[field("channel","Release channel","select",{value:state.channel,options:options("stable","development")}),field("automatic","Automatic updates","select",{value:state.automatic,options:options("disabled","check","install")})],submit:async v=>{if(v.channel==="development"&&v.automatic==="install")throw new Error("Automatic installation is available only for stable releases.");const s=await api("/updates","POST",{action:"settings",...v});setState(s);return {message:"Update preferences saved."}}});
- return h(React.Fragment,null,h(PageHeading,{title:"Update Manager",description:"Signed application releases and independent native updater",actions:state&&h(Button,{onClick:settings,disabled:working},"Preferences")}),
- error&&h("div",{role:"alert",className:"notice error"},error, state&&" The independent updater may be restarting Conflux; status will retry."),
+ const [state,setState]=useState(null),[error,setError]=useState(""),[loading,setLoading]=useState(true),[posting,setPosting]=useState(false);
+ const sequence=useRef({epoch:0,posting:false});
+ useEffect(()=>{let live=true,busy=false;const fetchStatus=async()=>{
+  if(busy||sequence.current.posting)return;busy=true;const epoch=sequence.current.epoch;
+  try{const s=await api("/updates");if(live&&epoch===sequence.current.epoch){setState(s);setError("")}}
+  catch(e){if(live&&epoch===sequence.current.epoch)setError(e.message)}
+  finally{busy=false;if(live)setLoading(false)}
+ };fetchStatus();const timer=setInterval(fetchStatus,3000);return()=>{live=false;clearInterval(timer)}},[api,refresh]);
+ const mutate=async request=>{
+  if(sequence.current.posting)throw new Error("An update request is already in progress.");
+  sequence.current.posting=true;sequence.current.epoch++;setPosting(true);
+  try{const s=await api("/updates","POST",request);setState(s);setError("");return s}
+  catch(e){setError(e.message);throw e}
+  finally{sequence.current.posting=false;setPosting(false)}
+ };
+ const action=async(name,version,planID)=>{
+  await mutate({action:name,...(version?{version}:{}),...(planID?{plan_id:planID}:{})});
+  return {message:"Update request accepted. Monitor the progress below."}
+ };
+ const candidate=state?.candidate,job=state?.job,tx=state?.transaction,replacement=state?.updater_replacement,updaterCandidate=state?.updater_candidate,combined=state?.combined;
+ const replacing=!!replacement&&!["committed","rolled-back","failed"].includes(replacement.phase);
+ const corePending=!!tx&&!["committed","rolled-back"].includes(tx.phase);
+ const combining=!!combined&&!combined.finished;
+ const working=posting||(!!job?.started&&!job.finished)||replacing||combining||corePending;
+ const blocked=working||!!error||!state?.key_ready;
+ const planned=state?.channel==="stable"&&state?.component_plan_protocol===1,plan=planned?state.plan:null;
+ const planCurrent=!!plan&&plan.core_from===state.current&&plan.updater_from===state.updater_version&&(plan.supervisor_from||"")===(state.supervisor_version||"");
+ const canRecommended=planCurrent&&state.plan_installable===true&&(plan.upgrade_core||plan.upgrade_updater);
+ const independentCore=!plan&&!!candidate&&candidate.version!==state?.current&&candidate.compatibility!=="incompatible";
+ const independentUpdater=!plan&&!!updaterCandidate&&updaterCandidate.version!==state?.updater_version;
+ const canCore=independentCore||(planCurrent&&plan.upgrade_core&&["ready","migration-required"].includes(plan.core_status)&&candidate?.version===plan.core_version&&candidate?.digest===plan.manifest_digest);
+ const canUpdater=independentUpdater||(planCurrent&&plan.upgrade_updater&&updaterCandidate?.version===plan.updater_version&&updaterCandidate?.release===plan.release&&updaterCandidate?.digest===plan.manifest_digest);
+ const settings=()=>open({title:"Update preferences",description:"Automatic installation is off by default. Scheduled installation remains Core-only, stable and same-schema; updater replacement and schema migrations require manual confirmation. Scheduled checks run every 24 hours.",fields:[field("channel","Release channel","select",{value:state.channel,options:options("stable","development")}),field("automatic","Automatic updates","select",{value:state.automatic,options:options("disabled","check","install")})],submit:async v=>{if(v.channel==="development"&&v.automatic==="install")throw new Error("Automatic installation is available only for stable releases.");await mutate({action:"settings",...v});return {message:"Update preferences saved."}}});
+ const coreWarning="Conflux will restart. The updater backs up the stopped database, validates the signed migration on an isolated copy, and verifies readiness. A failure after a schema-changing release may have written requires local recovery; preserve your Vault key backup.";
+ const updaterWarning="Only the updater control service restarts. Core and SQLite remain online. The supervisor verifies the signed candidate and retains the previous updater.";
+ const coreOnly=()=>askConfirm(open,"Install Core "+candidate.version,coreWarning+" Updater and supervisor versions will remain unchanged.",()=>action("install",candidate.version),true);
+ const updaterOnly=()=>askConfirm(open,"Install updater "+updaterCandidate.version,updaterWarning+" Core and supervisor versions remain unchanged. Scheduled automatic installation will be disabled until re-enabled.",()=>action("install-updater",updaterCandidate.version),true);
+ const stageCore=()=>askConfirm(open,"Download and stage "+candidate.version,"Verify the signed package and stage Core without stopping Conflux.",()=>action("stage",candidate.version));
+ const summary=p=>[p.upgrade_updater&&"Updater "+p.updater_from+" → "+p.updater_version,p.upgrade_core&&"Core + Migrator "+p.core_from+" → "+p.core_version].filter(Boolean).join("; ");
+ const recommended=()=>askConfirm(open,"Install recommended update",summary(plan)+". "+(plan.upgrade_updater&&plan.upgrade_core?"Updater is replaced and verified first. Core activation will not start unless replacement commits. ":"")+(plan.upgrade_core?coreWarning+" Database schema "+plan.source_schema+" → "+plan.target_schema+". ":"")+(plan.upgrade_updater?"Updater replacement disables scheduled automatic installation until re-enabled. ":"")+"Supervisor is never replaced from the UI.",()=>action("install-plan",plan.release,plan.id),true);
+ const coreLabel=plan?({ready:"Update available","migration-required":"Migration required","requires-updater":"New updater required",incompatible:"Incompatible",current:"Current",older:"Installed is newer"}[plan.core_status]||"Check again"):"Not checked";
+ const componentRows=[
+  {name:"Core + Migrator",installed:state?.current||"Unknown",available:plan?.core_version||candidate?.version||"—",status:!plan&&candidate?(candidate.compatibility==="incompatible"?"Incompatible":"Independently checked"):coreLabel,tone:plan?.core_status==="incompatible"?"bad":plan?.upgrade_core&&plan.core_status!=="requires-updater"?"good":""},
+  {name:"Updater",installed:state?.updater_version||"Unknown",available:plan?.updater_version||updaterCandidate?.version||"—",status:plan?(plan.upgrade_updater?"Update available":plan.updater_version===state.updater_version?"Current":"No newer signed version"):updaterCandidate?"Independently checked":"Not checked",tone:plan?.upgrade_updater?"good":""},
+  {name:"Supervisor",installed:state?.supervisor_version||plan?.supervisor_from||"Unknown",available:plan?.supervisor_version||"—",status:plan?.supervisor_manual?"Local installer required":plan?.supervisor_version?"Local maintenance only":"Not checked",tone:""},
+  {name:"Database schema",installed:fmt(plan?.source_schema),available:fmt(plan?.target_schema),status:plan?(plan.source_schema===plan.target_schema?"Unchanged":!plan.upgrade_core?"Not selected":plan.core_status==="incompatible"?"Incompatible":"Migration required"):"Not checked",tone:plan?.core_status==="incompatible"?"bad":""}
+ ];
+ const check=()=>askConfirm(open,"Check for updates",planned?"Verify the latest stable signed release and compare independent component versions.":"Verify the latest signed Core release in the selected channel.",()=>action(planned?"check-plan":"check"));
+ return h(React.Fragment,null,h(PageHeading,{title:"Update Manager",description:"Verify signed releases and update Conflux components",actions:state&&h(Button,{onClick:settings,disabled:working||!!error},"Preferences")}),
+ error&&h("div",{role:"alert",className:"notice error"},error,state&&" Status will retry automatically. Do not resubmit an update while its outcome is unknown."),
  !state?h(Panel,{title:"Updater"},h(Empty,null,loading?"Loading update status…":"Control service unavailable. Install and start the independent updater on the host.")):
- h(React.Fragment,null,h(Panel,{title:"Release status",actions:h(Button,{primary:true,disabled:working||!state.key_ready,onClick:()=>askConfirm(open,"Check for updates","Verify the latest signed release in the selected channel.",()=>action("check"))},"Check for updates")},
- h("dl",{className:"details"},h("dt",null,"Installed"),h("dd",null,state.current||"Unknown"),h("dt",null,"Available"),h("dd",null,candidate?.version||"No verified newer release"),h("dt",null,"Channel"),h("dd",null,state.channel),h("dt",null,"Trusted signing key"),h("dd",null,h(Pill,{state:state.key_ready?"good":"bad"},state.key_ready?"Ready":"Not provisioned")),h("dt",null,state.update_protocol?"Updater protocol / migration protocol":"Updater supported schema"),h("dd",null,state.update_protocol?`${state.update_protocol} / ${state.migration_protocol}`:state.supported_schema),h("dt",null,"Last check"),h("dd",null,date(state.last_check)),h("dt",null,"Automatic updates"),h("dd",null,state.automatic),h("dt",null,"Next scheduled check"),h("dd",null,date(state.next_check))),
- candidate&&h("div",{className:"row"},h(Button,{disabled:working||candidate.compatibility==="incompatible",onClick:()=>askConfirm(open,"Download and stage "+candidate.version,"Verify the signed package and stage it without stopping Conflux.",()=>action("stage",candidate.version))},"Download & stage"),h(Button,{primary:true,disabled:working||candidate.compatibility==="incompatible",onClick:()=>askConfirm(open,"Install "+candidate.version,"Conflux will restart. The updater backs up the stopped database, validates the signed migration on an isolated copy, and verifies readiness. A failure after a schema-changing release may have written requires local recovery; preserve your Vault key backup.",()=>action("install",candidate.version),true)},"Install now")),
- candidate&&h("p",{className:"muted small"},"Target database schema: "+candidate.schema+(candidate.compatibility?" · "+candidate.compatibility:"")+(candidate.minimum_source_schema?" · Minimum source schema: "+candidate.minimum_source_schema:"")+(state.staged===candidate.version?" · Package staged":"")),
- candidate?.notes&&h("div",null,h("h3",null,"Release notes"),h("pre",null,candidate.notes))),
- state.replacement_protocol&&h(Panel,{title:"Independent updater",actions:h(Button,{disabled:working||!state.key_ready,onClick:()=>action("check-updater")},"Check updater")},
- h("dl",{className:"details"},h("dt",null,"Installed updater"),h("dd",null,state.updater_version),h("dt",null,"Available updater"),h("dd",null,updaterCandidate?.version||"No verified newer updater"),replacement&&h("dt",null,"Replacement"),replacement&&h("dd",null,replacement.previous+" → "+replacement.next+" · "+replacement.phase),replacement?.error&&h("dt",null,"Result"),replacement?.error&&h("dd",null,replacement.error)),
- updaterCandidate&&h(Button,{primary:true,disabled:working,onClick:()=>askConfirm(open,"Install updater "+updaterCandidate.version,"Only the updater control service restarts. Core and SQLite remain online. The signed candidate is verified and the previous updater retained.",()=>action("install-updater",updaterCandidate.version),true)},"Install updater")),
- h(Panel,{title:"Progress"},job?.started?h("dl",{className:"details"},h("dt",null,"Action"),h("dd",null,job.action),h("dt",null,"Phase"),h("dd",null,h(State,{value:job.phase})),h("dt",null,"Started"),h("dd",null,date(job.started)),h("dt",null,"Finished"),h("dd",null,date(job.finished)),job.error&&h("dt",null,"Result"),job.error&&h("dd",null,job.error)):h(Empty,null,"No update requested."),tx&&h("p",null,"Transaction: "+tx.previous+" → "+tx.next+" · "+tx.phase)),
+ h(React.Fragment,null,
+ h(Panel,{title:"Release status",actions:h(Button,{primary:true,disabled:blocked,onClick:check},"Check for updates")},
+ h("dl",{className:"details"},h("dt",null,"Installed Core"),h("dd",null,state.current||"Unknown"),h("dt",null,"Channel"),h("dd",null,state.channel),h("dt",null,"Trusted signing key"),h("dd",null,h(Pill,{state:state.key_ready?"good":"bad"},state.key_ready?"Ready":"Not provisioned")),h("dt",null,state.update_protocol?"Updater protocol / migration protocol":"Updater supported schema"),h("dd",null,state.update_protocol?`${state.update_protocol} / ${state.migration_protocol}`:state.supported_schema),h("dt",null,"Last check"),h("dd",null,date(state.last_check)),h("dt",null,"Automatic Core updates"),h("dd",null,state.automatic),h("dt",null,"Next scheduled check"),h("dd",null,date(state.next_check)))),
+ planned?h(React.Fragment,null,
+ h(Panel,{title:"Component versions"},h(Table,{rows:componentRows,keyFor:r=>r.name,columns:[["Component",r=>r.name],["Installed",r=>h(Text,{value:r.installed})],["Available",r=>h(Text,{value:r.available})],["Status",r=>h(Pill,{state:r.tone},r.status)]]}),
+ plan?.supervisor_manual&&h("p",{className:"notice update-note"},"Supervisor version differs or its installed identity is unknown. Use the verified local installer to maintain it. No UI update replaces the supervisor."),
+ !plan&&!combining&&h("p",{className:"muted update-note"},"Check for updates to discover a signed component plan."),
+ plan&&!planCurrent&&h("p",{className:"notice update-note"},"Installed versions have changed. Check for updates again before installing.")),
+ h(Panel,{title:"Recommended update",actions:canRecommended&&h(Button,{primary:true,disabled:blocked,onClick:recommended},"Install recommended update")},
+ plan&&planCurrent?h("div",{className:"update-choice"},
+ h("h3",null,canRecommended?summary(plan):!plan.upgrade_core&&!plan.upgrade_updater?"Core and Updater are up to date":"Recommended update unavailable"),
+ h("p",{className:"muted"},canRecommended?(plan.upgrade_core&&plan.upgrade_updater?"Updater first, then Core + Migrator.":plan.upgrade_core?"Core + Migrator only. Updater remains unchanged.":"Updater only. Core remains online.")+" Supervisor remains unchanged.":plan.core_status==="incompatible"?"Core is incompatible with the current database or protocol. Use only eligible independent operations.":!plan.upgrade_core&&!plan.upgrade_updater?"No newer eligible Core or Updater in this signed release.":"Check for updates or review the independent options.")):h(Empty,null,combining?"Approved plan is in progress; see progress below.":"No current verified component plan.")),
+ h(Panel,{title:"Advanced update options"},
+ h("div",{className:"update-options"},
+ h("div",{className:"update-choice"},h("h3",null,"Core + Migrator only"),h("p",{className:"muted"},plan?.core_status==="requires-updater"?"Install the required updater first or use the recommended update.":"Leave independent updater and supervisor unchanged."),canCore&&state.staged===candidate?.version&&h("p",{className:"small muted"},"Package staged."),h("div",{className:"row"},h(Button,{disabled:blocked,onClick:()=>askConfirm(open,"Check Core only","Verify the latest stable signed Core release separately; no updater replacement is selected.",()=>action("check"))},"Check Core only"),h(Button,{disabled:blocked||!canCore,onClick:stageCore},"Download & stage"),h(Button,{disabled:blocked||!canCore,onClick:coreOnly},"Install Core only"))),
+ h("div",{className:"update-choice"},h("h3",null,"Updater only"),h("p",{className:"muted"},"Replace the independent updater without stopping Core."),h("div",{className:"row"},h(Button,{disabled:blocked,onClick:()=>askConfirm(open,"Check updater only","Verify the latest stable signed updater release separately.",()=>action("check-updater"))},"Check updater only"),h(Button,{disabled:blocked||!canUpdater,onClick:updaterOnly},"Install updater only"))),
+ h("div",{className:"update-choice"},h("h3",null,"Supervisor"),h("p",{className:"muted"},"Local signed installer required. Supervisor replacement is not available through the UI."))))):
+ h(React.Fragment,null,
+ h(Panel,{title:"Core release"},
+ state.component_plan_protocol!==1&&h("p",{className:"notice update-note"},"This updater does not support combined plans. The independent Core and updater controls remain available; upgrade the updater to enable recommended updates."),
+ state.channel==="development"&&h("p",{className:"muted update-note"},"Development channel uses manual Core-only updates. Switch to stable for a recommended component plan."),
+ h("dl",{className:"details"},h("dt",null,"Available Core"),h("dd",null,candidate?.version||"No verified newer release")),
+ candidate&&h("div",{className:"row"},h(Button,{disabled:blocked||candidate.compatibility==="incompatible",onClick:stageCore},"Download & stage"),h(Button,{primary:true,disabled:blocked||candidate.compatibility==="incompatible",onClick:coreOnly},"Install now")),
+ candidate&&h("p",{className:"muted small"},"Target database schema: "+candidate.schema+(candidate.compatibility?" · "+candidate.compatibility:"")+(candidate.minimum_source_schema?" · Minimum source schema: "+candidate.minimum_source_schema:"")+(state.staged===candidate.version?" · Package staged":""))),
+ state.channel==="stable"&&state.replacement_protocol&&h(Panel,{title:"Independent updater",actions:h(Button,{disabled:blocked,onClick:()=>askConfirm(open,"Check updater","Verify the latest stable signed updater release.",()=>action("check-updater"))},"Check updater")},
+ h("dl",{className:"details"},h("dt",null,"Installed updater"),h("dd",null,state.updater_version),h("dt",null,"Available updater"),h("dd",null,updaterCandidate?.version||"No verified newer updater")),
+ updaterCandidate&&h(Button,{primary:true,disabled:blocked,onClick:updaterOnly},"Install updater"))),
+ candidate?.notes&&(!planned||!plan||planCurrent&&candidate.digest===plan.manifest_digest)&&h(Panel,{title:"Release notes"},h("pre",null,candidate.notes)),
+ h(Panel,{title:"Progress"},combined&&h("div",{className:"update-progress","aria-live":"polite"},
+ h("h3",null,"Combined update"),h("p",{className:"muted"},summary(combined.plan)),
+ h("dl",{className:"details"},h("dt",null,"Combined phase"),h("dd",null,h(State,{value:combined.phase})),h("dt",null,"Started"),h("dd",null,date(combined.started)),h("dt",null,"Finished"),h("dd",null,date(combined.finished))),
+ combining&&h("p",{className:"notice update-note"},combined.phase==="handoff"?"Waiting for the supervisor to commit the updater replacement. Status may temporarily disconnect.":"The approved operation is in progress. Do not resubmit it."),
+ combined.error&&combined.error!==job?.error&&h("p",{className:"notice error"},combined.error)),
+ job?.started?h("dl",{className:"details"},h("dt",null,"Action"),h("dd",null,job.action),h("dt",null,"Phase"),h("dd",null,h(State,{value:job.phase})),h("dt",null,"Started"),h("dd",null,date(job.started)),h("dt",null,"Finished"),h("dd",null,date(job.finished)),job.error&&h("dt",null,"Result"),job.error&&h("dd",null,job.error)):h(Empty,null,"No update requested."),
+ replacement&&h("p",{className:"update-note"},"Updater replacement: "+replacement.previous+" → "+replacement.next+" · "+replacement.phase),
+ replacement?.error&&h("p",{className:"notice error"},replacement.error),
+ tx&&h("p",{className:"update-note"},"Core transaction: "+tx.previous+" → "+tx.next+" · "+tx.phase),
+ (corePending||replacement?.phase==="manual-recovery")&&h("p",{className:"notice error"},"Pending recovery requires local inspection. Do not initiate another update.")),
  h(Panel,{title:"Update history"},h(Table,{rows:[...(tx?[tx]:[]),...(state.history||[])],columns:[["Previous",r=>r.previous],["Target",r=>r.next],["Schema",r=>fmt(r.previous_schema)+" → "+fmt(r.next_schema)],["Status",r=>h(State,{value:r.phase})]]}))));
 }
 

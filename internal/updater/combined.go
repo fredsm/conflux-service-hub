@@ -161,12 +161,61 @@ func (b *controlBroker) planFor(ctx context.Context, r planRelease) (updatecontr
 	return componentPlan(r.raw, r.sig, r.key, core, BuildVersion, b.supervisorIdentity(), schema)
 }
 
-func (b *controlBroker) checkPlan(ctx context.Context) (updatecontrol.ComponentPlan, error) {
+// Discovery supplies the existing explicit Core-only and Updater-only
+// actions from the very same manifest as the recommended plan. A Core that
+// requires a new updater protocol is not eligible for the independent action.
+type planDiscovery struct {
+	plan    updatecontrol.ComponentPlan
+	core    *updatecontrol.Candidate
+	updater *updatecontrol.UpdaterCandidate
+}
+
+func discoverComponents(r planRelease, p updatecontrol.ComponentPlan) (planDiscovery, error) {
+	d := planDiscovery{plan: p}
+	if p.ManifestDigest != hashBytes(r.raw) {
+		return d, errors.New("component discovery manifest changed")
+	}
+	if p.UpgradeCore && (p.CoreStatus == "ready" || p.CoreStatus == "migration-required") {
+		m, _, e := Verify(r.raw, r.sig, r.key)
+		if e != nil {
+			return d, e
+		}
+		if m.Version != p.CoreVersion || m.Schema != p.TargetSchema || compatible(m, p.SourceSchema) != nil {
+			return d, errors.New("Core discovery disagrees with plan")
+		}
+		notes := r.release.Body
+		if len(notes) > 8192 {
+			notes = notes[:8192]
+		}
+		compatibility := "same-schema"
+		if p.CoreStatus == "migration-required" {
+			compatibility = "migration-required"
+		}
+		d.core = &updatecontrol.Candidate{Version: m.Version, Schema: m.Schema, Channel: "stable", Digest: p.ManifestDigest, Notes: notes, MigrationProtocol: m.MigrationProtocol, MinimumSourceSchema: m.MinimumSourceSchema, Compatibility: compatibility}
+	}
+	if p.UpgradeUpdater {
+		m, a, e := VerifyUpdater(r.raw, r.sig, r.key)
+		if e != nil {
+			return d, e
+		}
+		if m.Updater.Version != p.UpdaterVersion || a.SHA256 != p.UpdaterSHA {
+			return d, errors.New("updater discovery disagrees with plan")
+		}
+		d.updater = &updatecontrol.UpdaterCandidate{Version: p.UpdaterVersion, Release: p.Release, Digest: p.ManifestDigest}
+	}
+	return d, nil
+}
+
+func (b *controlBroker) checkPlan(ctx context.Context) (planDiscovery, error) {
 	r, e := b.fetchPlanRelease(ctx, "")
 	if e != nil {
-		return updatecontrol.ComponentPlan{}, e
+		return planDiscovery{}, e
 	}
-	return b.planFor(ctx, r)
+	p, e := b.planFor(ctx, r)
+	if e != nil {
+		return planDiscovery{}, e
+	}
+	return discoverComponents(r, p)
 }
 
 // Ordinary root CLI mutators must not race the durable handoff. Read-only

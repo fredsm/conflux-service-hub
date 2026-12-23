@@ -92,7 +92,14 @@ type CombinedOperation struct {
  Error string `json:"error,omitempty"`
 }
 
+// ComponentPlanProtocol is advertised by the running broker, not inferred
+// from the installed Core version. Old brokers omit it.
+const ComponentPlanProtocol = 1
+
 type Status struct {
+ ComponentPlanProtocol int `json:"component_plan_protocol,omitempty"`
+ PlanInstallable bool `json:"plan_installable,omitempty"`
+ SupervisorVersion string `json:"supervisor_version,omitempty"`
  Plan *ComponentPlan `json:"plan,omitempty"`
  Combined *CombinedOperation `json:"combined,omitempty"`
 	UpdaterVersion string `json:"updater_version,omitempty"`

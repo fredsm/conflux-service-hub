@@ -190,3 +190,65 @@ func TestCombinedJournalRestartAndFences(t *testing.T) {
 		t.Fatal("invalid lifecycle state accepted")
 	}
 }
+
+func TestPlanDiscoveryKeepsIndependentActionsBound(t *testing.T) {
+	m, sign := planFixture(t)
+	for _, x := range []struct {
+		name, core, updater   string
+		schema, protocol      int
+		wantCore, wantUpdater bool
+	}{
+		{"both", "v0.0.7", "v0.0.7", 26, 1, true, true},
+		{"core only", "v0.0.7", "v0.0.8", 26, 1, true, false},
+		{"updater only", "v0.0.8", "v0.0.7", 26, 1, false, true},
+		{"requires updater", "v0.0.7", "v0.0.7", 26, 2, false, true},
+		{"incompatible schema", "v0.0.7", "v0.0.7", 27, 1, false, true},
+		{"current", "v0.0.8", "v0.0.8", 26, 1, false, false},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			m.UpdateProtocol = x.protocol
+			m.MigrationProtocol = x.protocol
+			raw, sig, key := sign(m)
+			p, e := componentPlan(raw, sig, key, x.core, x.updater, "v0.0.7", x.schema)
+			if e != nil {
+				t.Fatal(e)
+			}
+			r := planRelease{release: Release{Tag: m.Version, Body: "test notes"}, raw: raw, sig: sig, key: key}
+			d, e := discoverComponents(r, p)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if (d.core != nil) != x.wantCore || (d.updater != nil) != x.wantUpdater {
+				t.Fatalf("unexpected independent candidates: %+v", d)
+			}
+			if d.core != nil && (d.core.Digest != p.ManifestDigest || d.core.Version != p.CoreVersion || d.core.Notes != "test notes") {
+				t.Fatal("Core candidate not bound to plan")
+			}
+			if d.updater != nil && (d.updater.Digest != p.ManifestDigest || d.updater.Release != p.Release || d.updater.Version != p.UpdaterVersion) {
+				t.Fatal("updater candidate not bound to plan")
+			}
+			r.raw = append(append([]byte(nil), raw...), ' ')
+			if _, e = discoverComponents(r, p); e == nil {
+				t.Fatal("changed manifest accepted for independent candidates")
+			}
+		})
+	}
+}
+
+func TestComponentPlanCapabilityAdvertisedWithoutPlan(t *testing.T) {
+	root, state := t.TempDir(), t.TempDir()
+	if e := os.Symlink("releases/v0.0.7", filepath.Join(root, "current")); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Mkdir(filepath.Join(state, "updates"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	b := &controlBroker{root: root, state: state}
+	if e := b.load(); e != nil {
+		t.Fatal(e)
+	}
+	status := b.snapshot()
+	if status.ComponentPlanProtocol != updatecontrol.ComponentPlanProtocol || status.PlanInstallable || status.Plan != nil {
+		t.Fatalf("invalid capability: %+v", status)
+	}
+}

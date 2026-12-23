@@ -19,6 +19,15 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   ]);
   let blueprintRecord=null, stage12Request=null, stage12Applied=false;let softwareRegistry=null;let workerGroup=null,workerDraft=null;const workerHistory=new Map();
   let updateChecks=0,updateJob={},pipelineDraft=null,pipelinePublished=null;
+  let componentStatus=null,componentScenario="both",componentUnavailable=false;
+  const componentRequests=[];
+  function componentFixture(scenario){
+   const core=scenario==="updater-only"||scenario==="current"?"v0.0.8":"v0.0.7";
+   const updater=scenario==="core-only"||scenario==="current"?"v0.0.8":"v0.0.7";
+   const digest="d".repeat(64);
+   const plan={id:"a".repeat(64),release:"v0.0.8",manifest_digest:digest,core_from:core,core_version:"v0.0.8",source_schema:26,target_schema:26,core_status:scenario==="requires-updater"?"requires-updater":scenario==="incompatible"?"incompatible":core==="v0.0.8"?"current":"ready",updater_from:updater,updater_version:"v0.0.8",updater_sha256:"b".repeat(64),supervisor_from:"v0.0.7",supervisor_version:"v0.0.8",supervisor_manual:true,upgrade_core:core!=="v0.0.8",upgrade_updater:updater!=="v0.0.8"};
+   return {current:core,updater_version:updater,supervisor_version:"v0.0.7",component_plan_protocol:1,replacement_protocol:1,key_ready:true,channel:"stable",automatic:"disabled",update_protocol:1,migration_protocol:1,job:{action:"check-plan",phase:"completed",started:1,finished:2},history:[],plan,plan_installable:scenario!=="current"&&scenario!=="incompatible",candidate:plan.upgrade_core&&plan.core_status==="ready"?{version:plan.core_version,schema:26,channel:"stable",digest,compatibility:"same-schema",notes:"Component release"}:undefined,updater_candidate:plan.upgrade_updater?{version:plan.updater_version,release:plan.release,digest}:undefined};
+  }
   const catalog=[{id:"cdn",name:"Content Delivery",category:"Content",available:true},{id:"http-proxy",name:"HTTP Proxy",category:"Network",available:true},{id:"api-relay",name:"API Relay",category:"Network",available:true},{id:"file-service",name:"HTTPS File Service",available:true},{id:"sftp",name:"SFTP",available:true},{id:"webdav",name:"WebDAV",available:true},{id:"direct-handler",name:"Direct Handler",available:true},{id:"tcp-proxy",name:"TCP Proxy",available:true},{id:"udp-proxy",name:"UDP Relay",available:true},{id:"http-forward-proxy",name:"HTTP Forward Proxy",available:true}];
   const session={id:"mock-session",expires_at:Math.floor(Date.now()/1000)+3600};
   await page.route("https://conflux.test/**",async route=>{
@@ -32,7 +41,30 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(!signedIn)return respond({error:{code:"authentication_required"}},401);
    if(p==="/auth/me")return respond({user:{id:"test-admin",username:"admin",role},session,csrf_token:"mock"});
    if(p==="/system")return respond({version:"test",database:"ready",connection:"HTTPS · Trusted reverse proxy"});
-   if(p==="/updates"){assert.equal(role,"administrator");if(method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(route.request().postDataJSON(),{action:"check"});updateChecks++;updateJob={action:"check",phase:"completed",started:Math.floor(Date.now()/1000),finished:Math.floor(Date.now()/1000)};}return respond({current:"v0.0.3",key_ready:true,channel:"stable",automatic:"disabled",supported_schema:11,job:updateJob,history:[],candidate:{version:"v0.0.4",schema:11,notes:"Test release"}})}
+   if(p==="/updates"){
+    assert.equal(role,"administrator");
+    if(componentStatus){
+     if(componentUnavailable&&method==="GET")return respond({error:{code:"update_control_unavailable"}},503);
+     if(method==="POST"){
+      assert.equal(route.request().headers()["x-csrf-token"],"mock");
+      const req=route.request().postDataJSON();componentRequests.push(req);
+      if(req.action==="check-plan"){assert.deepEqual(req,{action:"check-plan"});componentStatus=componentFixture(componentScenario)}
+      else if(req.action==="check"||req.action==="check-updater"){
+       assert.deepEqual(req,{action:req.action});const discovered=componentFixture(componentScenario);
+       componentStatus={...discovered,plan:undefined,plan_installable:false,candidate:req.action==="check"?discovered.candidate:undefined,updater_candidate:req.action==="check-updater"?discovered.updater_candidate:undefined};
+      }else if(req.action==="install-plan"){
+       const plan=componentStatus.plan;assert.deepEqual(req,{action:"install-plan",version:plan.release,plan_id:plan.id});
+       componentStatus={...componentStatus,plan:undefined,plan_installable:false,job:{action:"install-plan",phase:"handoff",started:3},combined:{plan,phase:"handoff",started:3}};
+      }else if(req.action==="install"||req.action==="install-updater"){
+       assert.equal(req.version,"v0.0.8");assert.equal(Object.hasOwn(req,"plan_id"),false);
+       componentStatus={...componentStatus,job:{action:req.action,phase:"completed",started:3,finished:4}};
+      }else throw new Error("Unexpected component request: "+JSON.stringify(req));
+     }
+     return respond(componentStatus);
+    }
+    if(method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(route.request().postDataJSON(),{action:"check"});updateChecks++;updateJob={action:"check",phase:"completed",started:Math.floor(Date.now()/1000),finished:Math.floor(Date.now()/1000)};}
+    return respond({current:"v0.0.3",key_ready:true,channel:"stable",automatic:"disabled",supported_schema:11,replacement_protocol:1,updater_version:"v0.0.3",job:updateJob,history:[],candidate:{version:"v0.0.4",schema:11,notes:"Test release"}});
+   }
    if(p==="/blueprints")return respond({items:blueprintRecord?[blueprintRecord]:[],deployment_available:true});
    if(p==="/blueprints/smoke-blueprint"&&method==="PUT"){assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.expected_revision,0);assert.equal(b.definition.api_version,"conflux/blueprint/v1alpha1");assert.equal(b.definition.services[0].definition.settings.static_body,"hello");blueprintRecord={definition:b.definition,revision:1};return respond(blueprintRecord)}
    if(p==="/blueprint-deployments/preview"){assert.equal(role,"administrator");stage12Request=route.request().postDataJSON();assert.deepEqual(stage12Request,{id:"demo",blueprint_id:"smoke-blueprint",blueprint_revision:1,parameters:{},resources:{}});return respond({services:[{definition:{id:"demo-handler"}}],token:"p".repeat(64)})}
@@ -147,11 +179,80 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("heading",{name:"Update Manager",exact:true}).waitFor();
   await page.getByText("v0.0.4",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Install now"}).waitFor();
+  await page.getByRole("button",{name:"Check updater",exact:true}).waitFor();
   await page.getByRole("button",{name:"Check for updates",exact:true}).click();
   await page.getByRole("button",{name:"Confirm",exact:true}).click();
   await page.getByRole("status").filter({hasText:"Update request accepted. Monitor the progress below."}).waitFor();
   assert.equal(updateChecks,1);
   await page.getByText("completed",{exact:true}).waitFor();
+  // A newer broker advertises component planning; legacy fallback above must
+  // remain usable for the first step upgrading from v0.0.7.
+  componentStatus={...componentFixture("both"),plan:undefined,candidate:undefined,updater_candidate:undefined,plan_installable:false};
+  await page.getByRole("heading",{name:"Component versions",exact:true}).waitFor();
+  const checkComponents=async()=>{await page.getByRole("button",{name:"Check for updates",exact:true}).click();await page.getByRole("dialog",{name:"Check for updates"}).getByRole("button",{name:"Confirm",exact:true}).click();await page.getByRole("dialog").waitFor({state:"hidden"})};
+  await checkComponents();
+  await page.getByText("Updater first, then Core + Migrator.",{exact:false}).waitFor();
+  await page.getByText("Local installer required",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:/install supervisor/i}).count(),0);
+  assert.equal(await page.getByRole("button",{name:"Install Core only"}).isEnabled(),true);
+  assert.equal(await page.getByRole("button",{name:"Install updater only"}).isEnabled(),true);
+  await page.getByRole("button",{name:"Install recommended update"}).click();
+  const approved=page.getByRole("dialog",{name:"Install recommended update"});
+  await approved.getByText("Updater is replaced and verified first.",{exact:false}).waitFor();
+  await approved.getByRole("button",{name:"Cancel",exact:true}).click();
+  assert.deepEqual(componentRequests,[{action:"check-plan"}]);
+  await page.getByRole("button",{name:"Install recommended update"}).click();
+  await approved.getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.getByText("Waiting for the supervisor to commit",{exact:false}).waitFor();
+  assert.deepEqual(componentRequests.at(-1),{action:"install-plan",version:"v0.0.8",plan_id:"a".repeat(64)});
+  assert.equal(await page.getByRole("button",{name:"Check for updates"}).isDisabled(),true);
+  assert.equal(await page.getByRole("button",{name:"Install Core only"}).isDisabled(),true);
+  assert.equal(await page.getByRole("button",{name:"Install updater only"}).isDisabled(),true);
+  componentUnavailable=true;
+  await page.getByRole("alert").filter({hasText:"Status will retry automatically"}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Check for updates"}).isDisabled(),true);
+  componentUnavailable=false;
+  componentStatus={...componentStatus,current:"v0.0.8",updater_version:"v0.0.8",combined:{...componentStatus.combined,phase:"completed",finished:4},job:{...componentStatus.job,phase:"completed",finished:4},candidate:undefined,updater_candidate:undefined};
+  await page.getByText("Waiting for the supervisor to commit",{exact:false}).waitFor({state:"hidden"});
+  await page.getByRole("alert").filter({hasText:"Status will retry automatically"}).waitFor({state:"hidden"});
+  assert.equal(await page.getByRole("button",{name:"Check for updates"}).isEnabled(),true);
+  componentScenario="core-only";await checkComponents();
+  await page.getByText("Core + Migrator only. Updater remains unchanged.",{exact:false}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Install updater only"}).isDisabled(),true);
+  await page.getByRole("button",{name:"Install Core only"}).click();
+  await page.getByRole("dialog",{name:"Install Core v0.0.8"}).getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  assert.deepEqual(componentRequests.at(-1),{action:"install",version:"v0.0.8"});
+  componentScenario="updater-only";await checkComponents();
+  await page.getByText("Updater only. Core remains online.",{exact:false}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Install Core only"}).isDisabled(),true);
+  await page.getByRole("button",{name:"Install updater only"}).click();
+  await page.getByRole("dialog",{name:"Install updater v0.0.8"}).getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  assert.deepEqual(componentRequests.at(-1),{action:"install-updater",version:"v0.0.8"});
+  componentScenario="requires-updater";await checkComponents();
+  await page.getByText("New updater required",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Install Core only"}).isDisabled(),true);
+  assert.equal(await page.getByRole("button",{name:"Install recommended update"}).isEnabled(),true);
+  componentScenario="incompatible";await checkComponents();
+  await page.getByText("Recommended update unavailable",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Install recommended update"}).count(),0);
+  assert.equal(await page.getByRole("button",{name:"Install updater only"}).isEnabled(),true);
+  componentScenario="current";await checkComponents();
+  await page.getByText("Core and Updater are up to date",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Install recommended update"}).count(),0);
+  componentScenario="core-only";
+  await page.getByRole("button",{name:"Check Core only",exact:true}).click();
+  await page.getByRole("dialog",{name:"Check Core only"}).getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  await page.getByText("Independently checked",{exact:true}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Install Core only"}).isEnabled(),true);
+  assert.equal(await page.getByRole("button",{name:"Install recommended update"}).count(),0);
+  componentScenario="updater-only";
+  await page.getByRole("button",{name:"Check updater only",exact:true}).click();
+  await page.getByRole("dialog",{name:"Check updater only"}).getByRole("button",{name:"Confirm",exact:true}).click();
+  await page.getByRole("dialog").waitFor({state:"hidden"});
+  assert.equal(await page.getByRole("button",{name:"Install updater only"}).isEnabled(),true);
   await page.getByRole("button",{name:"Fluxes",exact:true}).click();
   await page.getByRole("button",{name:"New draft"}).click();
   await page.getByLabel("Flux ID",{exact:true}).fill("test-draft");
