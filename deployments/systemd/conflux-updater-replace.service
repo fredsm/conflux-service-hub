@@ -1,0 +1,15 @@
+[Unit]
+Description=Conflux signed updater replacement supervisor
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/opt/conflux/updater/conflux-updater-supervisor -apply
+TimeoutStartSec=300
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/opt/conflux /var/lib/conflux-updater
+UMask=0077

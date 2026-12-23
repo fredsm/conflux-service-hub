@@ -40,6 +40,9 @@ func extractPackage(dir string,data []byte,full bool)error{
  allowed:=map[string]os.FileMode{"conflux":0755,"conflux-migrator":0755}
  if full{
   allowed["conflux-updater"]=0755
+  allowed["conflux-updater-supervisor"]=0755
+  allowed["deployments/upgrade-updater.sh"]=0755
+  allowed["deployments/systemd/conflux-updater-replace.service"]=0644
   allowed["conflux-migrator"]=0755
   allowed["deployments/install.sh"]=0755
   allowed["deployments/conflux.env"]=0644
@@ -55,7 +58,7 @@ func extractPackage(dir string,data []byte,full bool)error{
   if h.Typeflag==tar.TypeDir && (h.Name=="deployments/"||h.Name=="deployments/systemd/"||h.Name=="deployments"||h.Name=="deployments/systemd"){continue}
   mode,ok:=allowed[h.Name]
   if !ok{
-   if !full && (h.Name=="conflux-updater"||h.Name=="conflux-migrator"||h.Name=="deployments/install.sh"||h.Name=="deployments/conflux.env"||h.Name=="deployments/systemd/conflux.service"||h.Name=="deployments/systemd/conflux-updater-control.service") && h.Typeflag==tar.TypeReg{
+   if !full && (h.Name=="conflux-updater"||h.Name=="conflux-updater-supervisor"||h.Name=="deployments/upgrade-updater.sh"||h.Name=="deployments/systemd/conflux-updater-replace.service"||h.Name=="conflux-migrator"||h.Name=="deployments/install.sh"||h.Name=="deployments/conflux.env"||h.Name=="deployments/systemd/conflux.service"||h.Name=="deployments/systemd/conflux-updater-control.service") && h.Typeflag==tar.TypeReg{
     if seen[h.Name]||h.Size<=0||h.Size>MaxPackage{return errors.New("invalid archive member")};seen[h.Name]=true;continue
    }
    return fmt.Errorf("unexpected archive member: %q",h.Name)
@@ -71,7 +74,7 @@ func extractPackage(dir string,data []byte,full bool)error{
  // Consume the gzip trailer and reject truncated or oversized streams.
  if _,err=io.Copy(io.Discard,limited);err!=nil{return err}
  if limited.N<=0{return errors.New("expanded package exceeds limit")}
- for name:=range allowed{if name=="deployments/systemd/conflux-updater-control.service"||name=="conflux-migrator"{continue};if !seen[name]{return fmt.Errorf("missing archive member: %s",name)}}
+ for name:=range allowed{if name=="deployments/systemd/conflux-updater-control.service"||name=="conflux-migrator"||name=="conflux-updater-supervisor"||name=="deployments/upgrade-updater.sh"||name=="deployments/systemd/conflux-updater-replace.service"{continue};if !seen[name]{return fmt.Errorf("missing archive member: %s",name)}}
  return nil
 }
 

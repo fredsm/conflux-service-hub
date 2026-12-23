@@ -14,7 +14,9 @@ else
 fi
 go build -trimpath -ldflags '-X main.version=v0.2.0' -o "$work/candidate" ./cmd/conflux
 target_schema=$("$work/candidate" -schema-version)
-go build -trimpath -o "$work/conflux-updater" ./cmd/conflux-updater
+go build -trimpath -ldflags "-X github.com/fredsm/conflux-service-hub/internal/updater.BuildVersion=v0.1.0" -o "$work/conflux-updater" ./cmd/conflux-updater
+go build -trimpath -ldflags "-X github.com/fredsm/conflux-service-hub/internal/updater.BuildVersion=v0.2.0" -o "$work/updater-next" ./cmd/conflux-updater
+go build -trimpath -o "$work/conflux-updater-supervisor" ./cmd/conflux-updater-supervisor
 go build -trimpath -o "$work/conflux-migrator" ./cmd/conflux-migrator
 openssl genpkey -algorithm ED25519 -out "$work/private.pem"
 openssl pkey -in "$work/private.pem" -pubout -out "$work/public.pem"
@@ -23,10 +25,10 @@ bundle() {
     arch=$(go env GOARCH)
     mkdir -p "$dir/payload/deployments/systemd"
     cp "$binary" "$dir/payload/conflux"
-    cp "$work/conflux-updater" "$dir/payload/"
-    cp deployments/install.sh deployments/conflux.env "$dir/payload/deployments/"
-    cp deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service "$dir/payload/deployments/systemd/"
-    local members=(conflux conflux-updater deployments)
+    cp "$work/conflux-updater" "$work/conflux-updater-supervisor" "$dir/payload/"
+    cp deployments/install.sh deployments/upgrade-updater.sh deployments/conflux.env "$dir/payload/deployments/"
+    cp deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service deployments/systemd/conflux-updater-replace.service "$dir/payload/deployments/systemd/"
+    local members=(conflux conflux-updater conflux-updater-supervisor deployments)
     if [[ "$version" != v0.1.0 || ( "$source_schema" == "$target_schema" && ${CONFLUX_TEST_NEW_INSTALL:-0} == 1 ) ]]; then
         cp "$work/conflux-migrator" "$dir/payload/"
         members+=(conflux-migrator)
@@ -57,12 +59,12 @@ if [[ "${CONFLUX_TEST_NEW_INSTALL:-0}" == 1 ]]; then
   # PrepareInstall deliberately creates a root-private (0700) directory.
   # Check the expected migration member as root, never relax its permissions.
   sudo test -x "$work/verified/conflux-migrator"
-  sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater" "$work/verified/conflux-migrator"
+  sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater" "$work/verified/conflux-migrator" "$work/verified/conflux-updater-supervisor"
   sudo test -f /etc/systemd/system/conflux.service.d/require-initialized.conf
   sudo -u conflux /opt/conflux/current/conflux-migrator -action validate -workspace /var/lib/conflux | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["target_schema"]==26 and d["integrity_ok"],d'
 else
   sudo test ! -e "$work/verified/conflux-migrator"
-  sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater"
+  sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater" "" "$work/verified/conflux-updater-supervisor"
 fi
 sudo install -m 0644 "$work/public.pem" /etc/conflux/release-public.pem
 sudo test -f /etc/conflux/common.env
@@ -502,4 +504,60 @@ for i in {1..20}; do
     sleep 1
 done
 curl --fail --silent "${proxy_headers[@]}" -H "Cookie: $proxy_cookie" "$proxy_base/management/v1/updates" | python3 -c 'import json,sys;assert json.load(sys.stdin)["channel"]=="development"'
+sudo systemctl stop conflux-updater-control
+
+# 13AA: independent updater replacement leaves the Core PID and schema unchanged.
+sudo systemctl start conflux-updater-control
+sudo "$updater" -updater-health
+core_pid=$(sudo systemctl show -p MainPID --value conflux)
+updater_bundle(){
+  local version=$1 binary=$2 dir="$work/updater-$1" arch
+  arch=$(go env GOARCH)
+  mkdir -p "$dir"
+  cp "$binary" "$dir/conflux-updater-$version-linux-$arch"
+  python3 - "$dir" "$version" "$arch" <<'PY'
+import hashlib,json,pathlib,sys
+d,v,a=sys.argv[1:];p=pathlib.Path(d)/f"conflux-updater-{v}-linux-{a}"
+# The independent updater catalog must remain usable even if Core's protocol increases.
+m=dict(format=1,version=v,channel="stable",database_schema=27,update_protocol=2,
+       updater=dict(version=v,replacement_protocol=1,assets=[dict(name=p.name,os="linux",arch=a,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())]))
+(pathlib.Path(d)/"manifest.json").write_text(json.dumps(m))
+PY
+  openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$dir/manifest.json" -out "$dir/manifest.sig"
+}
+wait_replacement(){
+  for attempt in $(seq 1 90); do
+    if sudo python3 -c 'import json,sys; d=json.load(open("/var/lib/conflux-updater/updater-replacement/journal.json")); assert d["next"]==sys.argv[1] and d["phase"]==sys.argv[2],d' "$1" "$2" 2>/dev/null; then return 0; fi
+    sleep 1
+  done
+  sudo journalctl -u conflux-updater-replace.service --no-pager -n 100
+  sudo cat /var/lib/conflux-updater/updater-replacement/journal.json
+  return 1
+}
+updater_bundle v0.2.0 "$work/updater-next"
+sudo "$updater" -self-update -offline "$work/updater-v0.2.0"
+wait_replacement v0.2.0 committed
+sudo "$updater" -updater-health
+test "$(sudo systemctl show -p MainPID --value conflux)" = "$core_pid"
+health v0.2.0
+# A properly signed candidate that reports its expected build but fails control
+# readiness must trigger binary rollback, without rolling back or stopping Core.
+cat > "$work/updater-bad" <<'SH'
+#!/bin/sh
+if [ "$1" = "-build-info" ]; then
+  printf '%s\n' '{"version":"v0.3.0","replacement_protocol":1,"update_protocol":1,"migration_protocol":1}'
+  exit 0
+fi
+exit 1
+SH
+chmod 755 "$work/updater-bad"
+updater_bundle v0.3.0 "$work/updater-bad"
+sudo "$updater" -self-update -offline "$work/updater-v0.3.0"
+wait_replacement v0.3.0 rolled-back
+sudo "$updater" -updater-health
+test "$(sudo systemctl show -p MainPID --value conflux)" = "$core_pid"
+health v0.2.0
+if sudo "$updater" -self-update -offline "$work/updater-v0.2.0"; then
+  echo "Updater replay unexpectedly accepted"; exit 1
+fi
 sudo systemctl stop conflux-updater-control

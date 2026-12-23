@@ -8,6 +8,10 @@ on:
         description: Unique numeric release tag (vMAJOR.MINOR.PATCH)
         required: true
         type: string
+      updater_version:
+        description: Independent updater version (defaults to release tag; never reuse a version for changed bytes)
+        required: false
+        type: string
       channel:
         description: Signed release channel
         required: true
@@ -18,6 +22,7 @@ permissions:
   contents: read
 env:
   VERSION: ${{ inputs.version || github.ref_name }}
+  UPDATER_VERSION: ${{ inputs.updater_version || inputs.version || github.ref_name }}
   CHANNEL: ${{ inputs.channel || 'stable' }}
 jobs:
   package:
@@ -53,7 +58,8 @@ jobs:
           set -euo pipefail
           [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ "$CHANNEL" == stable || "$CHANNEL" == development ]]
-          CONFLUX_RELEASE_CHANNEL="$CHANNEL" bash deployments/package-release.sh "$VERSION" "$GITHUB_SHA" dist
+          [[ "$UPDATER_VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          CONFLUX_UPDATER_VERSION="$UPDATER_VERSION" CONFLUX_RELEASE_CHANNEL="$CHANNEL" bash deployments/package-release.sh "$VERSION" "$GITHUB_SHA" dist
       - name: Sign manifest
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}

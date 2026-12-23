@@ -78,6 +78,10 @@ func summarize(t Transaction)updatecontrol.Transaction{return updatecontrol.Tran
 
 func (b *controlBroker) snapshotLocked() updatecontrol.Status {
 	s:=b.status
+	s.UpdaterVersion=BuildVersion
+	s.ReplacementProtocol=ReplacementProtocol
+	if t,e:=readReplacement(b.state);e==nil&&t!=nil{x:=t.UpdaterReplacement;s.UpdaterReplacement=&x}else if e!=nil{s.UpdaterReplacement=&updatecontrol.UpdaterReplacement{Phase:"manual-recovery",Error:"Invalid replacement journal; local inspection required."}}
+	if s.UpdaterCandidate!=nil&&checkUpgrade(BuildVersion,s.UpdaterCandidate.Version)!=nil{s.UpdaterCandidate=nil}
 	s.UpdateProtocol=UpdateProtocol
 	s.MigrationProtocol=MigrationProtocol
 	_,e:=b.publicKey();s.KeyReady=e==nil
@@ -160,7 +164,10 @@ func (b *controlBroker) perform(req updatecontrol.Request, c *updatecontrol.Cand
 			// A scheduled installation cannot migrate a database or install preview builds.
 			if ce!=nil{e=ce}else if c.Schema==actual&&c.Channel=="stable"{e=b.apply(ctx,*c,true)}
 		}
-	case "stage","install":
+	case "check-updater":
+        e=b.phase("checking-updater")
+        if e==nil{var candidate *updatecontrol.UpdaterCandidate;candidate,e=b.checkUpdater(ctx);if e==nil{b.mu.Lock();b.status.UpdaterCandidate=candidate;e=b.saveLocked();b.mu.Unlock()}}
+    case "stage","install":
 		e=b.apply(ctx,*c,req.Action=="install")
 	}
 	b.mu.Lock();defer b.mu.Unlock()
@@ -176,6 +183,7 @@ func (b *controlBroker) request(req updatecontrol.Request,scheduled bool)(update
 	b.mu.Lock();defer b.mu.Unlock()
 	if req.Action=="status"{if req.Version!=""||req.Channel!=""||req.Automatic!=""{return updatecontrol.Status{},400};return b.snapshotLocked(),200}
 	if b.busy{return updatecontrol.Status{},409}
+	if e:=replacementPending(b.state);e!=nil{return updatecontrol.Status{},409}
 	if scheduled&&(b.status.Automatic=="disabled"||b.status.NextCheck==0||time.Now().Unix()<b.status.NextCheck){return updatecontrol.Status{},409}
 	if req.Action=="settings" {
 		if req.Version!=""||!validChannel(req.Channel)||!validAutomatic(req.Automatic)||(req.Channel=="development"&&req.Automatic=="install"){return updatecontrol.Status{},400}
@@ -186,16 +194,18 @@ func (b *controlBroker) request(req updatecontrol.Request,scheduled bool)(update
 		if e:=b.saveLocked();e!=nil{b.status=old;return updatecontrol.Status{},503}
 		return b.snapshotLocked(),200
 	}
-	if req.Action!="check"&&req.Action!="stage"&&req.Action!="install"{return updatecontrol.Status{},400}
+	if req.Action!="check"&&req.Action!="stage"&&req.Action!="install"&&req.Action!="check-updater"&&req.Action!="install-updater"{return updatecontrol.Status{},400}
 	if !scheduled&&(req.Channel!=""||req.Automatic!=""){return updatecontrol.Status{},400}
 	h,e:=ReadHistory(b.root,b.state);if e!=nil{return updatecontrol.Status{},503}
 	if h.Pending!=nil&&h.Pending.Phase!="committed"&&h.Pending.Phase!="rolled-back" {return updatecontrol.Status{},409}
 	if _,e=b.publicKey();e!=nil{return updatecontrol.Status{},503}
 	req.Channel=b.status.Channel;req.Automatic=b.status.Automatic
 	var c *updatecontrol.Candidate
-	if req.Action=="check" {
+	if req.Action=="check"||req.Action=="check-updater" {
 		if req.Version!=""{return updatecontrol.Status{},400}
-	} else {
+	} else if req.Action=="install-updater"{
+        if scheduled||b.status.UpdaterCandidate==nil||req.Version!=b.status.UpdaterCandidate.Version||checkUpgrade(BuildVersion,req.Version)!=nil{return updatecontrol.Status{},409}
+    } else {
 		if b.status.Candidate==nil||b.status.Candidate.Compatibility=="incompatible"||req.Version!=b.status.Candidate.Version{return updatecontrol.Status{},409}
 		copy:=*b.status.Candidate;c=&copy
 	}
@@ -203,7 +213,8 @@ func (b *controlBroker) request(req updatecontrol.Request,scheduled bool)(update
 	b.status.Job=updatecontrol.Job{Action:req.Action,Phase:"queued",Started:time.Now().Unix()}
 	if scheduled {b.status.NextCheck=time.Now().Add(controlInterval).Unix()}
 	if e=b.saveLocked();e!=nil{b.status=old;return updatecontrol.Status{},503}
-	b.busy=true;go b.perform(req,c,scheduled)
+	b.busy=true
+    if req.Action=="install-updater"{candidate:=*b.status.UpdaterCandidate;go b.performUpdater(candidate)}else{go b.perform(req,c,scheduled)}
 	return b.snapshotLocked(),202
 }
 
@@ -267,4 +278,42 @@ func ServeControl(ctx context.Context, root,state,database,key string,g GitHub,s
 	e=server.Serve(credentialListener{listener,uint32(id)})
 	if errors.Is(e,http.ErrServerClosed){return nil}
 	return fmt.Errorf("update control: %w",e)
+}
+
+func (b *controlBroker) updaterRelease(ctx context.Context,tag string)(Release,Manifest,Asset,[]byte,[]byte,error){
+ var r Release;var m Manifest;var a Asset
+ key,e:=b.publicKey();if e!=nil{return r,m,a,nil,nil,e}
+ if tag==""{r,e=b.github.Channel(ctx,"stable")}else{r,e=b.github.ByTag(ctx,tag)}
+ if e!=nil{return r,m,a,nil,nil,e}
+ if r.Draft||r.Prerelease{return r,m,a,nil,nil,errors.New("stable updater release required")}
+ raw,e:=b.github.Download(ctx,r,"manifest.json",1<<20);if e!=nil{return r,m,a,nil,nil,e}
+ sig,e:=b.github.Download(ctx,r,"manifest.sig",64);if e!=nil{return r,m,a,nil,nil,e}
+ m,a,e=VerifyUpdater(raw,sig,key);if e!=nil{return r,m,a,nil,nil,e}
+ if r.Tag!=m.Version||(tag!=""&&tag!=m.Version){return r,m,a,nil,nil,errors.New("signed updater release tag mismatch")}
+ return r,m,a,raw,sig,nil
+}
+func(b *controlBroker)checkUpdater(ctx context.Context)(*updatecontrol.UpdaterCandidate,error){
+ _,m,_,raw,_,e:=b.updaterRelease(ctx,"");if e!=nil{return nil,e}
+ if e=checkUpgrade(BuildVersion,m.Updater.Version);e!=nil{return nil,nil}
+ return &updatecontrol.UpdaterCandidate{Version:m.Updater.Version,Release:m.Version,Digest:hashBytes(raw)},nil
+}
+func(b *controlBroker)performUpdater(c updatecontrol.UpdaterCandidate){
+ ctx,cancel:=context.WithTimeout(context.Background(),10*time.Minute);defer cancel()
+ time.Sleep(750*time.Millisecond)
+ e:=b.phase("downloading-updater")
+ if e==nil{
+  var r Release;var m Manifest;var a Asset;var raw,sig,data,key []byte
+  r,m,a,raw,sig,e=b.updaterRelease(ctx,c.Release)
+  if e==nil&&(m.Updater.Version!=c.Version||hashBytes(raw)!=c.Digest){e=errors.New("updater release changed; check again")}
+  if e==nil{data,e=b.github.Download(ctx,r,a.Name,a.Size)}
+  if e==nil{key,e=b.publicKey()}
+  if e==nil{e=QueueUpdater(b.root,b.state,raw,sig,key,data)}
+ }
+ // Persist the handoff before the supervisor can stop this process.
+ b.mu.Lock()
+ b.busy=false;b.status.Job.Finished=time.Now().Unix()
+ if e==nil{b.status.Job.Phase="handoff";b.status.Automatic="disabled";b.status.NextCheck=0}else{b.status.Job.Phase="failed";b.status.Job.Error="Updater preparation failed; inspect local updater journal."}
+ se:=b.saveLocked();b.mu.Unlock()
+ if e==nil&&se==nil{e=DispatchUpdater(ctx)}
+ if e!=nil||se!=nil{log.Printf("updater handoff failed: %v %v",e,se)}
 }

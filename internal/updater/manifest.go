@@ -38,18 +38,23 @@ type Manifest struct {
  MigrationProtocol int `json:"migration_protocol,omitempty"`
  MinimumSourceSchema int `json:"minimum_source_schema,omitempty"`
  Assets []Asset `json:"assets"`
+ Updater *UpdaterRelease `json:"updater,omitempty"`
+}
+
+func signedManifest(raw,sig,publicPEM []byte)(Manifest,error){
+ var m Manifest
+ block, _ := pem.Decode(publicPEM)
+ if block == nil { return m,errors.New("invalid public key PEM") }
+ key, err := x509.ParsePKIXPublicKey(block.Bytes)
+ if err != nil { return m,err }
+ pub, ok := key.(ed25519.PublicKey)
+ if !ok || !ed25519.Verify(pub,raw,sig) { return m,errors.New("invalid manifest signature") }
+ if err := json.Unmarshal(raw,&m); err != nil { return m,err };return m,nil
 }
 
 func Verify(raw, sig, publicPEM []byte) (Manifest, Asset, error) {
- var m Manifest
  var a Asset
- block, _ := pem.Decode(publicPEM)
- if block == nil { return m,a,errors.New("invalid public key PEM") }
- key, err := x509.ParsePKIXPublicKey(block.Bytes)
- if err != nil { return m,a,err }
- pub, ok := key.(ed25519.PublicKey)
- if !ok || !ed25519.Verify(pub,raw,sig) { return m,a,errors.New("invalid manifest signature") }
- if err := json.Unmarshal(raw,&m); err != nil { return m,a,err }
+ m,err:=signedManifest(raw,sig,publicPEM);if err!=nil{return m,a,err}
  if (m.Channel!=""&&m.Channel!="stable"&&m.Channel!="development") || m.Format != 1 || !validSchema(m.Schema) || !validProtocols(m) || len(m.Version)>80 || !versionPattern.MatchString(m.Version) { return m,a,errors.New("unsupported manifest") }
  found := false
  for _, item := range m.Assets {

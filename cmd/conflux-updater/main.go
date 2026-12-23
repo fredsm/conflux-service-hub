@@ -14,6 +14,9 @@ import (
 )
 
 func run()error{
+ info:=flag.Bool("build-info",false,"show independent updater version and protocol")
+ self:=flag.Bool("self-update",false,"stage signed standalone updater from an offline bundle and dispatch supervisor")
+ health:=flag.Bool("updater-health",false,"verify installed updater control service readiness")
  repo:=flag.String("repo","fredsm/conflux-service-hub","GitHub repository")
  key:=flag.String("key","/etc/conflux/release-public.pem","trusted Ed25519 public key")
  stage:=flag.Bool("stage",false,"stage verified release without activation")
@@ -28,14 +31,17 @@ func run()error{
  legacy:=flag.String("legacy-health-address","127.0.0.1:8443","schema 3 loopback probe address")
  flag.Parse()
  modes:=0
- for _,v:=range []bool{*stage,*activate,*recoverUpdate,*history,*serve,*prepare!=""}{if v{modes++}}
+ for _,v:=range []bool{*info,*self,*health,*stage,*activate,*recoverUpdate,*history,*serve,*prepare!=""}{if v{modes++}}
  if modes>1||flag.NArg()!=0||((*recoverUpdate||*history||*serve)&&*offline!=""){return fmt.Errorf("conflicting updater options")}
+ if *info{return json.NewEncoder(os.Stdout).Encode(updater.BuildInfo())}
  if os.Geteuid()!=0{return fmt.Errorf("run updater as root")}
  const root="/opt/conflux"
  const state="/var/lib/conflux-updater"
  database:=*databasePath
  if !filepath.IsAbs(database)||filepath.Clean(database)!=database{return fmt.Errorf("updater database must be a canonical absolute path")}
  ctx:=context.Background()
+ if *health{return updater.ProbeUpdater(ctx,root,updater.BuildVersion)}
+ if *self{if *offline==""||*key!=updater.TrustedReleaseKey{return fmt.Errorf("self-update requires offline signed bundle and installed trust key")};if err:=updater.QueueOfflineUpdater(root,state,*offline,*key);err!=nil{return err};return updater.DispatchUpdater(ctx)}
  if *history{
   h,err:=updater.ReadHistory(root,state);if err!=nil{return err}
   enc:=json.NewEncoder(os.Stdout);enc.SetIndent("","  ");return enc.Encode(h)

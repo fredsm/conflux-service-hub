@@ -68,6 +68,7 @@ func activateManifest(ctx context.Context,root,state,database string,m Manifest,
  if !versionPattern.MatchString(next){return errors.New("invalid candidate version")}
  lock,err:=os.OpenFile(filepath.Join(root,".update.lock"),os.O_CREATE|os.O_RDWR,0600);if err!=nil{return err};defer lock.Close()
  if err=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);err!=nil{return err};defer syscall.Flock(int(lock.Fd()),syscall.LOCK_UN)
+ if err=replacementPending(state);err!=nil{return err}
  journal:=filepath.Join(state,"transaction.json")
  if err=archiveCompleted(state);err!=nil{return err}
  previous,err:=currentVersion(root);if err!=nil{return err}

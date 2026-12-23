@@ -173,3 +173,5 @@ Stage 13V–13X: [Consolidated Operations console, mixed-load and operational re
 Stage 13Y: [Versioned standalone migrator, migration preservation and validation, fresh native installation](stage-13-migration.md). Schema 26 unchanged; legacy Core migration startup remains available pending 13Z. CI verification required before 13Z; secure updater replacement remains 13AA.
 
 Stage 13Z: [Independent candidate migration orchestration and durable database promotion](stage-13-update-orchestration.md), unchanged schema 26. Both CI workflows and 13AA secure updater transition remain required before release.
+
+Stage 13AA: [Signed updater versioning, one-shot replacement supervisor, rollback and v0.0.5 bridge](stage-13-updater-self-update.md), unchanged schema 26. CI and release/LXC acceptance remain gates.

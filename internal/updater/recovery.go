@@ -3,6 +3,7 @@ import("context";"encoding/json";"fmt";"os";"path/filepath";"syscall")
 func Recover(ctx context.Context,root,state,database string,svc Service)error{
  lock,e:=os.OpenFile(filepath.Join(root,".update.lock"),os.O_CREATE|os.O_RDWR,0600);if e!=nil{return e};defer lock.Close()
  if e=syscall.Flock(int(lock.Fd()),syscall.LOCK_EX|syscall.LOCK_NB);e!=nil{return e};defer syscall.Flock(int(lock.Fd()),syscall.LOCK_UN)
+ if e=replacementPending(state);e!=nil{return e}
  p:=filepath.Join(state,"transaction.json");b,e:=os.ReadFile(p);if os.IsNotExist(e){return nil};if e!=nil{return e}
  var t Transaction;if e=json.Unmarshal(b,&t);e!=nil{return e}
  if t.Phase=="committed"||t.Phase=="rolled-back"{return archiveCompleted(state)}

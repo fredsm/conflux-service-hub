@@ -3,11 +3,13 @@
 set -euo pipefail
 umask 077
 [[ $EUID == 0 ]] || { echo "Run as root" >&2; exit 1; }
-[[ $# == 2 || $# == 3 || $# == 4 ]] || { echo "Usage: $0 BINARY RELEASE_ID [UPDATER_BINARY [MIGRATOR_BINARY]]" >&2; exit 2; }
+[[ $# == 2 || $# == 3 || $# == 4 || $# == 5 ]] || { echo "Usage: $0 BINARY RELEASE_ID [UPDATER_BINARY [MIGRATOR_BINARY [SUPERVISOR_BINARY]]]" >&2; exit 2; }
 binary=$(realpath "$1")
 release=$2
 updater=${3:-}
 migrator=${4:-}
+supervisor=${5:-}
+if [[ -n $supervisor ]]; then supervisor=$(realpath "$supervisor"); [[ -f $supervisor && -x $supervisor && -n $updater ]] || exit 2; fi
 if [[ -n $migrator ]]; then migrator=$(realpath "$migrator"); [[ -f $migrator && -x $migrator ]] || exit 2; fi
 if [[ -n $updater ]]; then updater=$(realpath "$updater"); [[ -f $updater && -x $updater ]] || exit 2; fi
 [[ $release =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$ && -f $binary && -x $binary ]] || exit 2
@@ -16,6 +18,9 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 # New signed packages must use the explicitly supplied verified migrator.
 if [[ -f "$here/../conflux-migrator" && -z $migrator ]]; then
   echo "Pass the verified conflux-migrator as the fourth argument" >&2; exit 2
+fi
+if [[ -f "$here/../conflux-updater-supervisor" && -z $supervisor ]]; then
+  echo "Pass the verified supervisor as the fifth argument" >&2; exit 2
 fi
 exec 9>/run/lock/conflux-install.lock
 flock -n 9
@@ -73,6 +78,13 @@ if [[ -n $updater ]]; then
   if [[ -f "$here/systemd/conflux-updater-control.service" ]]; then
     install -o root -g root -m 0644 "$here/systemd/conflux-updater-control.service" /etc/systemd/system/conflux-updater-control.service
   fi
+fi
+if [[ -n $supervisor ]]; then
+  install -o root -g root -m 0755 "$supervisor" /opt/conflux/updater/conflux-updater-supervisor
+  install -o root -g root -m 0644 "$here/systemd/conflux-updater-replace.service" /etc/systemd/system/conflux-updater-replace.service
+  install -d -o root -g root -m 0755 /etc/systemd/system/conflux-updater-control.service.d
+  printf "%s\n" "[Service]" "ExecStartPre=/opt/conflux/updater/conflux-updater-supervisor -guard-start" > /etc/systemd/system/conflux-updater-control.service.d/replacement-guard.conf
+  chmod 0644 /etc/systemd/system/conflux-updater-control.service.d/replacement-guard.conf
 fi
 ln -s "releases/$release" /opt/conflux/current
 systemctl daemon-reload

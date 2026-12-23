@@ -32,6 +32,20 @@ type Candidate struct {
 	Notes   string `json:"notes,omitempty"`
 }
 
+type UpdaterCandidate struct {
+ Version string `json:"version"`
+ Release string `json:"release"`
+ Digest string `json:"digest"`
+}
+type UpdaterReplacement struct {
+ Previous string `json:"previous"`
+ Next string `json:"next"`
+ Phase string `json:"phase"`
+ Started int64 `json:"started"`
+ Finished int64 `json:"finished,omitempty"`
+ Error string `json:"error,omitempty"`
+}
+
 type Job struct {
 	Action   string `json:"action"`
 	Phase    string `json:"phase"`
@@ -49,7 +63,11 @@ type Transaction struct {
 }
 
 type Status struct {
-	Current         string        `json:"current"`
+	UpdaterVersion string `json:"updater_version,omitempty"`
+ ReplacementProtocol int `json:"replacement_protocol,omitempty"`
+ UpdaterCandidate *UpdaterCandidate `json:"updater_candidate,omitempty"`
+ UpdaterReplacement *UpdaterReplacement `json:"updater_replacement,omitempty"`
+ Current         string        `json:"current"`
 	SupportedSchema int           `json:"supported_schema,omitempty"` // legacy brokers
 	UpdateProtocol int `json:"update_protocol,omitempty"`
 	MigrationProtocol int `json:"migration_protocol,omitempty"`
