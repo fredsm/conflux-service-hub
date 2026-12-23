@@ -52,6 +52,29 @@ func (b *controlBroker) load() error {
 	if os.IsNotExist(e){return nil};if e!=nil{return e}
 	if e=json.Unmarshal(raw,&b.status);e!=nil{return e}
 	if !validChannel(b.status.Channel)||!validAutomatic(b.status.Automatic){return errors.New("invalid update control settings")}
+ if o:=b.status.Combined;o!=nil&&o.Finished==0{
+  if validCombined(o)&&b.status.Job.Action=="install-plan"&&b.status.Job.Started==o.Started&&b.status.Job.Finished==0{
+   if o.Phase=="handoff"{
+    b.busy=true
+    // Resume after opening the socket; supervisor health verification must
+    // be able to query status while its replacement is still starting.
+    return nil
+   }
+   if o.Phase=="core"{
+    h,he:=ReadHistory(b.root,b.state)
+    if he==nil&&h.Current==o.Plan.CoreVersion&&h.Pending!=nil&&h.Pending.Previous==o.Plan.CoreFrom&&h.Pending.Next==o.Plan.CoreVersion&&h.Pending.PreviousSchema==o.Plan.SourceSchema&&h.Pending.NextSchema==o.Plan.TargetSchema&&h.Pending.Phase=="committed"{
+     correctUpdater:=BuildVersion==o.Plan.UpdaterFrom
+     if o.Plan.UpgradeUpdater{t,te:=readReplacement(b.state);ok,oe:=handoffOutcome(*o,t,BuildVersion);correctUpdater=te==nil&&oe==nil&&ok}
+     if correctUpdater{return b.finishCombined(nil)}
+    }
+   }
+  }
+  // Never replay preparation or an interrupted writable Core activation.
+  b.status.Plan=nil;o.Phase="interrupted";o.Error="Inspect component and Core transaction history before retrying."
+  o.Finished=time.Now().Unix();b.status.Job.Phase=o.Phase;b.status.Job.Finished=o.Finished;b.status.Job.Error=o.Error
+  b.status.Automatic="disabled";b.status.NextCheck=0
+  return b.saveLocked()
+ }
 	if b.status.Job.Started!=0&&b.status.Job.Finished==0 {
 		b.status.Job.Phase="interrupted";b.status.Job.Finished=time.Now().Unix();b.status.Job.Error="check transaction history before retrying"
 		// Do not permit scheduled activation after an interrupted broker job.
@@ -164,7 +187,14 @@ func (b *controlBroker) perform(req updatecontrol.Request, c *updatecontrol.Cand
 			// A scheduled installation cannot migrate a database or install preview builds.
 			if ce!=nil{e=ce}else if c.Schema==actual&&c.Channel=="stable"{e=b.apply(ctx,*c,true)}
 		}
-	case "check-updater":
+	case "check-plan":
+        e=b.phase("checking-plan")
+        if e==nil{
+         var plan updatecontrol.ComponentPlan
+         plan,e=b.checkPlan(ctx)
+         if e==nil{b.mu.Lock();b.status.Plan=&plan;e=b.saveLocked();b.mu.Unlock()}
+        }
+    case "check-updater":
         e=b.phase("checking-updater")
         if e==nil{var candidate *updatecontrol.UpdaterCandidate;candidate,e=b.checkUpdater(ctx);if e==nil{b.mu.Lock();b.status.UpdaterCandidate=candidate;e=b.saveLocked();b.mu.Unlock()}}
     case "stage","install":
@@ -181,27 +211,36 @@ func (b *controlBroker) perform(req updatecontrol.Request, c *updatecontrol.Cand
 
 func (b *controlBroker) request(req updatecontrol.Request,scheduled bool)(updatecontrol.Status,int){
 	b.mu.Lock();defer b.mu.Unlock()
-	if req.Action=="status"{if req.Version!=""||req.Channel!=""||req.Automatic!=""{return updatecontrol.Status{},400};return b.snapshotLocked(),200}
-	if b.busy||LocalInstallPending(b.root){return updatecontrol.Status{},409}
+	if req.Action=="status"{if req.Version!=""||req.Channel!=""||req.Automatic!=""||req.PlanID!=""{return updatecontrol.Status{},400};return b.snapshotLocked(),200}
+	if b.busy||LocalInstallPending(b.root)||b.status.Combined!=nil&&b.status.Combined.Finished==0{return updatecontrol.Status{},409}
 	if e:=replacementPending(b.state);e!=nil{return updatecontrol.Status{},409}
 	if scheduled&&(b.status.Automatic=="disabled"||b.status.NextCheck==0||time.Now().Unix()<b.status.NextCheck){return updatecontrol.Status{},409}
+	if req.Action!="install-plan"&&req.PlanID!=""{return updatecontrol.Status{},400}
 	if req.Action=="settings" {
 		if req.Version!=""||!validChannel(req.Channel)||!validAutomatic(req.Automatic)||(req.Channel=="development"&&req.Automatic=="install"){return updatecontrol.Status{},400}
 		old:=b.status
-		if b.status.Channel!=req.Channel{b.status.Candidate=nil;b.status.Staged=""}
+		if b.status.Channel!=req.Channel{b.status.Candidate=nil;b.status.Staged="";b.status.Plan=nil}
 		b.status.Channel=req.Channel;b.status.Automatic=req.Automatic;b.status.NextCheck=0
 		if req.Automatic!="disabled"{b.status.NextCheck=time.Now().Add(controlInterval).Unix()}
 		if e:=b.saveLocked();e!=nil{b.status=old;return updatecontrol.Status{},503}
 		return b.snapshotLocked(),200
 	}
-	if req.Action!="check"&&req.Action!="stage"&&req.Action!="install"&&req.Action!="check-updater"&&req.Action!="install-updater"{return updatecontrol.Status{},400}
+	if req.Action!="check"&&req.Action!="stage"&&req.Action!="install"&&req.Action!="check-updater"&&req.Action!="install-updater"&&req.Action!="check-plan"&&req.Action!="install-plan"{return updatecontrol.Status{},400}
 	if !scheduled&&(req.Channel!=""||req.Automatic!=""){return updatecontrol.Status{},400}
 	h,e:=ReadHistory(b.root,b.state);if e!=nil{return updatecontrol.Status{},503}
 	if h.Pending!=nil&&h.Pending.Phase!="committed"&&h.Pending.Phase!="rolled-back" {return updatecontrol.Status{},409}
 	if _,e=b.publicKey();e!=nil{return updatecontrol.Status{},503}
 	req.Channel=b.status.Channel;req.Automatic=b.status.Automatic
 	var c *updatecontrol.Candidate
-	if req.Action=="check"||req.Action=="check-updater" {
+ var selectedPlan *updatecontrol.ComponentPlan
+ if req.Action=="check-plan"||req.Action=="install-plan"{
+  if scheduled||req.Channel!="stable"{return updatecontrol.Status{},409}
+  if req.Action=="install-plan"{
+   p:=b.status.Plan
+   if p==nil||req.Version!=p.Release||req.PlanID!=p.ID||!installablePlan(*p){return updatecontrol.Status{},409}
+   copy:=*p;selectedPlan=&copy
+  }else if req.Version!=""{return updatecontrol.Status{},400}
+ }else if req.Action=="check"||req.Action=="check-updater" {
 		if req.Version!=""{return updatecontrol.Status{},400}
 	} else if req.Action=="install-updater"{
         if scheduled||b.status.UpdaterCandidate==nil||req.Version!=b.status.UpdaterCandidate.Version||checkUpgrade(BuildVersion,req.Version)!=nil{return updatecontrol.Status{},409}
@@ -209,12 +248,25 @@ func (b *controlBroker) request(req updatecontrol.Request,scheduled bool)(update
 		if b.status.Candidate==nil||b.status.Candidate.Compatibility=="incompatible"||req.Version!=b.status.Candidate.Version{return updatecontrol.Status{},409}
 		copy:=*b.status.Candidate;c=&copy
 	}
-	old:=b.status
+	// Serialize approval publication with the local installer's shared lock.
+ // The durable unfinished control job fences later installer attempts.
+ if selectedPlan!=nil{
+  lock,le:=lockUpdates(b.root);if le!=nil{return updatecontrol.Status{},409}
+  defer unlockUpdates(lock)
+  if LocalInstallPending(b.root)||replacementPending(b.state)!=nil{return updatecontrol.Status{},409}
+ }
+ old:=b.status
 	b.status.Job=updatecontrol.Job{Action:req.Action,Phase:"queued",Started:time.Now().Unix()}
+ if req.Action=="check-plan"||req.Action=="install"||req.Action=="install-updater"{b.status.Plan=nil}
+ if selectedPlan!=nil{
+  b.status.Combined=&updatecontrol.CombinedOperation{Plan:*selectedPlan,Phase:"preparing",Started:b.status.Job.Started}
+  b.status.Plan=nil
+  if selectedPlan.UpgradeUpdater{b.status.Automatic="disabled";b.status.NextCheck=0}
+ }
 	if scheduled {b.status.NextCheck=time.Now().Add(controlInterval).Unix()}
 	if e=b.saveLocked();e!=nil{b.status=old;return updatecontrol.Status{},503}
 	b.busy=true
-    if req.Action=="install-updater"{candidate:=*b.status.UpdaterCandidate;go b.performUpdater(candidate)}else{go b.perform(req,c,scheduled)}
+    if selectedPlan!=nil{operation:=*b.status.Combined;go b.performCombined(operation)}else if req.Action=="install-updater"{candidate:=*b.status.UpdaterCandidate;go b.performUpdater(candidate)}else{go b.perform(req,c,scheduled)}
 	return b.snapshotLocked(),202
 }
 
@@ -259,6 +311,10 @@ func ServeControl(ctx context.Context, root,state,database,key string,g GitHub,s
 	if e=os.Chown(path,0,gid);e!=nil{return e}
 	if e=os.Chmod(path,0660);e!=nil{return e}
 	server:=&http.Server{Handler:http.HandlerFunc(b.handler),ReadHeaderTimeout:2*time.Second,ReadTimeout:5*time.Second,WriteTimeout:5*time.Second,IdleTimeout:5*time.Second,MaxHeaderBytes:4096}
+ if b.busy&&b.status.Combined!=nil{
+  operation:=*b.status.Combined
+  go b.resumeCombined(operation)
+ }
 	go func(){
 		t:=time.NewTicker(time.Minute);defer t.Stop()
 		for {select{

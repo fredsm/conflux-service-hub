@@ -17,7 +17,7 @@ func (h *HumanAuth) registerUpdates(mux *http.ServeMux, protect protectFunc) {
 		if !csrf(w,r){return}
 		var req updatecontrol.Request
 		if status,code:=DecodeJSON(w,r,&req);status!=0{writeError(w,r,status,code);return}
-		switch req.Action{case "check","stage","install","settings","check-updater","install-updater":default:writeError(w,r,400,"invalid_update_request");return}
+		switch req.Action{case "check","stage","install","settings","check-updater","install-updater","check-plan","install-plan":default:writeError(w,r,400,"invalid_update_request");return}
 		a:=actor(r)
 		if err:=h.db.AuthorizeUpdateRequest(r.Context(),a,req.Action,h.now());err!=nil{h.storeError(w,r,err,"update.request",a.UserID);return}
 		h.updateCall(w,r,req)

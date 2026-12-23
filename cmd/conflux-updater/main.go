@@ -45,6 +45,7 @@ func run()error{
  var localRelease string
  if *localID!="" {var e error;localRelease,e=updater.AuthorizeLocalCore(root,*localID);if e!=nil{return e}}
  if (*self||*stage||*activate||*recoverUpdate)&&updater.LocalInstallPending(root)&&localRelease==""{return fmt.Errorf("local installation pending; inspect installer journal")}
+ if (*self||*stage||*activate||*recoverUpdate)&&updater.CombinedPending(state){return fmt.Errorf("combined update pending; inspect update manager and transaction history")}
  if localRelease!=""&&*activate&&*offline==""{return fmt.Errorf("local activation requires offline signed release")}
  database:=*databasePath
  if !filepath.IsAbs(database)||filepath.Clean(database)!=database{return fmt.Errorf("updater database must be a canonical absolute path")}

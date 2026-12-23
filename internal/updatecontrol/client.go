@@ -19,6 +19,7 @@ type Request struct {
 	Version   string `json:"version,omitempty"`
 	Channel   string `json:"channel,omitempty"`
 	Automatic string `json:"automatic,omitempty"`
+ PlanID string `json:"plan_id,omitempty"`
 }
 
 type Candidate struct {
@@ -62,7 +63,38 @@ type Transaction struct {
 	NextSchema     int    `json:"next_schema,omitempty"`
 }
 
+// ComponentPlan is a signed-manifest-bound, read-only recommendation. The
+// ID also binds the installed versions and source schema observed at check.
+type ComponentPlan struct {
+ ID string `json:"id"`
+ Release string `json:"release"`
+ ManifestDigest string `json:"manifest_digest"`
+ CoreFrom string `json:"core_from"`
+ CoreVersion string `json:"core_version"`
+ SourceSchema int `json:"source_schema"`
+ TargetSchema int `json:"target_schema"`
+ CoreStatus string `json:"core_status"`
+ UpdaterFrom string `json:"updater_from"`
+ UpdaterVersion string `json:"updater_version,omitempty"`
+ UpdaterSHA string `json:"updater_sha256,omitempty"`
+ SupervisorFrom string `json:"supervisor_from,omitempty"`
+ SupervisorVersion string `json:"supervisor_version,omitempty"`
+ SupervisorManual bool `json:"supervisor_manual"`
+ UpgradeCore bool `json:"upgrade_core"`
+ UpgradeUpdater bool `json:"upgrade_updater"`
+}
+type CombinedOperation struct {
+ Plan ComponentPlan `json:"plan"`
+ Phase string `json:"phase"`
+ Started int64 `json:"started"`
+ ReplacementStarted int64 `json:"replacement_started,omitempty"`
+ Finished int64 `json:"finished,omitempty"`
+ Error string `json:"error,omitempty"`
+}
+
 type Status struct {
+ Plan *ComponentPlan `json:"plan,omitempty"`
+ Combined *CombinedOperation `json:"combined,omitempty"`
 	UpdaterVersion string `json:"updater_version,omitempty"`
  ReplacementProtocol int `json:"replacement_protocol,omitempty"`
  UpdaterCandidate *UpdaterCandidate `json:"updater_candidate,omitempty"`
