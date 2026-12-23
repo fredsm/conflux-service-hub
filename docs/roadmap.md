@@ -187,3 +187,6 @@ Stage 13AB.5: [Native signed lifecycle acceptance, interrupted-journal recovery 
 Stage 13AC.1–2: [Signed component discovery and persistent combined upgrade backend](stage-13-component-update-plan.md) on schema 26. Existing UI/scheduled Core behavior remains unchanged; supervisor replacement local only. 13AC.3–5 complete UI, recovery/security fixtures and acceptance after both CI workflows.
 
 Stage 13AC.3: [Update Manager recommended and advanced component selection, capability negotiation and combined progress](stage-13-component-update-plan.md#13ac3-update-manager) on schema 26. Both CI workflows required before recovery/security and native release acceptance.
+
+
+Stage 13AC.4–5: [Fail-closed combined handoff recovery and native signed component acceptance](stage-13-component-update-plan.md#13ac5-native-release-acceptance) on schema 26. Recommended UI updates independently select Core/migrator and updater; supervisor remains local only. Both CI workflows and signed-release target LXC validation remain gates.

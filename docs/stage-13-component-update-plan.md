@@ -43,3 +43,20 @@ The replacement broker re-reads the exact committed supervisor journal under the
 Core activation records an optional plan ID in its existing filesystem transaction journal (not SQLite). Restart reconciliation recognizes a completed combined Core installation only when the active link, previous/next versions, schemas, committed transaction, approval ID and updater identity match. Older or ambiguous journals are reported as interrupted without automatic replay or database downgrade. A terminal failure/interruption clears cached candidates and disables automatic installation. Failed durable control-state writes retain the unfinished in-memory operation and mutation fence rather than reporting success.
 
 Regression fixtures cover altered signed catalogs, invalid signatures, payload identity mismatch, persistence failures, stale candidate invalidation, and matching versus unrelated/legacy/interrupted Core transactions. Existing supervisor and migration/rollback tests remain applicable; real native handoff and release acceptance remain 13AC.5. Schema remains 26.
+
+
+## 13AC.5: native release acceptance
+
+The current-baseline Native Deployment CI exercises the authenticated management API against the real Core, root broker, updater replacement supervisor, migrator and systemd units. A runner-local TLS CONNECT fixture serves signed GitHub-shaped release catalogs without forwarding requests. Its disposable CA and proxy are scoped to the test updater service and removed before the final installer recovery check; no production endpoint, signing policy or trust-store configuration is changed.
+
+The acceptance sequence checks updater-only (unchanged Core PID), wrong plan approval and changed signed catalog rejection, signed updater readiness failure and rollback with no Core download, successful updater-first combined replacement with exact Core journal ID and unchanged schema, Core-only (unchanged updater PID), and healthy updater retention after a later Core staging failure. It also asserts supervisor, pinned signing key, configuration, Vault key, administrator and database sentinel preservation. The existing browser smoke, migration and native activation rollback suites remain gates.
+
+### Release and target-host checklist
+
+1. Require both Go Foundation and Native Deployment CI to pass at the same commit. Dispatch the existing signed stable release workflow with the next unused version (anticipated v0.0.8), not an unsigned or development artifact.
+2. Verify the release manifest and signature against the existing pinned public key. On v0.0.7, use the separate updater upgrade or signed local installer to introduce the component-plan-capable broker. The old updater cannot execute a combined plan.
+3. In Update Manager, check the stable release and confirm the observed Core, updater, supervisor and schema (26), then explicitly approve the recommended action. Confirm the UI retains progress during service handoff and does not resubmit. Supervisor remains a manual/local upgrade.
+4. Verify both services, active release symlink, installed updater identity, administrator login, existing data and configuration, SQLite integrity, and terminal journals. Compare component versions with the signed manifest. Test independent Core-only/updater-only recommendations with subsequent independently versioned signed releases; do not downgrade or republish a release tag for testing.
+5. If failure occurs, inspect updater control, replacement and Core transaction journals before a new check. Never reset the database or force a reverse migration to recover an update. Keep a verified pre-upgrade backup and local recovery bundle available.
+
+13AC implementation is complete at this checkpoint; CI and target-LXC acceptance are distinct gates. Schema 26, the release artifact structure and the installer modes are unchanged.

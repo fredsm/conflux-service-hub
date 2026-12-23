@@ -4,7 +4,7 @@ set -euo pipefail
 [[ -d /run/systemd/system ]] || { echo "systemd required"; exit 1; }
 [[ ! -e /opt/conflux/current && ! -e /etc/systemd/system/conflux.service ]] || { echo "Refusing to test on an existing installation"; exit 1; }
 work=$(mktemp -d)
-trap 'if [[ -n ${proxy_pid:-} ]]; then kill "$proxy_pid" 2>/dev/null || true; fi; sudo systemctl stop conflux-updater-control.service conflux.service || true; sudo journalctl -u conflux.service --no-pager -n 80 || true; sudo rm -rf -- "$work"' EXIT
+trap 'if [[ -n ${proxy_pid:-} ]]; then kill "$proxy_pid" 2>/dev/null || true; fi; if [[ -n ${component_proxy_pid:-} ]]; then kill "$component_proxy_pid" 2>/dev/null || true; fi; sudo systemctl stop conflux-updater-control.service conflux.service || true; sudo journalctl -u conflux.service --no-pager -n 80 || true; sudo rm -rf -- "$work"' EXIT
 if [[ $# == 1 ]]; then
   (cd "$1"; go mod tidy; go build -trimpath -ldflags '-X main.version=v0.1.0' -o "$work/conflux" ./cmd/conflux)
   source_schema=$("$work/conflux" -build-info | python3 -c 'import json,sys;print(json.load(sys.stdin)["database_schema"])')
@@ -940,6 +940,9 @@ PY
   curl --fail --silent --show-error -o "$work/recovery-login" "${proxy_headers[@]}" -H 'Origin: https://conflux.test' -H 'Content-Type: application/json' -d '{"username":"upgradeadmin","password":"local upgrade password"}' "$proxy_base/management/v1/auth/login"
   python3 -c 'import json,sys;assert json.load(sys.stdin)["csrf_token"]' < "$work/recovery-login"
 
+  # 13AC.5: authenticated online component plans on the actual services.
+  source deployments/test-component-plans.sh
+
   # Last, on this disposable runner only: once a candidate may have
   # written, automatic Fresh/Reinstall rollback must refuse and retain
   # the pending journal and the database. Deliberately leave it fenced.
@@ -947,7 +950,7 @@ PY
   sudo python3 - "$interrupted" <<'PY'
 import pathlib,sys
 j=pathlib.Path(sys.argv[1])
-for name,value in (("phase","starting"),("selection","reinstall keep keep v0.4.0"),("originals","/opt/conflux/current"),("active","conflux.service\nconflux-updater-control.service")):
+for name,value in (("phase","starting"),("selection","reinstall keep keep v0.7.0"),("originals","/opt/conflux/current"),("active","conflux.service\nconflux-updater-control.service")):
     p=j/name;p.write_text(value+"\n");p.chmod(0o600)
 PY
   printf '%s\n' "$(basename "$interrupted")" | sudo tee "$install_state/pending" >/dev/null
@@ -962,7 +965,7 @@ PY
   sudo test -e "$install_state/activation-block"
   test "$(sudo systemctl show -p MainPID --value conflux)" = 0
   test "$(sudo systemctl show -p MainPID --value conflux-updater-control)" = 0
-  test "$(readlink /opt/conflux/current)" = releases/v0.4.0
+  test "$(readlink /opt/conflux/current)" = releases/v0.7.0
   sudo -u conflux python3 -c 'import sqlite3;c=sqlite3.connect("file:/var/lib/conflux/conflux.db?mode=ro",uri=True);assert c.execute("SELECT value FROM platform_settings WHERE key=?",("local-upgrade-check",)).fetchone()==("retained",);c.close()'
   sudo rm -rf -- "$signed"
 fi

@@ -8,7 +8,7 @@ permissions:
 jobs:
   native:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -37,7 +37,7 @@ jobs:
           sudo chown root:root /opt
           sudo chmod go-w /opt
           sudo stat -c '%U:%G %a %n' /opt
-      - name: Native installation, offline upgrade and rollback
+      - name: Native installation, signed component plans and rollback
         run: |
           if [[ "${{ matrix.baseline }}" == current ]]; then
             CONFLUX_TEST_NEW_INSTALL=1 bash deployments/test-native.sh
