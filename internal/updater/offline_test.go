@@ -65,3 +65,15 @@ func TestArchiveTraversal(t *testing.T){
  if PrepareInstall(dest,a,data)==nil{t.Fatal("accepted unexpected path")}
  if _,e=os.Stat(dest);!os.IsNotExist(e){t.Fatal("failed extraction left a destination")}
 }
+
+func TestMigrationMemberOptionalForLegacyStaging(t *testing.T) {
+ dir:=t.TempDir()
+ pub,_:=signedOffline(t,dir,packageBytes(t,"conflux-migrator"))
+ m,a,data,e:=LoadOffline(dir,pub);if e!=nil{t.Fatal(e)}
+ dest:=filepath.Join(dir,"install")
+ if e=PrepareInstall(dest,a,data);e!=nil{t.Fatal(e)}
+ info,e:=os.Stat(filepath.Join(dest,"conflux-migrator"));if e!=nil||info.Mode().Perm()!=0755{t.Fatal(info,e)}
+ root:=t.TempDir();if e=os.Mkdir(filepath.Join(root,"releases"),0755);e!=nil{t.Fatal(e)}
+ if e=StageVerified(root,m,a,data);e!=nil{t.Fatal(e)}
+ if _,e=os.Stat(filepath.Join(root,"releases",m.Version,"conflux-migrator"));!os.IsNotExist(e){t.Fatal("legacy staging unexpectedly installed migrator")}
+}

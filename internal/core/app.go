@@ -94,6 +94,9 @@ func OpenWithNetwork(ctx context.Context,databasePath,keyDir string,protected []
  return OpenWithForwardProxy(ctx,databasePath,keyDir,protected,approved,extraProtected,enabled,writable,sftpBinds,tcpBinds,udpBinds,nil)
 }
 func OpenWithForwardProxy(ctx context.Context,databasePath,keyDir string,protected []netip.AddrPort,approved,extraProtected []string,enabled bool,writable []string,sftpBinds,tcpBinds,udpBinds,forwardBinds []netip.AddrPort)(*App,error){
+ return OpenWithForwardProxyMode(ctx,databasePath,keyDir,protected,approved,extraProtected,enabled,writable,sftpBinds,tcpBinds,udpBinds,forwardBinds,false)
+}
+func OpenWithForwardProxyMode(ctx context.Context,databasePath,keyDir string,protected []netip.AddrPort,approved,extraProtected []string,enabled bool,writable []string,sftpBinds,tcpBinds,udpBinds,forwardBinds []netip.AddrPort,requireInitialized bool)(*App,error){
  if !enabled && (len(writable) > 0 || len(sftpBinds) > 0) || len(sftpBinds) > 16 {
 		return nil, storage.ErrDenied
 	}
@@ -110,7 +113,9 @@ func OpenWithForwardProxy(ctx context.Context,databasePath,keyDir string,protect
 	if err != nil {
 		return nil, err
 	}
-	s, err := store.Open(ctx, databasePath)
+	openStore:=store.Open
+ if requireInitialized {openStore=store.OpenExisting}
+ s, err := openStore(ctx, databasePath)
 	if err != nil {
 		return nil, err
 	}

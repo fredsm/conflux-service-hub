@@ -15,6 +15,7 @@ fi
 go build -trimpath -ldflags '-X main.version=v0.2.0' -o "$work/candidate" ./cmd/conflux
 target_schema=$("$work/candidate" -schema-version)
 go build -trimpath -o "$work/conflux-updater" ./cmd/conflux-updater
+go build -trimpath -o "$work/conflux-migrator" ./cmd/conflux-migrator
 openssl genpkey -algorithm ED25519 -out "$work/private.pem"
 openssl pkey -in "$work/private.pem" -pubout -out "$work/public.pem"
 bundle() {
@@ -25,7 +26,12 @@ bundle() {
     cp "$work/conflux-updater" "$dir/payload/"
     cp deployments/install.sh deployments/conflux.env "$dir/payload/deployments/"
     cp deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service "$dir/payload/deployments/systemd/"
-    tar -C "$dir/payload" -czf "$dir/conflux-$version-linux-$arch.tar.gz" conflux conflux-updater deployments
+    local members=(conflux conflux-updater deployments)
+    if [[ "$version" == v0.1.0 && "$source_schema" == "$target_schema" && ${CONFLUX_TEST_NEW_INSTALL:-0} == 1 ]]; then
+        cp "$work/conflux-migrator" "$dir/payload/"
+        members+=(conflux-migrator)
+    fi
+    tar -C "$dir/payload" -czf "$dir/conflux-$version-linux-$arch.tar.gz" "${members[@]}"
     local schema
     schema=${3:-}
     if [[ -z $schema ]]; then schema=$("$binary" -schema-version); fi
@@ -45,7 +51,13 @@ PY
 }
 bundle v0.1.0 "$work/conflux" "$source_schema"
 sudo "$work/conflux-updater" -key "$work/public.pem" -offline "$work/v0.1.0" -prepare-install "$work/verified"
-sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater"
+if [[ -x "$work/verified/conflux-migrator" ]]; then
+  sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater" "$work/verified/conflux-migrator"
+  sudo test -f /etc/systemd/system/conflux.service.d/require-initialized.conf
+  sudo -u conflux /opt/conflux/current/conflux-migrator -action validate -workspace /var/lib/conflux | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["target_schema"]==26 and d["integrity_ok"],d'
+else
+  sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater"
+fi
 sudo install -m 0644 "$work/public.pem" /etc/conflux/release-public.pem
 sudo test -f /etc/conflux/common.env
 # Historical test binaries predate environment defaults. Keep their original
@@ -69,6 +81,27 @@ source_health() {
 source_health
 sudo systemctl stop conflux
 sudo -u conflux python3 -c 'import sqlite3; c=sqlite3.connect("/var/lib/conflux/conflux.db"); c.execute("INSERT INTO platform_settings VALUES (?,?)",("native-check","retained")); c.commit(); c.close()'
+# The new migration utility independently previews each historical baseline
+# against a consistent disposable database plus copied keys. Live state stays
+# on its original schema and the legacy updater still activates as before.
+sudo install -o root -g root -m 0755 "$work/conflux-migrator" /opt/conflux/migration-fixture
+migration_work=$(sudo -u conflux mktemp -d /var/lib/conflux/.migration-ci.XXXXXXXX)
+sudo -u conflux python3 - "$migration_work" <<'PY'
+import sqlite3, pathlib, sys, os
+os.umask(0o077)
+source=sqlite3.connect("file:/var/lib/conflux/conflux.db?mode=ro",uri=True)
+destination=sqlite3.connect(str(pathlib.Path(sys.argv[1])/"conflux.db"))
+source.backup(destination)
+destination.close()
+source.close()
+PY
+if sudo test -d /var/lib/conflux/conflux.db.vault-keys; then
+  sudo cp -a /var/lib/conflux/conflux.db.vault-keys "$migration_work/"
+fi
+sudo -u conflux /opt/conflux/migration-fixture -action plan -workspace "$migration_work" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["source_schema"]==int(sys.argv[1]) and d["target_schema"]==26,d' "$source_schema"
+sudo -u conflux /opt/conflux/migration-fixture -action migrate -workspace "$migration_work" -source-schema "$source_schema" -confirm-staged-copy | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["integrity_ok"] and d["preservation_checked"],d'
+sudo -u conflux /opt/conflux/migration-fixture -action validate -workspace "$migration_work"
+sudo -u conflux python3 -c 'import sqlite3,sys; c=sqlite3.connect("file:/var/lib/conflux/conflux.db?mode=ro",uri=True); assert c.execute("PRAGMA user_version").fetchone()==(int(sys.argv[1]),); c.close()' "$source_schema"
 sudo systemctl start conflux
 source_health
 updater=/opt/conflux/updater/conflux-updater

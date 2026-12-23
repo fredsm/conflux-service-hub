@@ -23,6 +23,9 @@ import (
 // recover an administrator. Installed systems use the conflux service account
 // via a root-authorized runuser invocation, not a root-owned database.
 func localAdmin(ctx context.Context, database, username string, recover, stdin bool, minimum int) error {
+ return localAdminMode(ctx,database,username,recover,stdin,minimum,false)
+}
+func localAdminMode(ctx context.Context, database, username string, recover, stdin bool, minimum int,requireInitialized bool) error {
 	if !security.ValidUsername(username) {return errors.New("invalid administrator username")}
 	dir:=filepath.Dir(database)
 	info,err:=os.Stat(dir)
@@ -60,7 +63,9 @@ func localAdmin(ctx context.Context, database, username string, recover, stdin b
 	hash,err:=security.HashPassword(password)
 	if err!=nil{return err}
 	ctx,cancel:=context.WithTimeout(ctx,30*time.Second);defer cancel()
- s,err:=store.Open(ctx,database)
+ openStore:=store.Open
+ if requireInitialized {openStore=store.OpenExisting}
+ s,err:=openStore(ctx,database)
 	if err!=nil{return err}
 	defer s.Close()
 	if recover {return s.RecoverAdmin(ctx,username,hash)}

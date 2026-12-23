@@ -12,10 +12,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        baseline: [73c60ce8b31129b89cd9cdba470b5ec2da4db84a, 63fc6caa302fc12b8cd3b4fc9644f199efa18243, c3459da1ee220aca40d776bbdffda1b331dd401d, 4b4004b215e8ffc29e4cab7f63a31a448cadb336, 7f8ac939e37f30ab73b77a4cd33a32caa3a436d6, 625844df58553690f01a0c3089bff6b1c9443dec]
+        baseline: [73c60ce8b31129b89cd9cdba470b5ec2da4db84a, 63fc6caa302fc12b8cd3b4fc9644f199efa18243, c3459da1ee220aca40d776bbdffda1b331dd401d, 4b4004b215e8ffc29e4cab7f63a31a448cadb336, 7f8ac939e37f30ab73b77a4cd33a32caa3a436d6, 625844df58553690f01a0c3089bff6b1c9443dec, current]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
+        if: matrix.baseline != 'current'
         with:
           ref: ${{ matrix.baseline }}
           path: previous-baseline
@@ -26,7 +27,12 @@ jobs:
           cache: false
       - run: go mod tidy && go mod verify
       - name: Native installation, offline upgrade and rollback
-        run: bash deployments/test-native.sh "$GITHUB_WORKSPACE/previous-baseline"
+        run: |
+          if [[ "${{ matrix.baseline }}" == current ]]; then
+            CONFLUX_TEST_NEW_INSTALL=1 bash deployments/test-native.sh
+          else
+            bash deployments/test-native.sh "$GITHUB_WORKSPACE/previous-baseline"
+          fi
 
   network:
     runs-on: ubuntu-latest

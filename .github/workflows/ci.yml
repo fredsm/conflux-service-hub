@@ -65,7 +65,9 @@ jobs:
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/conflux-linux-amd64 ./cmd/conflux
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/conflux-linux-arm64 ./cmd/conflux
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/conflux-updater-linux-amd64 ./cmd/conflux-updater
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/conflux-migrator-linux-amd64 ./cmd/conflux-migrator
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/conflux-updater-linux-arm64 ./cmd/conflux-updater
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/conflux-migrator-linux-arm64 ./cmd/conflux-migrator
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/conflux-agent-linux-amd64 ./cmd/conflux-agent
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/conflux-agent-linux-arm64 ./cmd/conflux-agent
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/conflux-install-agent-linux-amd64 ./cmd/conflux-install-agent

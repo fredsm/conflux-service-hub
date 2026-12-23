@@ -169,3 +169,5 @@ Stage 13P–13R: [Local SQLite diagnostics, verified operational backup and stag
 Stage 13S–13U: [Security boundary hardening, dependency audit reporting and native privilege verification](stage-13-security.md) on schema 26. Browser, Vault, IPv6 egress and updater peer verification strengthened; no added systemd sandbox flags or new runtime services. Dependency triage and real LXC security acceptance remain pending.
 
 Stage 13V–13X: [Consolidated Operations console, mixed-load and operational recovery fixtures, dependency release gate and LXC checklist](stage-13-acceptance.md). Schema 26 remains unchanged. Stage 13 implementation is complete pending CI and target-host acceptance; no signed release has been published by this checkpoint.
+
+Stage 13Y: [Versioned standalone migrator, migration preservation and validation, fresh native installation](stage-13-migration.md). Schema 26 unchanged; legacy Core migration startup remains available pending 13Z. CI verification required before 13Z; secure updater replacement remains 13AA.

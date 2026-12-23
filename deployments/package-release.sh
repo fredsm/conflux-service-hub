@@ -16,9 +16,10 @@ for arch in amd64 arm64; do
   mkdir -p "$work/$arch/deployments/systemd"
   CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-X main.version=$version -X main.commit=$commit -X main.buildDate=$date" -o "$work/$arch/conflux" ./cmd/conflux
   CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$work/$arch/conflux-updater" ./cmd/conflux-updater
+  CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$work/$arch/conflux-migrator" ./cmd/conflux-migrator
   cp deployments/install.sh deployments/conflux.env "$work/$arch/deployments/"
   cp deployments/systemd/conflux.service deployments/systemd/conflux-updater-control.service "$work/$arch/deployments/systemd/"
-  tar -C "$work/$arch" -czf "$out/conflux-$version-linux-$arch.tar.gz" conflux conflux-updater deployments
+  tar -C "$work/$arch" -czf "$out/conflux-$version-linux-$arch.tar.gz" conflux conflux-updater conflux-migrator deployments
   mkdir -p "$work/$arch/software-tools"
   for tool in conflux-install-agent conflux-app-lifecycle; do
     CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "$work/$arch/software-tools/$tool" "./cmd/$tool"

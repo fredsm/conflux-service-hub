@@ -91,6 +91,7 @@ func run() (resultErr error) {
 	probe := flag.String("health-listen", startup.Env(startup.HealthEnv, startup.HealthDefault), "dedicated loopback updater probe address")
 	cert := flag.String("tls-cert", os.Getenv("CONFLUX_TLS_CERT"), "management TLS certificate")
 	key := flag.String("tls-key", os.Getenv("CONFLUX_TLS_KEY"), "management TLS private key")
+ requireInitialized:=flag.Bool("require-initialized-db",os.Getenv("CONFLUX_REQUIRE_INITIALIZED_DATABASE")=="true","refuse to create or migrate the application database at startup")
 	database := flag.String("database", startup.Env(startup.DatabaseEnv, "data/conflux.db"), "local SQLite database path")
 	forwardBinds := flag.String("forward-proxy-binds",os.Getenv("CONFLUX_FORWARD_PROXY_BINDS"),"comma-separated exact deployment-approved Forward Proxy addresses (default none)")
  udpBinds := flag.String("udp-binds",os.Getenv("CONFLUX_UDP_BINDS"),"comma-separated exact deployment-approved UDP Relay addresses (default none)")
@@ -141,7 +142,7 @@ func run() (resultErr error) {
 			return e
 		}
 		ctx := context.Background()
-		s, e := store.Open(ctx, *database)
+		s, e := func()(*store.Store,error){if *requireInitialized{return store.OpenExisting(ctx,*database)};return store.Open(ctx,*database)}()
 		if e != nil {
 			return e
 		}
@@ -181,7 +182,7 @@ func run() (resultErr error) {
 		if *recoverAdmin != "" {
 			username = *recoverAdmin
 		}
-		if err := localAdmin(ctx, *database, username, *recoverAdmin != "", *stdin, *minimum); err != nil {
+		if err := localAdminMode(ctx, *database, username, *recoverAdmin != "", *stdin, *minimum,*requireInitialized); err != nil {
 			return err
 		}
 		fmt.Println("Administrator credentials provisioned locally.")
@@ -284,7 +285,7 @@ func run() (resultErr error) {
  if *forwardBinds!=""{
   for _,value:=range strings.Split(*forwardBinds,","){raw:=strings.TrimSpace(value);a,e:=netip.ParseAddrPort(raw);if e!=nil||a.String()!=raw{cancelStartup();return errors.New("invalid Forward Proxy bind")};forwardAddresses=append(forwardAddresses,a)}
  }
- app, err := core.OpenWithForwardProxy(startup, *database, *keyDir, protected, approved, excluded, *fileServices, writable, sshAddresses,tcpAddresses,udpAddresses,forwardAddresses)
+ app, err := core.OpenWithForwardProxyMode(startup, *database, *keyDir, protected, approved, excluded, *fileServices, writable, sshAddresses,tcpAddresses,udpAddresses,forwardAddresses,*requireInitialized)
 	cancelStartup()
 	if err != nil {
 		return err
