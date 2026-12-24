@@ -1,4 +1,39 @@
-# Native installation (Stage 2A–2D)
+# Native installation
+
+## Signed stable release installer
+
+On Debian with systemd, including Proxmox LXC, use the repository's
+[release installer wrapper](../deployments/conflux-install-release.sh) to
+download and authenticate a stable release and launch the native installation
+manager. The wrapper requires Bash, curl, OpenSSL and Python 3.11 or newer,
+plus an independently provisioned trusted Ed25519 public key at
+`/etc/conflux/release-public.pem`. Never download a replacement key alongside
+an untrusted release.
+
+On the target host, download the wrapper from the development branch, review
+it (or use a pinned, reviewed commit rather than a moving branch), and run
+as root:
+
+```bash
+curl -fL --proto '=https' --proto-redir '=https' \
+  -o /root/conflux-install-release.sh \
+  https://raw.githubusercontent.com/fredsm/conflux-service-hub/dev/deployments/conflux-install-release.sh
+less /root/conflux-install-release.sh
+bash /root/conflux-install-release.sh v0.1.0
+```
+
+Replace the example version with an existing signed stable release tag.
+The wrapper selects AMD64 or ARM64 and the signed independent updater version,
+validates the manifest signature and both asset hashes and sizes, and extracts
+a verified package into a unique root-private directory under /root. Do not
+execute downloaded release assets before verification. The packaged installer
+independently re-verifies the bundle, presents Fresh/Reinstall/Upgrade and
+component selection, and performs the actual installation. No mode is selected
+automatically. The download and verified directories are retained for reuse.
+See [installation modes and recovery](stage-13-installation-modes.md) for
+data retention, administrator provisioning and recovery behavior.
+
+## Historical native bootstrap (Stage 2A–2D)
 
 Target: Debian Linux with systemd, including Proxmox LXC. No Docker required.
 This initial installer accepts a trusted local executable, not a remote URL.

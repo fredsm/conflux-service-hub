@@ -24,6 +24,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Release installer wrapper validation
+        run: |
+          bash -n deployments/conflux-install-release.sh
+          python3 deployments/test-install-release.py
       - name: Verify embedded React assets and browser console
         run: |
           npm ci --prefix web --ignore-scripts --no-audit --no-fund
