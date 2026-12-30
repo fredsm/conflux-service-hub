@@ -240,3 +240,42 @@ multiplexing while one stream is active, revision/scope fencing,
 shutdown accounting, idle cancellation, fallback and real registered
 service-plane reuse. Public ingress and deployment/production acceptance
 remain gated.
+
+## 14P–R — CDN transport parity and native validation
+
+CDN local, mounted, remote and hybrid delivery share the existing Core
+route admission and CDN implementation. No QUIC-specific CDN process,
+duplicate cache, new storage root or registry schema change is needed.
+For HTTP/3, even bodyless GET/HEAD are represented as a request stream.
+After normal authentication and Flux concurrency admission, prove EOF
+with a one-byte probe and a bounded two-second (or shorter request)
+read deadline before any source/cache operation. A positive length,
+actual payload, malformed framing, trailers, timeout or failed deadline
+is rejected; do not trust Content-Length zero or omission alone. Normalize
+the confirmed empty request to NoBody. An unwanted H3 body affects only
+its stream, not the TCP path or other multiplexed clients.
+
+The hybrid source order, revision fencing and no-fallback-on-denial
+semantics remain unchanged. A registered HTTPS remote origin explicitly
+selected for H3 uses the existing scoped outbound QUIC path; an
+unselected origin stays conventional even when the incoming request is
+HTTP/3. Cache entries retain the existing Flux/source/cache revisions,
+object path and representation identity; neither request transport nor
+origin transport introduces a separate cache namespace. Existing custom
+trust, client identity, authentication, private/no-store and unsupported
+Vary restrictions remain enforced. No Alt-Svc advertisement.
+
+New native Core integration tests run real TCP HTTPS and QUIC/H3 ingress
+with the same admitted CDN instance, actual H3 and conventional origins,
+and an isolated test-only system trust bundle so remote cache eligibility
+is tested without relaxing the custom-trust policy or changing host trust.
+Coverage includes local/mounted storage, missing mount and symlink denial,
+GET/HEAD and validators, >5 GiB sparse PMTiles offsets (not allocating a
+5 GiB file), bounded streamed bodies, shared whole-object and overlapping
+segmented-range cache hits across both incoming transports, strong HEAD
+revalidation, origin failure and revision fencing. The native workflow
+provisions a disposable tmpfs mount in the runner only and unmounts it
+after the test. The regular Linux unit suite tests the missing-mount
+fence without requiring mount privileges. Target LXC mount interop and
+public ingress remain separate deployment gates; no production mode or
+schema change.

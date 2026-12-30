@@ -63,3 +63,11 @@ jobs:
         run: |
           CGO_ENABLED=0 go test -count=1 ./internal/dataplane -run '^TestHTTP3Preview'
           CGO_ENABLED=0 go test -count=1 ./internal/transport -run '^TestHTTP3Outbound'
+
+      - name: Stage 14 native CDN transport parity with mounted storage
+        run: |
+          set -euo pipefail
+          mount_dir="$(mktemp -d /tmp/conflux-http3-cdn.XXXXXX)"
+          trap 'if mountpoint -q "$mount_dir"; then sudo umount "$mount_dir"; fi; rmdir "$mount_dir"' EXIT
+          sudo mount -t tmpfs -o "size=8m,mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$mount_dir"
+          CONFLUX_TEST_HTTP3_CDN_MOUNT="$mount_dir" CGO_ENABLED=0 go test -count=1 ./internal/core -run '^TestHTTP3PreviewCDN$'

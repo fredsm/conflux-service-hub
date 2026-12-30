@@ -130,13 +130,8 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rc := http.NewResponseController(w)
-	if !validFraming(r) || r.ContentLength != 0 || len(r.TransferEncoding) != 0 || (r.Body != nil && r.Body != http.NoBody) {
-		// Do not drain an unwanted body before returning the rejection.
-		_ = rc.EnableFullDuplex()
-		w.Header().Set("Connection", "close")
-		_ = rc.SetReadDeadline(time.Now())
-		reject(400, "unexpected_request_body")
-		_ = rc.Flush()
+	if !cdnBodyShape(r) {
+		rejectCDNBody(w,r,rc,reject)
 		return
 	}
 	if r.URL == nil || r.URL.RawPath != "" || r.URL.EscapedPath() != r.URL.Path {
@@ -170,6 +165,16 @@ func (c *CDN) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	deadline, stop := context.WithTimeout(r.Context(), time.Duration(settings.MaxDurationSeconds)*time.Second)
 	defer stop()
+	// HTTP/3 exposes a request stream even for bodyless GET/HEAD. Prove
+	// EOF after authentication and admission, before opening any source.
+	// Do not treat omitted/zero Content-Length as proof of an empty stream.
+	if r.ProtoMajor == 3 {
+		r = r.WithContext(deadline)
+		if !cdnConfirmHTTP3Empty(w,r,settings.MaxDurationSeconds) {
+			rejectCDNBody(w,r,rc,reject)
+			return
+		}
+	}
 	ctx, cancel := context.WithCancelCause(deadline)
 	defer cancel(nil)
 	idle := time.Duration(settings.ResponseIdleSeconds) * time.Second
