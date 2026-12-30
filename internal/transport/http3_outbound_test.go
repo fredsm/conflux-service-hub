@@ -168,10 +168,10 @@ func TestHTTP3OutboundSelectionRejectsPlainHTTP(t *testing.T) {
 func TestHTTP3OutboundFallbackClassification(t *testing.T) {
 	req, _ := http.NewRequest("GET", "https://origin.example", nil)
 	timeout := &quic.HandshakeTimeoutError{}
-	if !h3FallbackEligible(req, timeout, false) {
+	if !h3FallbackEligible(req, timeout, false) || !h3FallbackEligible(req, &quic.IdleTimeoutError{}, false) {
 		t.Fatal("silent pre-request timeout not eligible")
 	}
-	if h3FallbackEligible(req, timeout, true) || h3FallbackEligible(req, errors.New("TLS failed"), false) || h3FallbackEligible(req, ErrEgress, false) {
+	if h3FallbackEligible(req, timeout, true) || h3FallbackEligible(req, &quic.IdleTimeoutError{}, true) || h3FallbackEligible(req, errors.New("TLS failed"), false) || h3FallbackEligible(req, ErrEgress, false) {
 		t.Fatal("unsafe fallback")
 	}
 	ctx, cancel := context.WithCancel(context.Background())

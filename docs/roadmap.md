@@ -200,3 +200,5 @@ Stage 14D–14F: [Native HTTP/3 integration preview, paired listener lifecycle a
 Stage 14G–14I: [HTTP/3 preview identity, bounded admission and peer-path fencing](stage-14-http3.md#14gi--identity-bounded-admission-and-peer-path-fencing) on unchanged schema 26. Public ingress remains gated; both CI workflows required before 14J–14L.
 
 Stage 14J–14L: [Scoped outbound HTTP/3 preview, bounded connections and fail-closed fallback](stage-14-http3.md#14jl--optional-scoped-outbound-http3) on unchanged schema 26. Explicit deployment opt-in for registered upstreams; both CI workflows before further production exposure.
+
+Stage 14M–14O: [Bounded outbound connection reuse, independent stream lifetime and shared resource accounting](stage-14-http3.md#14mo--bounded-connection-reuse-per-stream-lifecycle-and-accounting) on unchanged schema 26. Preview only; both CI workflows required.

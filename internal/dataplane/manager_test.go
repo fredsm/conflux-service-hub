@@ -382,8 +382,19 @@ func testHTTPTransports(t *testing.T, independent, preview bool) {
 		if err!=nil{stop();t.Fatal(err)}
 		body,readErr:=io.ReadAll(resp.Body);resp.Body.Close();stop()
 		if readErr!=nil||resp.ProtoMajor!=3||resp.StatusCode!=200||string(body)!="watch"{t.Fatalf("scoped outbound: %s %d %q %v",resp.Proto,resp.StatusCode,body,readErr)}
+		req,_=http.NewRequest("GET",url+"/maps",nil)
+		req.Header.Set("Authorization","Bearer "+issued.Token)
+		call,stop=context.WithTimeout(ctx,8*time.Second)
+		resp,err=out.DoUpstream(call,probe.ID,req)
+		if err!=nil{stop();t.Fatal(err)}
+		body,readErr=io.ReadAll(resp.Body);resp.Body.Close();stop()
+		if readErr!=nil||resp.ProtoMajor!=3||resp.StatusCode!=200||string(body)!="watch"{t.Fatal("reused outbound failed",readErr)}
 		d:=out.Diagnostics().Upstream
-		if d.HTTP3Attempts!=1||d.HTTP3Responses!=1||d.HTTP3Fallbacks!=0||d.HTTP3Failed!=0 {t.Fatal(d)}
+		if d.HTTP3Attempts!=2||d.HTTP3Responses!=2||d.HTTP3Connections!=1||d.HTTP3Reused!=1||d.HTTP3Fallbacks!=0||d.HTTP3Failed!=0 {t.Fatal(d)}
+		closeCall,closeStop:=context.WithTimeout(ctx,3*time.Second)
+		if err=out.Close(closeCall);err!=nil{closeStop();t.Fatal(err)}
+		closeStop()
+		if n:=out.Diagnostics().NetworkResources.ActiveSessions;n!=0{t.Fatal("outbound session leaked",n)}
 	}
 	if preview {
 		tcp := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}, Timeout: 4*time.Second}

@@ -194,3 +194,49 @@ Tests cover actual local HTTPS/HTTP3 selection, streaming, protected
 destinations, TLS failure, strict mode and pre-request fallback. Public
 inbound remains gated; production performance and target LXC validation
 remain required. Schema 26 is unchanged.
+
+## 14M–O — bounded connection reuse, per-stream lifecycle and accounting
+
+Correct 14J–L CI: quic-go can return either a handshake timeout or an
+idle timeout while establishing a connection. Prefer-H3 recognizes both
+only at the pre-request dial boundary, with no received peer datagrams
+and only for a bodyless GET or HEAD. No broader network error fallback.
+
+For opt-in outbound upstreams the manager now owns a bounded connection
+cache (16 connections total, eight concurrent streams per cached
+connection, ten-second idle retirement, one-minute maximum reuse age).
+Every request still acquires a fresh authorized Vault/registry snapshot
+and resolves **all** DNS answers before reuse. Exact scope includes
+upstream ID, trusted direct/proxy/CDN context and Flux revision/source,
+upstream and dependent certificate/trust revisions, selected numeric
+peer, origin, client certificate chain fingerprint, current root pool
+and egress/protected address policy. Recheck the server leaf, chain,
+hostname and validity period at reuse. No pooling between unrelated
+contexts, no reuse across changed scope; old active streams can finish
+but retired connections admit no new streams. Concurrent first dials
+may race; only one connection per scope is cached and excess connections
+retire after the initiating stream. The global connection limit still
+applies. There is no automatic replay after transmission.
+
+Each outbound stream owns a separate request context, header timeout and
+30-second progress idle watchdog. Cancellation closes that request
+stream rather than its siblings. Existing proxy/CDN adapter upload and
+download byte/idle policies remain authoritative; no extra global total
+body limit is imposed on trusted direct clients. QUIC flow-control
+windows, header caps and the existing streaming readers bound buffering.
+The pool drains idle entries and waits for active streams until Core's
+shutdown deadline, then cancels remaining work. Existing ingress retains
+its independent stream deadlines and request authorization.
+
+QUIC connections and admitted inbound/outbound streams reserve the
+existing shared network session/buffer budget alongside TCP/UDP relays;
+handshake/setup budgets remain connection-scoped. TCP HTTPS and H3 also
+share the previously existing HTTP request gate; conventional HTTP is
+not subjected to a new admission limit when preview is disabled. Resource
+reservations are accounting weights, not OS heap guarantees. Counters
+expose connection creation, reuse and saturation. No additional worker
+or persisted data, no opt-in change, no schema change. Tests exercise
+multiplexing while one stream is active, revision/scope fencing,
+shutdown accounting, idle cancellation, fallback and real registered
+service-plane reuse. Public ingress and deployment/production acceptance
+remain gated.

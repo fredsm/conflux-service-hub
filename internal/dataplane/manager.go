@@ -21,6 +21,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/netbudget"
 	"github.com/fredsm/conflux-service-hub/internal/netguard"
 	"github.com/fredsm/conflux-service-hub/internal/store"
+	"github.com/fredsm/conflux-service-hub/internal/transport"
 )
 
 const (
@@ -96,6 +97,7 @@ type Manager struct {
 	independent                         bool
 	http3Preview                        map[string]string
 	http3Upstreams map[string]connectivity.HTTPUpstreamMode
+	http3OutboundPool *transport.HTTP3Pool
 	http3OutboundSlots chan struct{}
 	http3OutboundLife context.Context
 	http3OutboundStop context.CancelFunc
@@ -537,7 +539,7 @@ func (m *Manager) Run(ctx context.Context) {
 // Close is bounded by the caller's context. Drain active requests across
 // listeners in parallel; force close after the deadline. Do not hold the
 // manager lock while waiting for the servers.
-func (m *Manager) Close(ctx context.Context) error {
+func (m *Manager) Close(ctx context.Context) (resultErr error) {
 	m.closing.Store(true)
 	if m.requests != nil {
 		m.requests.CloseAdmission()
@@ -559,7 +561,10 @@ func (m *Manager) Close(ctx context.Context) error {
 		return err
 	}
 	m.closed = true
-	if m.http3OutboundStop != nil {m.http3OutboundStop()}
+	pool,stop:=m.http3OutboundPool,m.http3OutboundStop
+	if pool!=nil{
+		defer func(){resultErr=errors.Join(resultErr,pool.Wait(ctx));stop()}()
+	}
 	listeners := m.draining
 	for id, l := range m.live {
 		listeners = append(listeners, l)
@@ -576,6 +581,7 @@ func (m *Manager) Close(ctx context.Context) error {
 	}
 	m.draining = listeners
 	m.mu.Unlock()
+	if pool!=nil{pool.Drain()}
 	if len(listeners) == 0 {
 		if m.requests != nil {
 			return m.requests.Wait(ctx)

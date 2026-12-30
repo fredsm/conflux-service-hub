@@ -112,6 +112,9 @@ type ListenerDiagnostics struct {
 	Counters ListenerCounters `json:"counters"`
 }
 type UpstreamCounters struct {
+	HTTP3Connections uint64 `json:"http3_connections,omitempty"`
+	HTTP3Reused uint64 `json:"http3_reused,omitempty"`
+	HTTP3StreamRejected uint64 `json:"http3_stream_rejected,omitempty"`
 	HTTP3Attempts uint64 `json:"http3_attempts,omitempty"`
 	HTTP3Responses uint64 `json:"http3_responses,omitempty"`
 	HTTP3Fallbacks uint64 `json:"http3_fallbacks,omitempty"`
@@ -136,6 +139,7 @@ type Diagnostics struct {
 	NetworkSecurity      netguard.Snapshot     `json:"network_security"`
 }
 type upstreamCounters struct {
+	h3Connections,h3Reused,h3StreamRejected atomic.Uint64
 	h3Attempts,h3Responses,h3Fallbacks,h3Failed atomic.Uint64
 	attempts, configRejected, transportFailed, responsesOpened atomic.Uint64
 }
@@ -175,6 +179,6 @@ func (m *Manager) diagnosticsLocked() Diagnostics {
 	if m.netGuard != nil {
 		d.NetworkSecurity = m.netGuard.Snapshot(d.SampledAt)
 	}
-	d.Upstream = UpstreamCounters{HTTP3Attempts:m.upstream.h3Attempts.Load(), HTTP3Responses:m.upstream.h3Responses.Load(), HTTP3Fallbacks:m.upstream.h3Fallbacks.Load(), HTTP3Failed:m.upstream.h3Failed.Load(), Attempts: m.upstream.attempts.Load(), ConfigurationRejected: m.upstream.configRejected.Load(), TransportFailed: m.upstream.transportFailed.Load(), ResponsesOpened: m.upstream.responsesOpened.Load()}
+	d.Upstream = UpstreamCounters{HTTP3Connections:m.upstream.h3Connections.Load(),HTTP3Reused:m.upstream.h3Reused.Load(),HTTP3StreamRejected:m.upstream.h3StreamRejected.Load(),HTTP3Attempts:m.upstream.h3Attempts.Load(), HTTP3Responses:m.upstream.h3Responses.Load(), HTTP3Fallbacks:m.upstream.h3Fallbacks.Load(), HTTP3Failed:m.upstream.h3Failed.Load(), Attempts: m.upstream.attempts.Load(), ConfigurationRejected: m.upstream.configRejected.Load(), TransportFailed: m.upstream.transportFailed.Load(), ResponsesOpened: m.upstream.responsesOpened.Load()}
 	return d
 }

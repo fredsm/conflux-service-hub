@@ -37,7 +37,7 @@ func http3ServerConfig() *quic.Config {
 // The native HTTP/3 adapter admits only fully authenticated TLS 1.3 transport
 // state. It does not perform application authorization; the very same
 // service handler used for TCP owns route policy, identity and dispatch.
-func http3ServiceHandler(next http.Handler, counter *listenerCounters, requireMTLS bool) http.Handler {
+func http3ServiceHandler(next http.Handler, counter *listenerCounters, requireMTLS bool, budget *netbudget.Pool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		lease := http3Lease(r.Context())
 		peer, ok := http3RequestPeer(r.RemoteAddr)
@@ -71,6 +71,14 @@ func http3ServiceHandler(next http.Handler, counter *listenerCounters, requireMT
 			serviceError(w, http.StatusServiceUnavailable, "overloaded")
 			return
 		}
+		release, ok := budget.Reserve(netbudget.Stream, netbudget.StreamBufferBytes)
+		if !ok {
+			counter.quicRequestRejected.Add(1)
+			counter.unavailable.Add(1)
+			serviceError(w, http.StatusServiceUnavailable, "overloaded")
+			return
+		}
+		defer release()
 		rc := http.NewResponseController(w)
 		deadline := time.Now().Add(30 * time.Second)
 		if rc.SetReadDeadline(deadline) != nil || rc.SetWriteDeadline(deadline) != nil {
@@ -176,7 +184,7 @@ func (m *Manager) startHTTP3Pair(ctx context.Context, p store.ListenerPlan, coun
 		return err
 	}
 	h3 := &http3.Server{
-		Handler:         http3ServiceHandler(tcp.Handler, counter, requireMTLS),
+		Handler:         http3ServiceHandler(tcp.Handler, counter, requireMTLS, m.netBudget),
 		EnableDatagrams: false, MaxHeaderBytes: 32 << 10,
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
 	}

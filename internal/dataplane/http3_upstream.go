@@ -2,6 +2,7 @@ package dataplane
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 
@@ -47,21 +48,29 @@ func (m *Manager) EnableHTTP3UpstreamPreview(raw string) error {
 		return connectivity.ErrConflict
 	}
 	m.http3Upstreams = modes
+	m.http3OutboundPool = transport.NewHTTP3Pool()
 	m.http3OutboundSlots = make(chan struct{}, maxHTTP3PreviewUpstreams)
 	m.http3OutboundLife, m.http3OutboundStop = context.WithCancel(context.Background())
 	return nil
 }
 
-func (m *Manager) upstreamContext(ctx context.Context, id string) context.Context {
+func (m *Manager) upstreamContext(ctx context.Context, id, kind, fluxID string, revision uint64, index int) context.Context {
 	m.mu.Lock()
 	mode, ok := m.http3Upstreams[id]
 	slots := m.http3OutboundSlots
 	life := m.http3OutboundLife
+	pool := m.http3OutboundPool
 	m.mu.Unlock()
 	if !ok {
 		return ctx
 	}
-	return transport.WithHTTP3Upstream(ctx, transport.HTTP3UpstreamSelection{ID: id, Mode: mode, Lifetime: life,
+	return transport.WithHTTP3Upstream(ctx, transport.HTTP3UpstreamSelection{ID: id, Scope: fmt.Sprintf("%s/%s/%d/%d", kind, fluxID, revision, index), Mode: mode, Lifetime: life, Pool: pool,
+		ReserveStream: func() (func(), bool) {
+			if m.closing.Load() {
+				return nil, false
+			}
+			return m.netBudget.Reserve(netbudget.Stream, netbudget.StreamBufferBytes)
+		},
 		Admit: func() (func(), func(), bool) {
 			if m.closing.Load() {
 				return nil, nil, false
@@ -96,6 +105,12 @@ func (m *Manager) upstreamContext(ctx context.Context, id string) context.Contex
 		},
 		Observe: func(event string) {
 			switch event {
+			case "connected":
+				m.upstream.h3Connections.Add(1)
+			case "reused":
+				m.upstream.h3Reused.Add(1)
+			case "stream-rejected":
+				m.upstream.h3StreamRejected.Add(1)
 			case "attempt":
 				m.upstream.h3Attempts.Add(1)
 			case "fallback":

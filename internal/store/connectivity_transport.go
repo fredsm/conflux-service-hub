@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -89,6 +90,11 @@ func(t *tlsValidator) upstreamClient(ctx context.Context,upstreamID string,prote
 		tlsCfg,err=transport.OutboundTLS(origin.Hostname(),roots,pair);if err!=nil{return nil,err}
 	}
 	client,err:=transport.UpstreamClient(u,tlsCfg,protected,nil);if err!=nil{return nil,err}
-	if err=transport.ApplyHTTP3Upstream(ctx,upstreamID,u,client);err!=nil{client.CloseIdleConnections();return nil,err}
+	if transport.HTTP3UpstreamSelected(ctx){
+		var clientTrust string
+		if cert:=t.defs[u.ClientCertificateProfileID].Certificate;cert!=nil{clientTrust=cert.TrustProfileID}
+		generation:=fmt.Sprintf("%d/%d/%d/%d",t.revisions[upstreamID],t.revisions[u.TrustProfileID],t.revisions[u.ClientCertificateProfileID],t.revisions[clientTrust])
+		if err=transport.ApplyHTTP3UpstreamVersion(ctx,upstreamID,u,client,generation);err!=nil{client.CloseIdleConnections();return nil,err}
+	}
 	return client,nil
 }
