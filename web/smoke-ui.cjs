@@ -162,6 +162,9 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"Sign in",exact:true}).click();
   await page.getByRole("heading",{name:"Overview",exact:true}).waitFor();
   assert.equal(await page.locator(".shell").evaluate(el=>getComputedStyle(el).display),"grid");
+  // Section labels must remain visually distinct from both normal and selected navigation items.
+  const sidebarStyles=await page.getByRole("navigation",{name:"Workspace"}).evaluate(nav=>{const style=selector=>getComputedStyle(nav.querySelector(selector));return {section:style(".navlabel").backgroundColor,weight:style(".navlabel").fontWeight,normal:style("button:not(.active)").backgroundColor,selected:style("button.active").backgroundColor};});
+  assert.equal(sidebarStyles.weight,"700");assert.notEqual(sidebarStyles.section,sidebarStyles.normal);assert.notEqual(sidebarStyles.section,sidebarStyles.selected);
   await page.getByText("HTTPS · Trusted reverse proxy",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Operations",exact:true}).click();
   await page.getByRole("heading",{name:"Operations",exact:true}).waitFor();
