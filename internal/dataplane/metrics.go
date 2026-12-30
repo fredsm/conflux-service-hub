@@ -17,6 +17,7 @@ type listenerCounters struct {
 	activeRequests, peakRequests                                                                    atomic.Uint64
 	connections, activeConnections, peakConnections                                                 atomic.Uint64
 	tlsGuardRejected                                                                                atomic.Uint64
+	quicPacketRejected, quicPathPacketRejected, quicPathRejected, quicHandshakeRejected, quicRequestRejected atomic.Uint64
 	abuseRejected, policyRecheckDenied, destinationDialFailed, udpAmplificationRejected             atomic.Uint64
 	tcpOut, tcpIn                                                                                   atomic.Uint64
 	forwardOut, forwardIn                                                                           atomic.Uint64
@@ -42,6 +43,11 @@ type ListenerCounters struct {
 	ActiveConnections         uint64 `json:"active_connections"`
 	PeakConnections           uint64 `json:"peak_connections"`
 	TLSGuardRejected          uint64 `json:"tls_guard_rejected"`
+	QUICPacketRejected uint64 `json:"quic_packet_rejected,omitempty"`
+	QUICPathPacketRejected uint64 `json:"quic_path_packet_rejected,omitempty"`
+	QUICPathRejected uint64 `json:"quic_path_rejected,omitempty"`
+	QUICHandshakeRejected uint64 `json:"quic_handshake_rejected,omitempty"`
+	QUICRequestRejected uint64 `json:"quic_request_rejected,omitempty"`
 	TCPBytesToDestination     uint64 `json:"tcp_bytes_to_destination"`
 	TCPBytesToClient          uint64 `json:"tcp_bytes_to_client"`
 	ForwardBytesToDestination uint64 `json:"forward_bytes_to_destination"`
@@ -92,6 +98,7 @@ func (c *listenerCounters) snapshot() ListenerCounters {
 		return ListenerCounters{}
 	}
 	return ListenerCounters{
+		QUICPacketRejected:c.quicPacketRejected.Load(), QUICPathPacketRejected:c.quicPathPacketRejected.Load(), QUICPathRejected:c.quicPathRejected.Load(), QUICHandshakeRejected:c.quicHandshakeRejected.Load(), QUICRequestRejected:c.quicRequestRejected.Load(),
 		AbuseRejected: c.abuseRejected.Load(), PolicyRecheckDenied: c.policyRecheckDenied.Load(), DestinationDialFailed: c.destinationDialFailed.Load(), UDPAmplificationRejected: c.udpAmplificationRejected.Load(), Requests: c.requests.Load(), Admitted: c.admitted.Load(), Dispatched: c.dispatched.Load(), InvalidRequests: c.invalid.Load(),
 		AuthenticationDenied: c.authDenied.Load(), PolicyDenied: c.policyDenied.Load(), NoRoute: c.noRoute.Load(), Unavailable: c.unavailable.Load(),
 		ActiveRequests: c.activeRequests.Load(), PeakRequests: c.peakRequests.Load(), Connections: c.connections.Load(), ActiveConnections: c.activeConnections.Load(),

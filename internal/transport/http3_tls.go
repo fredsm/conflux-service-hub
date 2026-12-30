@@ -32,3 +32,53 @@ func HTTP3TLS(base *tls.Config) (*tls.Config, error) {
 	}
 	return cfg, nil
 }
+
+// HTTP3InboundTLS is the inbound-only adapter. The caller must supply the
+// Vault-derived certificate and already-fenced SNI callback. Do not allow
+// the QUIC listener to weaken the registered client authentication policy.
+func HTTP3InboundTLS(base *tls.Config, requireMTLS bool) (*tls.Config, error) {
+	if base == nil || base.GetConfigForClient == nil || len(base.Certificates) == 0 {
+		return nil, ErrTLS
+	}
+	for _, cert := range base.Certificates {
+		if cert.Leaf == nil || cert.PrivateKey == nil || len(cert.Certificate) == 0 {
+			return nil, ErrTLS
+		}
+	}
+	if requireMTLS {
+		if base.ClientAuth != tls.RequireAndVerifyClientCert || base.ClientCAs == nil || base.VerifyConnection == nil {
+			return nil, ErrTLS
+		}
+	} else if base.ClientAuth != tls.NoClientCert || base.ClientCAs != nil {
+		return nil, ErrTLS
+	}
+	cfg, err := HTTP3TLS(base)
+	if err != nil {
+		return nil, err
+	}
+	cfg.WrapSession = nil
+	cfg.UnwrapSession = nil
+	return cfg, nil
+}
+
+// ValidHTTP3Peer is a defensive check of actual post-handshake TLS state.
+// Enrollment, revocation, certificate freshness, host and route scopes
+// still belong to the existing Vault-backed request admission.
+func ValidHTTP3Peer(state *tls.ConnectionState, requireMTLS bool) bool {
+	if state == nil || !state.HandshakeComplete || state.DidResume ||
+		state.Version != tls.VersionTLS13 || state.NegotiatedProtocol != "h3" {
+		return false
+	}
+	if !requireMTLS {
+		return len(state.PeerCertificates) == 0 && len(state.VerifiedChains) == 0
+	}
+	if len(state.PeerCertificates) == 0 || state.PeerCertificates[0] == nil {
+		return false
+	}
+	for _, chain := range state.VerifiedChains {
+		if len(chain) != 0 && chain[0] != nil && chain[0].Equal(state.PeerCertificates[0]) {
+			return true
+		}
+	}
+	return false
+}

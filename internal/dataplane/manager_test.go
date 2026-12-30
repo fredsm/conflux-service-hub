@@ -293,6 +293,12 @@ func testHTTPTransports(t *testing.T, independent, preview bool) {
 		t.Fatal("wrong SNI accepted")
 	}
 	wrong.CloseIdleConnections()
+	if preview {
+		tr := &http3.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName:"wrong.internal", MinVersion:tls.VersionTLS13}}
+		bad := &http.Client{Transport:tr, Timeout:4*time.Second}
+		if resp, err := bad.Get("https://"+l.Listener.Address+"/maps"); err == nil {resp.Body.Close(); t.Fatal("HTTP/3 wrong SNI accepted")}
+		_ = tr.Close()
+	}
 	url := "https://" + l.Listener.Address
 	check := func(cl *http.Client, method, path, token, host string, want int) {
 		t.Helper()
@@ -563,6 +569,10 @@ func testHTTPTransports(t *testing.T, independent, preview bool) {
 	pair, e := tls.X509KeyPair([]byte(cc), []byte(ck))
 	if e != nil {
 		t.Fatal(e)
+	}
+	if preview {
+		noCert := newClient(nil)
+		if resp, err := noCert.Get(url+"/maps"); err == nil {resp.Body.Close(); t.Fatal("HTTP/3 mTLS accepted without certificate")}
 	}
 	mtls := newClient(&pair)
 	check(mtls, "GET", "/maps", "", "", 401)

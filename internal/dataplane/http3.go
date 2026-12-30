@@ -2,7 +2,6 @@ package dataplane
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
@@ -26,7 +25,7 @@ const (
 
 func http3ServerConfig() *quic.Config {
 	return &quic.Config{
-		Allow0RTT: false, EnableDatagrams: false,
+		Allow0RTT: false, EnableDatagrams: false, EnableStreamResetPartialDelivery: false,
 		HandshakeIdleTimeout: 3 * time.Second,
 		MaxIdleTimeout:       30 * time.Second,
 		MaxIncomingStreams:   8, MaxIncomingUniStreams: 4,
@@ -38,12 +37,19 @@ func http3ServerConfig() *quic.Config {
 // The native HTTP/3 adapter admits only fully authenticated TLS 1.3 transport
 // state. It does not perform application authorization; the very same
 // service handler used for TCP owns route policy, identity and dispatch.
-func http3ServiceHandler(next http.Handler, counter *listenerCounters) http.Handler {
+func http3ServiceHandler(next http.Handler, counter *listenerCounters, requireMTLS bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		peer, err := netip.ParseAddrPort(r.RemoteAddr)
-		if err != nil || !peer.Addr().IsLoopback() || peer.Port() == 0 ||
-			r.ProtoMajor != 3 || r.TLS == nil || !r.TLS.HandshakeComplete ||
-			r.TLS.Version != tls.VersionTLS13 || r.TLS.NegotiatedProtocol != "h3" || r.TLS.DidResume {
+		lease := http3Lease(r.Context())
+		peer, ok := http3RequestPeer(r.RemoteAddr)
+		if lease == nil || !ok || peer != lease.peer || !lease.check() {
+			if lease != nil {
+				lease.reject()
+			}
+			counter.quicRequestRejected.Add(1)
+			serviceError(w, http.StatusForbidden, "https_required")
+			return
+		}
+		if r.ProtoMajor != 3 || !transport.ValidHTTP3Peer(r.TLS, requireMTLS) {
 			counter.tlsGuardRejected.Add(1)
 			serviceError(w, http.StatusForbidden, "https_required")
 			return
@@ -55,6 +61,16 @@ func http3ServiceHandler(next http.Handler, counter *listenerCounters) http.Hand
 			serviceError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 			return
 		}
+		select {
+		case lease.requests <- struct{}{}:
+			defer func() { <-lease.requests }()
+		default:
+			counter.quicRequestRejected.Add(1)
+			counter.abuseRejected.Add(1)
+			w.Header().Set("Retry-After", "1")
+			serviceError(w, http.StatusServiceUnavailable, "overloaded")
+			return
+		}
 		rc := http.NewResponseController(w)
 		deadline := time.Now().Add(30 * time.Second)
 		if rc.SetReadDeadline(deadline) != nil || rc.SetWriteDeadline(deadline) != nil {
@@ -62,7 +78,10 @@ func http3ServiceHandler(next http.Handler, counter *listenerCounters) http.Hand
 			serviceError(w, http.StatusServiceUnavailable, "unavailable")
 			return
 		}
-		next.ServeHTTP(w, r)
+		if r.Body != nil && r.Body != http.NoBody {
+			r.Body = &http3GuardedBody{ReadCloser: r.Body, lease: lease}
+		}
+		next.ServeHTTP(&http3GuardedWriter{w: w, lease: lease}, r)
 	})
 }
 
@@ -74,7 +93,8 @@ func (m *Manager) startHTTP3Pair(ctx context.Context, p store.ListenerPlan, coun
 	if err != nil || m.http3Preview[p.ID] != p.Listener.Address || !addr.Addr().IsLoopback() || m.independent {
 		return connectivity.ErrInvalid
 	}
-	tlsConfig, err := transport.HTTP3TLS(tcp.TLSConfig)
+	requireMTLS := p.Listener.ClientTrustProfileID != ""
+	tlsConfig, err := transport.HTTP3InboundTLS(tcp.TLSConfig, requireMTLS)
 	if err != nil {
 		return err
 	}
@@ -86,14 +106,20 @@ func (m *Manager) startHTTP3Pair(ctx context.Context, p store.ListenerPlan, coun
 	if err != nil {
 		return err
 	}
+	gate := newHTTP3PeerGate(m.netGuard, counter)
+	guardedPacket := &http3PacketConn{PacketConn: packet, gate: gate, scratch: make([]byte, 65536)}
 	slots := make(chan struct{}, http3PreviewConnections)
 	var connections sync.WaitGroup
 	qt := &quic.Transport{
-		Conn:                packet,
+		Conn:                guardedPacket,
 		VerifySourceAddress: func(net.Addr) bool { return true },
 		ConnContext: func(life context.Context, client *quic.ClientInfo) (context.Context, error) {
-			remote, ok := client.RemoteAddr.(*net.UDPAddr)
-			if !ok || remote.Port == 0 || !remote.AddrPort().Addr().IsLoopback() || !client.AddrVerified {
+			if client == nil {
+				return nil, connectivity.ErrInvalid
+			}
+			peer, ok := http3Peer(client.RemoteAddr)
+			if !ok || !client.AddrVerified {
+				counter.quicHandshakeRejected.Add(1)
 				counter.abuseRejected.Add(1)
 				return nil, connectivity.ErrInvalid
 			}
@@ -103,7 +129,7 @@ func (m *Manager) startHTTP3Pair(ctx context.Context, p store.ListenerPlan, coun
 				counter.abuseRejected.Add(1)
 				return nil, connectivity.ErrInvalid
 			}
-			sourceRelease, ok := m.netGuard.ReserveStream(remote.AddrPort().Addr(), time.Now())
+			sourceRelease, ok := m.netGuard.ReserveStream(peer.Addr(), time.Now())
 			if !ok {
 				<-slots
 				counter.abuseRejected.Add(1)
@@ -116,18 +142,31 @@ func (m *Manager) startHTTP3Pair(ctx context.Context, p store.ListenerPlan, coun
 				counter.unavailable.Add(1)
 				return nil, connectivity.ErrInvalid
 			}
+			handshakeDone, ok := m.netGuard.ReserveHandshake()
+			if !ok {
+				budgetRelease()
+				sourceRelease()
+				<-slots
+				counter.quicHandshakeRejected.Add(1)
+				counter.abuseRejected.Add(1)
+				return nil, connectivity.ErrInvalid
+			}
+			lease := &http3PeerLease{peer: peer, handshakeDone: handshakeDone, requests: make(chan struct{}, http3PreviewRequestsPerConnection), counter: counter}
+			gate.register(lease)
 			counter.beginConnection()
 			connections.Add(1)
 			// Library cancellation covers failed handshakes as well as
 			// accepted connections. No per-packet or per-stream Go queue.
 			context.AfterFunc(life, func() {
+				handshakeDone()
+				gate.release(lease)
 				dec(&counter.activeConnections)
 				budgetRelease()
 				sourceRelease()
 				<-slots
 				connections.Done()
 			})
-			return life, nil
+			return context.WithValue(life, http3LeaseKey{}, lease), nil
 		},
 	}
 	ql, err := qt.Listen(tlsConfig, http3ServerConfig())
@@ -137,13 +176,16 @@ func (m *Manager) startHTTP3Pair(ctx context.Context, p store.ListenerPlan, coun
 		return err
 	}
 	h3 := &http3.Server{
-		Handler:         http3ServiceHandler(tcp.Handler, counter),
+		Handler:         http3ServiceHandler(tcp.Handler, counter, requireMTLS),
 		EnableDatagrams: false, MaxHeaderBytes: 32 << 10,
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second,
 	}
 	// The caller explicitly owns the packet socket and transport. Both
 	// servers share the manager's request gate and are retired together.
 	live := &liveListener{plan: p, server: tcp, done: make(chan struct{}), owner: "embedded", started: time.Now().UTC()}
+	monitorCtx, stopMonitor := context.WithCancel(context.Background())
+	monitorDone := make(chan struct{})
+	go func() { defer close(monitorDone); gate.monitor(monitorCtx) }()
 	var stopping, draining atomic.Bool
 	var stopOnce, drainOnce sync.Once
 	stopped := make(chan struct{})
@@ -155,10 +197,12 @@ func (m *Manager) startHTTP3Pair(ctx context.Context, p store.ListenerPlan, coun
 			// Never wait for uncooperative handlers while holding the manager
 			// lock. The caller's deadline bounds waiting on live.done.
 			go func() {
+				stopMonitor()
 				_ = tcpListener.Close()
 				_ = tcp.Close()
 				_ = packet.Close()
 				_ = qt.Close()
+				<-monitorDone
 				_ = h3.Close()
 				connections.Wait()
 				close(stopped)
@@ -197,7 +241,9 @@ func (m *Manager) startHTTP3Pair(ctx context.Context, p store.ListenerPlan, coun
 	m.live[p.ID] = live
 	exits := make(chan error, 2)
 	go func() { exits <- tcp.Serve(tcpListener) }()
-	go func() { exits <- h3.ServeListener(ql) }()
+	go func() {
+		exits <- h3.ServeListener(&http3CheckedListener{Listener: ql, requireMTLS: requireMTLS, counter: counter})
+	}()
 	go func() {
 		for range 2 {
 			<-exits

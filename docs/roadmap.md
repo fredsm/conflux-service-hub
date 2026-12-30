@@ -196,3 +196,5 @@ Stage 13AD: [Debian LXC migration namespace correction and fail-closed preflight
 Stage 14A–14C: [Optional HTTP/3 policy, TLS snapshots, deployment planning and isolated dependency compatibility](stage-14-http3.md), unchanged schema 26. No runtime activation or persisted transport modes. Both CI workflows required before 14D–14F.
 
 Stage 14D–14F: [Native HTTP/3 integration preview, paired listener lifecycle and shared service admission](stage-14-http3.md#14df--native-integration-preview) on unchanged schema 26. Explicit loopback deployment opt-in only; public ingress, QUIC-only and outbound support remain gated. Both CI workflows required before 14G–14I.
+
+Stage 14G–14I: [HTTP/3 preview identity, bounded admission and peer-path fencing](stage-14-http3.md#14gi--identity-bounded-admission-and-peer-path-fencing) on unchanged schema 26. Public ingress remains gated; both CI workflows required before 14J–14L.

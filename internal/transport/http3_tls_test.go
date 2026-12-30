@@ -62,3 +62,57 @@ func TestHTTP3TLSRejectsUnsafeConfig(t *testing.T) {
 		t.Fatal("alternate TLS config permitted")
 	}
 }
+
+func TestHTTP3InboundAuthenticationPolicy(t *testing.T) {
+	base := baseTLS()
+	base.Certificates = []tls.Certificate{{Leaf: &x509.Certificate{Raw: []byte{1}}, PrivateKey: struct{}{}, Certificate: [][]byte{{1}}}}
+	base.GetConfigForClient = func(*tls.ClientHelloInfo) (*tls.Config, error) { return nil, nil }
+	if _, err := HTTP3InboundTLS(base, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := HTTP3InboundTLS(base, true); !errors.Is(err, ErrTLS) {
+		t.Fatal("accepted absent mTLS policy")
+	}
+	base.ClientAuth = tls.RequireAndVerifyClientCert
+	base.ClientCAs = x509.NewCertPool()
+	base.VerifyConnection = func(tls.ConnectionState) error { return nil }
+	if _, err := HTTP3InboundTLS(base, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := HTTP3InboundTLS(base, false); !errors.Is(err, ErrTLS) {
+		t.Fatal("accepted mismatched policy")
+	}
+	base.ClientAuth = tls.VerifyClientCertIfGiven
+	if _, err := HTTP3InboundTLS(base, true); !errors.Is(err, ErrTLS) {
+		t.Fatal("accepted optional mTLS")
+	}
+}
+
+func TestValidHTTP3Peer(t *testing.T) {
+	state := tls.ConnectionState{HandshakeComplete: true, Version: tls.VersionTLS13, NegotiatedProtocol: "h3"}
+	if !ValidHTTP3Peer(&state, false) || ValidHTTP3Peer(&state, true) {
+		t.Fatal("token mode mismatch")
+	}
+	cert := &x509.Certificate{Raw: []byte{1}}
+	state.PeerCertificates = []*x509.Certificate{cert}
+	state.VerifiedChains = [][]*x509.Certificate{{cert}}
+	if !ValidHTTP3Peer(&state, true) || ValidHTTP3Peer(&state, false) {
+		t.Fatal("mTLS mode mismatch")
+	}
+	for name, mutate := range map[string]func(*tls.ConnectionState){
+		"resumed":    func(s *tls.ConnectionState) { s.DidResume = true },
+		"protocol":   func(s *tls.ConnectionState) { s.NegotiatedProtocol = "h2" },
+		"version":    func(s *tls.ConnectionState) { s.Version = tls.VersionTLS12 },
+		"incomplete": func(s *tls.ConnectionState) { s.HandshakeComplete = false },
+		"chain":      func(s *tls.ConnectionState) { s.VerifiedChains = nil },
+		"wrong leaf": func(s *tls.ConnectionState) { s.VerifiedChains = [][]*x509.Certificate{{{Raw: []byte{2}}}} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := state
+			mutate(&bad)
+			if ValidHTTP3Peer(&bad, true) {
+				t.Fatal("unsafe connection accepted")
+			}
+		})
+	}
+}

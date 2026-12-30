@@ -117,3 +117,36 @@ admission and path migration enforcement, performance and real LXC validation
 remain later gates. The existing closed registry JSON contract and database
 schema 26 are untouched; rollback/persistence compatibility is still required
 before any production QUIC-only/require-H3 option is exposed.
+
+## 14G–I — identity, bounded admission and peer-path fencing
+
+The loopback-only preview now independently requires the existing Vault-backed
+certificate/SNI snapshot and exact registered client authentication mode.
+Completed handshakes must negotiate TLS 1.3/h3 without resumption or early
+data; mTLS must have a verified leaf. Existing enrollment, revocation, scope,
+and generation checks remain authoritative for each request. CONNECT,
+datagrams and partial-delivery stream resets remain disallowed.
+
+Before QUIC parsing, a fixed-size packet reader enforces 4,000 datagrams per
+second per enabled listener and the existing shared global/source packet
+budget (default 20,000/2,000 per second). Verified handshakes reserve the
+existing shared handshake, session and memory budgets; the per-listener
+connection cap is 16 and per-connection request cap is 8. All reservations
+are released on completed handshake, failure or connection closure as
+appropriate. Diagnostics count packet, path, handshake and request rejections.
+No new timers, buffers or gates are allocated for disabled preview listeners.
+
+The pinned library does not expose a supported server-side switch to disable
+all migration. Short-header traffic to/from an unadmitted address/port is
+dropped, and each admitted connection is pinned to its verified initial
+endpoint. Request and streaming checks and one bounded periodic monitor per
+listener terminate a connection if its live endpoint changes. An already
+admitted tuple can pass the packet filter, so this is not an atomic wire-level
+migration prohibition. The generic packet wrapper intentionally disables raw
+socket/OOB/batch optimizations to ensure all receive packets pass admission.
+Performance, public ingress, complete migration guarantees and target LXC
+acceptance remain gated; do not expose this preview publicly.
+
+The closed registry contract, schema 26, independent ingress, reverse proxy
+and existing transports are unchanged. Both CI workflows must pass before
+outbound transport work.
