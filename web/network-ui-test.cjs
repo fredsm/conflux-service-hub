@@ -25,3 +25,13 @@ f.editConnectivity(api,open,registry,"listener",{revision:2,definition:{id:"edge
 let rules=plain(f.networkPolicyRules({flux_id:"relay",effect:"allow",method_GET:true,method_SOCKS5_CONNECT:true}));assert.deepEqual(rules,[{effect:"allow",resource:"flux:relay",action:"invoke",methods:["GET"]},{effect:"allow",resource:"flux:relay",action:"connect",methods:["SOCKS5_CONNECT"]}]);assert.ok(f.networkPolicyEditable({rules}));assert.ok(!f.networkPolicyEditable({rules:[{...rules[0],methods:[]}]}));assert.throws(()=>f.networkPolicyRules({flux_id:"relay",effect:"allow"}));
 assert.deepEqual(plain(f.networkCertificateScopes({flux_id:"relay",invoke:true,connect:true})),[{resource:"flux:relay",action:"invoke"},{resource:"flux:relay",action:"connect"}]);assert.throws(()=>f.networkCertificateScopes({flux_id:"*",invoke:true}));
 console.log("Network Flux, listener, endpoint, correlated policy, enrollment and revision serialization passed.");
+
+const transportViews=vm.runInContext("({upstreamTransportLabel,listenerTransportLabel})",ctx);
+const sample={data:{http3:{inbound:{edge:"127.0.0.1:19443"},outbound:{origin:"require-h3"}},listeners:[{id:"edge",state:"running",desired_revision:2,observed_revision:2,http_transport:"tcp-quic"}]}};
+const edge={definition:{id:"edge",listener:{protocol:"https"}},revision:2};
+assert.equal(transportViews.upstreamTransportLabel("origin",sample),"Require HTTP/3");
+assert.equal(transportViews.upstreamTransportLabel("other",sample),"Conventional");
+assert.equal(transportViews.upstreamTransportLabel("origin",{error:"offline",data:sample.data}),"Not reported");
+assert.equal(transportViews.listenerTransportLabel(edge,sample),"TCP + HTTP/3");
+assert.equal(transportViews.listenerTransportLabel({...edge,revision:3},sample),"Preview selected · not running");
+assert.equal(transportViews.listenerTransportLabel(edge,{error:"offline",data:sample.data}),"Not reported");

@@ -22,9 +22,14 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/store"
 	"github.com/fredsm/conflux-service-hub/internal/testutil"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
+"github.com/quic-go/quic-go/http3"
 )
 
 func TestHTTPSFileServiceLive(t *testing.T){
+ t.Run("tcp",func(t *testing.T){testHTTPSFileServiceLive(t,false)})
+ t.Run("http3",func(t *testing.T){testHTTPSFileServiceLive(t,true)})
+}
+func testHTTPSFileServiceLive(t *testing.T, h3 bool){
 	ctx:=context.Background()
 	db:=filepath.Join(t.TempDir(),"db");root:=t.TempDir()
 	a,e:=OpenWithFileServices(ctx,db,vault.DefaultKeyDir(db),nil,[]string{root},nil,true,[]string{root})
@@ -55,6 +60,7 @@ func TestHTTPSFileServiceLive(t *testing.T){
 	put(connectivity.Definition{ID:"server-cert",Name:"Cert",Kind:connectivity.CertificateKind,Configuration:connectivity.Configuration{Certificate:&connectivity.CertificateProfile{Material:connectivity.VaultVersionRef{Ref:"vault://keypair",Version:1},TrustProfileID:"trust",Usage:"server",Names:[]string{"127.0.0.1"}}}},0)
 	listener,e:=net.Listen("tcp4","127.0.0.1:0");if e!=nil{t.Fatal(e)}
 	addr:=listener.Addr().String();listener.Close()
+ if h3 {if e=a.Plane.EnableHTTP3Preview("edge="+addr,nil);e!=nil{t.Fatal(e)}}
 	put(connectivity.Definition{ID:"edge",Name:"Edge",Kind:connectivity.ListenerKind,Configuration:connectivity.Configuration{Listener:&connectivity.Listener{Address:addr,Protocol:"https",CertificateProfileID:"server-cert",Enabled:true}}},0)
 	for _,action:=range []string{"read","write"}{
 		put(connectivity.Definition{ID:"route-"+action,Name:action,Kind:connectivity.RouteKind,Configuration:connectivity.Configuration{Route:&connectivity.Route{ListenerID:"edge",Host:"127.0.0.1",PathPrefix:"/"+action,FluxID:d.ID,Action:action}}},0)
@@ -64,6 +70,11 @@ func TestHTTPSFileServiceLive(t *testing.T){
 	tr:=&http.Transport{TLSClientConfig:&tls.Config{RootCAs:roots,MinVersion:tls.VersionTLS12}}
 	defer tr.CloseIdleConnections()
 	client:=&http.Client{Transport:tr,Timeout:20*time.Second}
+ if h3{
+  qt:=&http3.Transport{TLSClientConfig:&tls.Config{RootCAs:roots,MinVersion:tls.VersionTLS13}}
+  defer qt.Close()
+  client.Transport=qt
+ }
 	request:=func(method,path,token,body string,headers map[string]string,want int)(string,http.Header){
 		t.Helper()
 		req,e:=http.NewRequest(method,"https://"+addr+path,strings.NewReader(body));if e!=nil{t.Fatal(e)}
@@ -71,7 +82,8 @@ func TestHTTPSFileServiceLive(t *testing.T){
 		for k,v:=range headers{req.Header.Set(k,v)}
 		res,e:=client.Do(req);if e!=nil{t.Fatal(e)};defer res.Body.Close()
 		data,e:=io.ReadAll(res.Body);if e!=nil{t.Fatal(e)}
-		if res.StatusCode!=want{t.Fatalf("%s %s: %d want %d: %s",method,path,res.StatusCode,want,data)}
+		if h3&&res.ProtoMajor!=3{t.Fatal("expected native HTTP/3")}
+        if res.StatusCode!=want{t.Fatalf("%s %s: %d want %d: %s",method,path,res.StatusCode,want,data)}
 		if res.Header.Get("Cache-Control")!="no-store"{t.Fatal("file response cacheable")}
 		return string(data),res.Header
 	}
@@ -83,6 +95,16 @@ func TestHTTPSFileServiceLive(t *testing.T){
  probe.retired(t);probe.warm(t,"cdn-visible","new")
  request("POST","/write/mutate",issued.Token,`{"operation":"delete","name":"cdn-visible"}`,map[string]string{"Content-Type":"application/json"},204)
  probe.retired(t);probe.read(t,"cdn-visible","",404)
+ if h3 {
+  large:=strings.Repeat("stream",65536)
+  request("PUT","/write/object?name=large",issued.Token,large,nil,201)
+  got,_:=request("GET","/read/object?name=large",issued.Token,"",nil,200)
+  if got!=large{t.Fatal("streamed file mismatch")}
+  request("PUT","/write/object?name=empty",issued.Token,"",nil,201)
+  request("POST","/write/mutate",issued.Token,`{"operation":"delete","name":"empty"}`,map[string]string{"Content-Type":"application/json"},204)
+  cancelH3FileUpload(t,client,"https://"+addr+"/write/object?name=interrupted",issued.Token,false,root)
+  request("GET","/read/object?name=interrupted",issued.Token,"",nil,404)
+ }
  request("GET","/read/object?name=missing","","",nil,401)
 	request("PUT","/read/object?name=bad",issued.Token,"x",nil,405)
 	request("PUT","/write/object?name=hello+world",issued.Token,"abcdef",nil,201)

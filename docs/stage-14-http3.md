@@ -279,3 +279,46 @@ after the test. The regular Linux unit suite tests the missing-mount
 fence without requiring mount privileges. Target LXC mount interop and
 public ingress remain separate deployment gates; no production mode or
 schema change.
+
+## 14S–U — existing HTTP services and Connectivity console
+
+HTTP proxy, API Relay, direct/static and processing Fluxes retain their
+existing Core admission, pinned pipelines, scoped Vault credentials,
+stream limits and outbound selection. No separate QUIC adapters. The
+HTTP/3 response path does not emit TCP Connection: close instructions.
+Static endpoints confirm a bodyless stream before producing output; a
+known-length streaming proxy validates the real stream end before handing
+the last bytes to its upstream transport. Unknown-length streaming proxy
+requests remain bounded by the existing adapter; strict fallback cannot
+replay a body-bearing stream.
+
+HTTPS File Service and WebDAV retain the same transfer manager, storage
+grants, credential rechecks, quotas, unpublished staging and cache
+invalidation. HTTP/3 may omit Content-Length on empty requests; verify
+EOF under a two-second (or shorter adapter idle/total) deadline, then normalize only a truly
+empty body. Nonempty fixed-length operations still require a declared
+length. A fixed-length stream reader verifies the actual EOF and Core
+trailer guard before handing the final bytes to the storage consumer.
+No whole-file buffering or additional background tasks. TCP framing and
+existing file/WebDAV policies are unchanged.
+
+Real Core integration fixtures cover TCP and H3 ingress, H3-selected
+and conventional upstreams, scoped relay credentials, request/response
+and direct pipelines, streaming proxy, static GET/HEAD, original file
+service and WebDAV tests under both transports, large transfers, empty
+files, cancellation and existing CDN invalidation/security tests. A
+canceled partial upload must not publish an object.
+
+The existing protected Connectivity diagnostics response now contains a
+bounded read-only snapshot of root-owned HTTP/3 selections and policy
+limits. The existing listeners, upstream resources and diagnostics views
+differentiate selected preference from observed listener transport,
+including stale/unavailable status; trust and fallback policies and
+aggregate response/fallback counters are visible. A configuration check
+does not dial the network. No TLS secrets or per-origin negotiated
+version history are collected, no additional polling on inactive screens,
+no separate QUIC tool, no UI mutation of preview settings or public
+ingress. Older Core status is shown as not reported. Schema 26 is
+unchanged; no new registry fields or environment variables. Public
+ingress, detailed metrics, production load and real LXC acceptance remain
+gated. Both CI workflows are required before 14V–X.

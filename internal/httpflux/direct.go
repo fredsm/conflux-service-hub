@@ -98,10 +98,11 @@ func (d *Direct) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rejectBody := func(n int, code string) {
-		w.Header().Set("Connection", "close")
+		markRequestClose(w, r)
 		_ = rc.SetReadDeadline(time.Now())
 		reject(n, code)
 		_ = rc.Flush()
+		abortHTTP3Read(r)
 	}
 	var result []byte
 	var media string
@@ -117,7 +118,7 @@ func (d *Direct) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 	if d.settings.Mode == "static" {
-		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		if !confirmStaticHTTP3(w, r, ctx) {
 			rejectBody(400, "unexpected_request_body")
 			return
 		}

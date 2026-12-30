@@ -204,3 +204,4 @@ Stage 14J–14L: [Scoped outbound HTTP/3 preview, bounded connections and fail-c
 Stage 14M–14O: [Bounded outbound connection reuse, independent stream lifetime and shared resource accounting](stage-14-http3.md#14mo--bounded-connection-reuse-per-stream-lifecycle-and-accounting) on unchanged schema 26. Preview only; both CI workflows required.
 
 Stage 14P–14R: [CDN native HTTP/3 integration, hybrid origins and shared cache transport parity](stage-14-http3.md#14pr--cdn-transport-parity-and-native-validation) on unchanged schema 26. Preview only; both CI workflows required.
+Stage 14S–14U: [HTTP proxy, relay, direct/pipeline, File Service and WebDAV compatibility; read-only Connectivity transport visibility](stage-14-http3.md#14su--existing-http-services-and-connectivity-console) on unchanged schema 26. Preview only; both CI workflows required before 14V–14X.

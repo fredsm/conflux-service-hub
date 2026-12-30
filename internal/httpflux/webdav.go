@@ -107,7 +107,15 @@ func(d *WebDAV) ServeHTTP(w http.ResponseWriter,r *http.Request){
  // Body reads use idle deadlines; metadata and commit are bounded by total duration.
  _ = rc.SetWriteDeadline(nextDeadline(ctx,time.Duration(d.p.Settings.MaxDurationSeconds)*time.Second))
  r=r.WithContext(ctx)
- rd:=deadlineReader{ctx,rc,r.Body,idle}
+ bodyIdle:=idle
+ if r.ProtoMajor==3&&r.ContentLength<=0{bodyIdle=min(idle,cdnHTTP3EmptyTimeout)}
+ var rd io.Reader=deadlineReader{ctx,rc,r.Body,bodyIdle}
+  
+ if r.ProtoMajor==3{
+  var valid bool
+  rd,valid=http3FileReader(r,rd)
+  if !valid{davError(w,storage.ErrInvalidPath);abortHTTP3Read(r);return}
+ }
  // No locking/If state tokens, partial writes or ignored conditionals.
  for _,header:=range []string{"If","Lock-Token","If-Unmodified-Since","If-Modified-Since","Content-Range"}{
   if len(r.Header.Values(header))>0{http.Error(w,"Unsupported request condition",400);return}

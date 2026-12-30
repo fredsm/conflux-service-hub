@@ -20,6 +20,7 @@ import (
 
 const (
 	http3PreviewConnections      = 16
+ http3PreviewStreams = 8
 	http3PreviewConnectionWeight = 1 << 20
 )
 
@@ -28,7 +29,7 @@ func http3ServerConfig() *quic.Config {
 		Allow0RTT: false, EnableDatagrams: false, EnableStreamResetPartialDelivery: false,
 		HandshakeIdleTimeout: 3 * time.Second,
 		MaxIdleTimeout:       30 * time.Second,
-		MaxIncomingStreams:   8, MaxIncomingUniStreams: 4,
+		MaxIncomingStreams:   http3PreviewStreams, MaxIncomingUniStreams: 4,
 		InitialStreamReceiveWindow: 64 << 10, MaxStreamReceiveWindow: 256 << 10,
 		InitialConnectionReceiveWindow: 256 << 10, MaxConnectionReceiveWindow: 512 << 10,
 	}

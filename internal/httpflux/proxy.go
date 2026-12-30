@@ -186,13 +186,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	requestIdle := time.Duration(p.settings.RequestIdleSeconds) * time.Second
 	responseIdle := time.Duration(p.settings.ResponseIdleSeconds) * time.Second
 	rejectBody := func(status int, code string) {
-		w.Header().Set("Connection", "close")
+		markRequestClose(w, r)
 		_ = rc.SetReadDeadline(time.Now())
 		reject(status, code)
 		// Deliver the complete, length-framed rejection before net/http
 		// closes the connection. A peer still writing may nevertheless
 		// observe a TCP reset; do not drain an untrusted oversized body.
 		_ = rc.Flush()
+		abortHTTP3Read(r)
 	}
 	if r.ContentLength > limit {
 		rejectBody(413, "request_too_large")
@@ -209,7 +210,11 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		upload = newUpload(ctx, cancel, rc, r.Body, limit, r.ContentLength, requestIdle, &p.metrics.requestBytes)
+		var raw io.Reader = r.Body
+        if r.ProtoMajor == 3 && r.ContentLength > 0 {
+            raw = &http3FixedReader{reader:raw,remaining:r.ContentLength}
+        }
+        upload = newUpload(ctx, cancel, rc, raw, limit, r.ContentLength, requestIdle, &p.metrics.requestBytes)
 		defer upload.release()
 		if p.settings.Streaming {
 			reader = upload
@@ -299,10 +304,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-upload.done:
 				if upload.result() != nil {
-					w.Header().Set("Connection", "close")
+					markRequestClose(w, r)
 				}
 			default:
-				w.Header().Set("Connection", "close")
+				markRequestClose(w, r)
 			}
 		}
 		var ne net.Error
@@ -316,7 +321,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if resp == nil || resp.Body == nil {
 		if upload != nil && p.settings.Streaming {
 			cancel(errUploadIncomplete)
-			w.Header().Set("Connection", "close")
+			markRequestClose(w, r)
 		}
 		reject(502, "invalid_upstream_response")
 		return

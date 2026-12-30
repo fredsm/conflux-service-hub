@@ -146,7 +146,15 @@ func(f *FileService) ServeHTTP(w http.ResponseWriter,r *http.Request){
 	// Override the listener's generic 30-second total deadlines only here.
 	if rc.SetReadDeadline(nextDeadline(ctx,idle))!=nil||rc.SetWriteDeadline(nextDeadline(ctx,idle))!=nil{fileError(w,storage.ErrUnavailable);return}
 	defer func(){_ = rc.SetReadDeadline(time.Now().Add(idle));_ = rc.SetWriteDeadline(time.Time{})}()
-	rd:=deadlineReader{ctx,rc,r.Body,idle}
+	bodyIdle:=idle
+ if r.ProtoMajor==3&&r.ContentLength<=0{bodyIdle=min(idle,cdnHTTP3EmptyTimeout)}
+ var rd io.Reader=deadlineReader{ctx,rc,r.Body,bodyIdle}
+ r=r.WithContext(ctx) 
+ if r.ProtoMajor==3{
+  var valid bool
+  rd,valid=http3FileReader(r,rd)
+  if !valid{fileError(w,storage.ErrInvalidPath);abortHTTP3Read(r);return}
+ }
 	// Avoid letting an active request exceed the response write deadline
 	// while streaming upload data into disk. Refresh at each response.
 	f.serve(w,r.WithContext(ctx),a,endpoint,rd,rc,idle)
