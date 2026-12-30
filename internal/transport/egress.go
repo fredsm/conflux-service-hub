@@ -138,8 +138,12 @@ func (e *Egress) Resolve(ctx context.Context, resolver Resolver, host string, po
 }
 
 type originTransport struct {
-	origin *url.URL
-	inner  *http.Transport
+	origin   *url.URL
+	inner    *http.Transport
+	egress   *Egress
+	resolver Resolver
+	port     uint16
+	h3       *http3Outbound
 }
 
 // Only the registered origin may be used. Caller-provided Host overrides,
@@ -153,6 +157,9 @@ func (t *originTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			req.Body.Close()
 		}
 		return nil, ErrEgress
+	}
+	if t.h3 != nil {
+		return t.h3.roundTrip(t, req)
 	}
 	return t.inner.RoundTrip(req)
 }
@@ -230,7 +237,7 @@ func UpstreamClient(u connectivity.Upstream, tlsConfig *tls.Config, protected []
 			return nil, ErrEgress
 		},
 	}
-	return &http.Client{Transport: &originTransport{origin: origin, inner: inner}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
+	return &http.Client{Transport: &originTransport{origin: origin, inner: inner, egress: e, resolver: resolver, port: uint16(p)}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
 }
 
 // ConfigureUpstreamTimeouts may only be called on a newly constructed,

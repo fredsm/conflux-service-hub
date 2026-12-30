@@ -198,3 +198,5 @@ Stage 14A–14C: [Optional HTTP/3 policy, TLS snapshots, deployment planning and
 Stage 14D–14F: [Native HTTP/3 integration preview, paired listener lifecycle and shared service admission](stage-14-http3.md#14df--native-integration-preview) on unchanged schema 26. Explicit loopback deployment opt-in only; public ingress, QUIC-only and outbound support remain gated. Both CI workflows required before 14G–14I.
 
 Stage 14G–14I: [HTTP/3 preview identity, bounded admission and peer-path fencing](stage-14-http3.md#14gi--identity-bounded-admission-and-peer-path-fencing) on unchanged schema 26. Public ingress remains gated; both CI workflows required before 14J–14L.
+
+Stage 14J–14L: [Scoped outbound HTTP/3 preview, bounded connections and fail-closed fallback](stage-14-http3.md#14jl--optional-scoped-outbound-http3) on unchanged schema 26. Explicit deployment opt-in for registered upstreams; both CI workflows before further production exposure.

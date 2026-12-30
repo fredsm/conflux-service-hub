@@ -95,6 +95,10 @@ type Manager struct {
 	closed                              bool
 	independent                         bool
 	http3Preview                        map[string]string
+	http3Upstreams map[string]connectivity.HTTPUpstreamMode
+	http3OutboundSlots chan struct{}
+	http3OutboundLife context.Context
+	http3OutboundStop context.CancelFunc
 	netBudget                           *netbudget.Pool
 	netGuard                            *netguard.Guard
 	retries                             map[string]listenerRetry
@@ -555,6 +559,7 @@ func (m *Manager) Close(ctx context.Context) error {
 		return err
 	}
 	m.closed = true
+	if m.http3OutboundStop != nil {m.http3OutboundStop()}
 	listeners := m.draining
 	for id, l := range m.live {
 		listeners = append(listeners, l)

@@ -150,3 +150,47 @@ acceptance remain gated; do not expose this preview publicly.
 The closed registry contract, schema 26, independent ingress, reverse proxy
 and existing transports are unchanged. Both CI workflows must pass before
 outbound transport work.
+
+## 14J–L — optional scoped outbound HTTP/3
+
+The root-owned deployment environment can explicitly select up to 16
+registered HTTPS upstream IDs, e.g.
+`CONFLUX_HTTP3_UPSTREAM_PREVIEW=cdn-origin=prefer-h3,strict-origin=require-h3`.
+An unselected upstream uses its original TCP client. No persisted fields,
+database migrations, UI changes, default activation, or inbound approval
+are introduced. An explicit selected HTTP origin fails closed; selection
+does not grant egress, credentials, or a new destination. Direct upstream,
+HTTP proxy Flux, and remote CDN source snapshots use the existing
+transactional store validation and credential wrappers. No updater, agents
+or unrelated HTTP clients use this preview.
+
+Each request gets the existing fresh Vault/registry snapshot and validates
+all DNS answers using the existing Egress policy (including protected
+addresses). QUIC dials one approved numeric IP on a connected UDP socket;
+the kernel and PacketConn fence restrict both directions to that tuple.
+TLS 1.3, verified origin hostname and chain, client certificates when
+configured, h3 ALPN, no resumption/early data/datagrams, conservative
+windows, no redirect following, no environment proxy or Alt-Svc.
+There is no cross-request pooling yet: reusing a connection would need
+safe revision, credential, trust, egress and DNS invalidation. Use one
+connection per request, no HTTP/3 automatic reconnect/replay. At most 16
+outbound preview connections share existing session, memory, setup and
+handshake budgets. Header timeout is separate from streaming; request
+cancellation, response completion/close, peer close and Core shutdown
+release resources. Diagnostics expose H3 attempts, responses, fallback
+and failures without destination or secret details.
+
+Prefer-H3 may fall back to the existing origin-scoped verified TCP
+transport only for bodyless GET/HEAD after a pre-request QUIC handshake
+timeout or connection refusal **without any received UDP packet**. DNS,
+egress, identity, cancellation, budget, peer response and post-handshake
+failures never trigger fallback. Require-H3 never falls back. The TCP
+fallback independently revalidates DNS/egress using its existing policy.
+Older Core releases do not recognize this deployment preview variable;
+do not rely on require-H3 across rollback to an older Core. Persistent
+policy and backward compatibility remain future gates.
+
+Tests cover actual local HTTPS/HTTP3 selection, streaming, protected
+destinations, TLS failure, strict mode and pre-request fallback. Public
+inbound remains gated; production performance and target LXC validation
+remain required. Schema 26 is unchanged.

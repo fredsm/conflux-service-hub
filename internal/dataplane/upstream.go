@@ -19,7 +19,9 @@ import (
 // is not retained between requests; the body is streamed to the caller.
 // The route's request context owns cancellation and the caller owns Close.
 func (m *Manager) DoUpstream(ctx context.Context, id string, r *http.Request) (*http.Response, error) {
-	return m.doUpstream(ctx, r, func() (*http.Client, error) { return m.vault.BuildUpstreamClient(ctx, id, m.protected, time.Now()) })
+	return m.doUpstream(ctx, r, func() (*http.Client, error) {
+		return m.vault.BuildUpstreamClient(m.upstreamContext(ctx, id), id, m.protected, time.Now())
+	})
 }
 
 // DoFluxUpstream accepts only an origin-form request from a trusted adapter
@@ -38,7 +40,7 @@ func (m *Manager) DoFluxUpstream(ctx context.Context, fluxID string, revision ui
 	}
 	r = r.Clone(ctx)
 	return m.doUpstream(ctx, r, func() (*http.Client, error) {
-		client, origin, err := m.vault.BuildFluxUpstreamSnapshot(ctx, fluxID, revision, upstreamID, r.Method, m.protected, time.Now())
+		client, origin, err := m.vault.BuildFluxUpstreamSnapshot(m.upstreamContext(ctx, upstreamID), fluxID, revision, upstreamID, r.Method, m.protected, time.Now())
 		if err != nil {
 			return nil, err
 		}
@@ -115,7 +117,7 @@ func (m *Manager) DoCDNUpstream(ctx context.Context, lease runtime.HTTPLease, pi
 	}
 	r = r.Clone(ctx)
 	return m.doUpstream(ctx, r, func() (*http.Client, error) {
-		client, origin, err := m.vault.BuildCDNUpstreamSnapshot(ctx, lease.FluxID, lease.Revision, pins, index, r.Method, m.protected, time.Now())
+		client, origin, err := m.vault.BuildCDNUpstreamSnapshot(m.upstreamContext(ctx, pins[index].ID), lease.FluxID, lease.Revision, pins, index, r.Method, m.protected, time.Now())
 		if err != nil {
 			return nil, err
 		}

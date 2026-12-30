@@ -88,5 +88,7 @@ func(t *tlsValidator) upstreamClient(ctx context.Context,upstreamID string,prote
 		}
 		tlsCfg,err=transport.OutboundTLS(origin.Hostname(),roots,pair);if err!=nil{return nil,err}
 	}
-	return transport.UpstreamClient(u,tlsCfg,protected,nil)
+	client,err:=transport.UpstreamClient(u,tlsCfg,protected,nil);if err!=nil{return nil,err}
+	if err=transport.ApplyHTTP3Upstream(ctx,upstreamID,u,client);err!=nil{client.CloseIdleConnections();return nil,err}
+	return client,nil
 }

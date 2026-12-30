@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/dataplane"
 	"github.com/fredsm/conflux-service-hub/internal/core"
  "github.com/fredsm/conflux-service-hub/internal/diagnostics"
  "github.com/fredsm/conflux-service-hub/internal/reliability"
@@ -202,6 +203,8 @@ func run() (resultErr error) {
 		return err
 	}
 	http3Preview := os.Getenv("CONFLUX_HTTP3_PREVIEW")
+	http3UpstreamPreview := os.Getenv("CONFLUX_HTTP3_UPSTREAM_PREVIEW")
+	if _, err := dataplane.ParseHTTP3UpstreamPreview(http3UpstreamPreview); err != nil { return fmt.Errorf("HTTP/3 upstream preview configuration invalid: %w",err) }
 	if http3Preview != "" && placement.ingress {
 		return errors.New("HTTP/3 preview requires embedded ingress")
 	}
@@ -325,6 +328,7 @@ func run() (resultErr error) {
 	if err = app.Plane.EnableHTTP3Preview(http3Preview, udpAddresses); err != nil {
 		return fmt.Errorf("HTTP/3 preview configuration invalid: %w", err)
 	}
+	if err = app.Plane.EnableHTTP3UpstreamPreview(http3UpstreamPreview); err != nil {return fmt.Errorf("HTTP/3 upstream preview configuration invalid: %w",err)}
 	if placement.ingress {
 		if err = app.EnableIndependentIngress(); err != nil {
 			return fmt.Errorf("independent ingress activation failed: %w", err)
