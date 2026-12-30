@@ -43,6 +43,7 @@ type Status struct {
 	Code                string     `json:"code"`
 	Ownership           string     `json:"ownership"`
 	OwnerPID            int        `json:"owner_pid,omitempty"`
+	HTTPTransport       string     `json:"http_transport,omitempty"`
 	RetryAt             *time.Time `json:"retry_at,omitempty"`
 	ConsecutiveFailures int        `json:"consecutive_failures,omitempty"`
 }
@@ -51,6 +52,7 @@ type liveListener struct {
 	plan         store.ListenerPlan
 	server       *http.Server
 	stopNetwork  context.CancelFunc
+	shutdownHTTP func(context.Context) error
 	drainNetwork func()
 	done         chan struct{}
 	owner        string
@@ -92,6 +94,7 @@ type Manager struct {
 	wake                                chan struct{}
 	closed                              bool
 	independent                         bool
+	http3Preview                        map[string]string
 	netBudget                           *netbudget.Pool
 	netGuard                            *netguard.Guard
 	retries                             map[string]listenerRetry
@@ -120,6 +123,9 @@ func (m *Manager) EnableIndependentIngress() error {
 	if m.closed || m.closing.Load() {
 		return errors.New("service plane closed")
 	}
+	if len(m.http3Preview) != 0 {
+		return connectivity.ErrConflict
+	}
 	if !m.independent {
 		m.independent = true
 		m.Notify()
@@ -138,8 +144,8 @@ func (m *Manager) planOwner(p store.ListenerPlan) string {
 	}
 	return m.ownership()
 }
-func retryEligible(p store.ListenerPlan, owner string) bool {
-	return owner == "independent" || connectivity.IsNetworkProtocol(p.Listener.Protocol)
+func (m *Manager) retryEligible(p store.ListenerPlan, owner string) bool {
+	return owner == "independent" || connectivity.IsNetworkProtocol(p.Listener.Protocol) || m.http3Preview[p.ID] != ""
 }
 func (m *Manager) failedOwner(p store.ListenerPlan, code string, now time.Time) {
 	r := m.retries[p.ID]
@@ -160,6 +166,7 @@ func (m *Manager) observed(s Status) Status {
 			s.Code = "owner_exited"
 			s.ObservedRevision = 0
 			s.OwnerPID = 0
+			s.HTTPTransport = ""
 		case <-l.done:
 			s.State = "failed"
 			s.Code = "listener_exited"
@@ -168,6 +175,7 @@ func (m *Manager) observed(s Status) Status {
 			}
 			s.ObservedRevision = 0
 			s.OwnerPID = 0
+			s.HTTPTransport = ""
 		default:
 		}
 	}
@@ -269,6 +277,7 @@ func (m *Manager) Reconcile(ctx context.Context) (result error) {
 			s.Code = "registry_unavailable"
 			s.ObservedRevision = 0
 			s.OwnerPID = 0
+			s.HTTPTransport = ""
 			s.RetryAt = nil
 			m.status[id] = s
 		}
@@ -277,6 +286,10 @@ func (m *Manager) Reconcile(ctx context.Context) (result error) {
 	now := time.Now().UTC()
 	desired := map[string]store.ListenerPlan{}
 	for i, p := range plans {
+		if address := m.http3Preview[p.ID]; address != "" && p.Code == "ready" {
+			p.Code = m.http3PlanCode(p, plans)
+			plans[i] = p
+		}
 		if p.TCP != nil && p.Code == "ready" {
 			checker, ok := m.dispatch.(interface {
 				StreamReady(context.Context, string, uint64) bool
@@ -367,7 +380,7 @@ func (m *Manager) Reconcile(ctx context.Context) (result error) {
 					} else if err := m.start(ctx, p, counter); err != nil {
 						s.State = "failed"
 						s.Code = "bind_failed"
-						if retryEligible(p, owner) || retry.generation != "" {
+						if m.retryEligible(p, owner) || retry.generation != "" {
 							m.failedOwner(p, s.Code, time.Now().UTC())
 						}
 					}
@@ -377,6 +390,9 @@ func (m *Manager) Reconcile(ctx context.Context) (result error) {
 					s.Code = "ready"
 					s.ObservedRevision = p.Revision
 					s.OwnerPID = l.pid
+					if l.shutdownHTTP != nil {
+						s.HTTPTransport = string(connectivity.HTTPIngressDual)
+					}
 					if now.Sub(l.started) > 30*time.Second {
 						delete(m.retries, p.ID)
 					}
@@ -463,6 +479,18 @@ func (m *Manager) start(ctx context.Context, p store.ListenerPlan, counter *list
 		srv.TLSConfig = cfg
 		listener = tls.NewListener(limited, cfg)
 	}
+	if m.http3Preview[p.ID] != "" {
+		// Both binds must succeed before either transport serves.
+		if process != nil || m.independent {
+			_ = listener.Close()
+			return connectivity.ErrConflict
+		}
+		if err := m.startHTTP3Pair(ctx, p, counter, listener, srv); err != nil {
+			_ = listener.Close()
+			return err
+		}
+		return nil
+	}
 	live := &liveListener{plan: p, server: srv, done: make(chan struct{}), owner: owner, ownerDone: ownerDone, process: process, pid: pid, started: time.Now().UTC()}
 	m.live[p.ID] = live
 	go func() {
@@ -537,6 +565,7 @@ func (m *Manager) Close(ctx context.Context) error {
 		s.Code = "shutdown"
 		s.ObservedRevision = 0
 		s.OwnerPID = 0
+		s.HTTPTransport = ""
 		s.RetryAt = nil
 		m.status[id] = s
 	}
@@ -558,7 +587,9 @@ func (m *Manager) Close(ctx context.Context) error {
 			go func(l *liveListener) {
 				defer wg.Done()
 				var err error
-				if l.stopNetwork != nil {
+				if l.shutdownHTTP != nil {
+					err = l.shutdownHTTP(ctx)
+				} else if l.stopNetwork != nil {
 					drainNetwork(ctx, l)
 				} else {
 					err = l.server.Shutdown(ctx)

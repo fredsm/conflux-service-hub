@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/quic-go/quic-go/http3"
+
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
  "github.com/fredsm/conflux-service-hub/internal/diagnostics"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
@@ -76,6 +78,14 @@ func TestLiveListenerRoutingAuthorizationAndRecovery(t *testing.T) {
 	testLiveListenerRoutingAuthorizationAndRecovery(t, false)
 }
 func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent bool) {
+	testHTTPTransports(t, independent, false)
+}
+
+func TestHTTP3PreviewRoutingAuthorizationAndRecovery(t *testing.T) {
+	testHTTPTransports(t, false, true)
+}
+
+func testHTTPTransports(t *testing.T, independent, preview bool) {
 	ctx := context.Background()
 	now := time.Now().Truncate(time.Second)
 	path := filepath.Join(t.TempDir(), "db")
@@ -175,6 +185,18 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent b
 		}
 	}
 	l := connectivity.Definition{ID: "edge", Name: "Edge", Kind: connectivity.ListenerKind, Configuration: connectivity.Configuration{Listener: &connectivity.Listener{Address: freeAddress(t), Protocol: "https", CertificateProfileID: "server-cert"}}}
+	var udpBusy net.PacketConn
+	if preview {
+		opt := "edge=" + l.Listener.Address
+		if e = m.EnableHTTP3Preview(opt, []netip.AddrPort{netip.MustParseAddrPort(l.Listener.Address)}); e == nil {
+			t.Fatal("HTTP/3 collided with approved relay")
+		}
+		if e = m.EnableHTTP3Preview(opt, nil); e != nil { t.Fatal(e) }
+		if e = m.EnableIndependentIngress(); e == nil { t.Fatal("preview permitted independent ingress") }
+		udpBusy, e = net.ListenPacket("udp4", l.Listener.Address)
+		if e != nil { t.Fatal(e) }
+		defer udpBusy.Close()
+	}
 	put(l, 0)
 	r := connectivity.Definition{ID: "route", Name: "Maps route", Kind: connectivity.RouteKind, Configuration: connectivity.Configuration{Route: &connectivity.Route{ListenerID: "edge", Host: "127.0.0.1", PathPrefix: "/maps", FluxID: "maps", Action: "read"}}}
 	put(r, 0)
@@ -186,7 +208,20 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent b
 	l.Listener.Enabled = true
 	put(l, 1)
 	reconcile()
+	if preview {
+		status("edge", "failed", "bind_failed")
+		checkClosed(t, l.Listener.Address)
+		_ = udpBusy.Close()
+		st, _ := m.Status("edge")
+		if st.RetryAt == nil { t.Fatal("no HTTP/3 retry") }
+		time.Sleep(time.Until(*st.RetryAt) + 50*time.Millisecond)
+		reconcile()
+	}
 	status("edge", "running", "ready")
+	if preview {
+		st, _ := m.Status("edge")
+		if st.HTTPTransport != string(connectivity.HTTPIngressDual) || st.Ownership != "embedded" { t.Fatal(st) }
+	}
 	if independent {
 		before, _ := m.Status("edge")
 		if before.Ownership != "embedded" || before.OwnerPID != 0 {
@@ -234,10 +269,18 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent b
 	if !roots.AppendCertsFromPEM([]byte(ca.PEM)) {
 		t.Fatal("CA")
 	}
+	var h3Clients []*http3.Transport
 	newClient := func(pair *tls.Certificate) *http.Client {
 		tc := &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 		if pair != nil {
 			tc.Certificates = []tls.Certificate{*pair}
+		}
+		if preview {
+			tc.MinVersion = tls.VersionTLS13
+			tr := &http3.Transport{TLSClientConfig: tc}
+			h3Clients = append(h3Clients, tr)
+			t.Cleanup(func(){ _ = tr.Close() })
+			return &http.Client{Transport: tr, Timeout: 8 * time.Second}
 		}
 		tr := &http.Transport{TLSClientConfig: tc}
 		t.Cleanup(tr.CloseIdleConnections)
@@ -275,6 +318,7 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent b
 		if e != nil {
 			t.Fatal(e)
 		}
+		if preview && (resp.ProtoMajor != 3 || resp.TLS == nil || resp.TLS.NegotiatedProtocol != "h3" || resp.Header.Get("Alt-Svc") != "") { t.Fatalf("unexpected HTTP/3 transport: %s", resp.Proto) }
 		if resp.StatusCode != want {
 			t.Fatalf("%s %s: %d want %d: %s", method, path, resp.StatusCode, want, body)
 		}
@@ -316,6 +360,16 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent b
 		t.Fatal(e)
 	}
 	check(client, "GET", "/maps", issued.Token, "", 200)
+	if preview {
+		tcp := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}, Timeout: 4*time.Second}
+		defer tcp.CloseIdleConnections()
+		req, _ := http.NewRequest("GET", url+"/maps", nil)
+		req.Header.Set("Authorization","Bearer "+issued.Token)
+		resp, err := tcp.Do(req)
+		if err != nil { t.Fatal(err) }
+		body, err := io.ReadAll(resp.Body); resp.Body.Close()
+		if err != nil || resp.StatusCode != 200 || resp.ProtoMajor != 1 || string(body) != "watch" || resp.Header.Get("Alt-Svc") != "" { t.Fatalf("TCP parity: %s %d %q %v",resp.Proto,resp.StatusCode,body,err) }
+	}
 	// Persist a dependency-free worker revision and admit a separate token.
 	// Revocation during dispatch must be observed by the live callback.
 	s.EnableWorkerExecution()
@@ -531,6 +585,7 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent b
 	reconcile()
 	status("edge", "failed", "tls_material_invalid")
 	checkClosed(t, l.Listener.Address)
+	if preview { checkUDPClosed(t,l.Listener.Address) }
 	keypair, e = v.Update(ctx, a, keypair.ID, store.VaultUpdate{Enabled: &on, ExpectedRevision: keypair.Revision}, now)
 	if e != nil {
 		t.Fatal(e)
@@ -552,12 +607,14 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent b
 		t.Fatalf("unexpected reconcile diagnostics: %+v", diag)
 	}
 	// New manager reconstructs persisted enabled listeners after shutdown.
+	for _, tr := range h3Clients { _ = tr.Close() }
 	closeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if e = m.Close(closeCtx); e != nil {
 		t.Fatal(e)
 	}
 	checkClosed(t, l.Listener.Address)
+	if preview { checkUDPClosed(t,l.Listener.Address) }
 	m2, e := New(v, orch, orch.Events, protected)
 	if e != nil {
 		t.Fatal(e)
@@ -571,9 +628,10 @@ func testLiveListenerRoutingAuthorizationAndRecovery(t *testing.T, independent b
 	if e = m2.Reconcile(ctx); e != nil {
 		t.Fatal(e)
 	}
-	if st, _ := m2.Status("edge"); st.State != "running" {
+	if st, _ := m2.Status("edge"); st.State != "running" || st.HTTPTransport != "" {
 		t.Fatal(st)
 	}
+	if preview { checkUDPClosed(t,l.Listener.Address) }
 	for _, row := range m2.Diagnostics().Listeners {
 		if row.Counters.Requests != 0 || row.Counters.Connections != 0 {
 			t.Fatal("process counters reused after restart")

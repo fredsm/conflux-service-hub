@@ -54,8 +54,6 @@ jobs:
         run: gofmt -l cmd internal
       - name: Resolve initial SQLite module graph
         run: go mod tidy && go mod verify
-      - name: Stage 14 HTTP/3 dependency compatibility (isolated)
-        run: bash tools/http3-probe/verify.sh
       - name: Vet
         run: go vet ./...
       - name: Unit tests and coverage

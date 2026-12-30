@@ -59,3 +59,5 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/conflux-network" ./cmd/conflux
           python3 deployments/test-stage11.py "$RUNNER_TEMP/conflux-network"
+      - name: Stage 14 native HTTP/3 preview lifecycle and authorization
+        run: CGO_ENABLED=0 go test -count=1 ./internal/dataplane -run '^TestHTTP3Preview'

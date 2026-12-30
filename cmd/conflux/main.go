@@ -201,6 +201,10 @@ func run() (resultErr error) {
 	if err != nil {
 		return err
 	}
+	http3Preview := os.Getenv("CONFLUX_HTTP3_PREVIEW")
+	if http3Preview != "" && placement.ingress {
+		return errors.New("HTTP/3 preview requires embedded ingress")
+	}
 	ingress, err := management.NewIngress(*mode, *addr, *cert, *key, *trusted, *proxyHost)
 	if err != nil {
 		return err
@@ -317,6 +321,9 @@ func run() (resultErr error) {
 		if err != nil {
 			return fmt.Errorf("worker supervisor activation failed: %w", err)
 		}
+	}
+	if err = app.Plane.EnableHTTP3Preview(http3Preview, udpAddresses); err != nil {
+		return fmt.Errorf("HTTP/3 preview configuration invalid: %w", err)
 	}
 	if placement.ingress {
 		if err = app.EnableIndependentIngress(); err != nil {

@@ -68,3 +68,52 @@ manager, with explicit capability and placement checks and generation fencing;
 keep all activation opt-in. Do not expose live transport selection until
 the safety and persistence gates are met. Both CI workflows are required
 at each checkpoint.
+
+## 14D–F — native integration preview
+
+The preceding 14A–C requirements remain the general production gates. This
+checkpoint pins quic-go v0.67.0 in the Core module; its isolated compatibility
+check passed in 14A–C and the library is now compiled and exercised by the
+regular Go and native CI jobs. The production binary includes the library
+even when off; no new process, UDP socket, transport object, timer or runtime
+goroutine is created unless the local preview is explicitly requested.
+
+For local integration testing only, the root-owned Core deployment environment
+can set `CONFLUX_HTTP3_PREVIEW=edge=127.0.0.1:19443` (the ID and address must
+match an existing registered HTTPS listener with a validated certificate).
+IPv6 loopback is also supported; up to four exact nonprivileged, distinct
+ID/address pairs can be comma-separated. No changes to management ingress,
+updater, agents, existing TCP/UDP Fluxes, Nginx or firewall configuration.
+No Alt-Svc announcement. No QUIC-only, public bind, outbound HTTP/3, registry
+transport settings or UI selection yet. Do not deploy this preview as a
+public edge.
+
+The manager opens both TCP and UDP before serving either, rejects a conflict
+with protected endpoints, other desired binds or deployment UDP reservations,
+and rejects independent ingress placement (no owner fallback). The preview
+ID/address fence is checked on each reconciliation, with no silent TCP-only
+fallback if requested and invalid. An unexpected acceptor exit terminates
+both transports; generation changes retire both; normal shutdown attempts
+to drain both within the existing shared deadline and then closes the
+caller-owned QUIC transport and UDP socket. The observed status exposes
+`http_transport: tcp-quic` only while the pair is running.
+
+The existing Vault TLS snapshot and synchronous generation guard are reused
+with TLS 1.3, h3 ALPN and no resumption. A native handshake (not early listen),
+Retry verification, loopback-only request admission, conservative stream and
+receive-window caps, shared source/session and HTTP request budgets, and
+per-request stream deadlines are required. The library advertises extended
+CONNECT internally in this version; the handler rejects CONNECT, and
+datagrams and 0-RTT are explicitly disabled. The existing request handler
+receives the real TLS connection state; it owns canonical host/path, identity,
+scope, Vault, route, Flux revision, response and streaming policies exactly
+as it does for TCP. No alternate authorization or routing implementation.
+
+The end-to-end fixture exercises real HTTP/3 alongside HTTP/1.1, UDP conflict
+rollback, authenticated routing, credential and certificate revocation,
+stale listener generation rejection, streamed uploads, shutdown socket
+release and restart without opt-in. Full public-ingress hardening, packet
+admission and path migration enforcement, performance and real LXC validation
+remain later gates. The existing closed registry JSON contract and database
+schema 26 are untouched; rollback/persistence compatibility is still required
+before any production QUIC-only/require-H3 option is exposed.
