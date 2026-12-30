@@ -192,3 +192,5 @@ Stage 13AC.3: [Update Manager recommended and advanced component selection, capa
 Stage 13AC.4–5: [Fail-closed combined handoff recovery and native signed component acceptance](stage-13-component-update-plan.md#13ac5-native-release-acceptance) on schema 26. Recommended UI updates independently select Core/migrator and updater; supervisor remains local only. Both CI workflows and signed-release target LXC validation remain gates.
 
 Stage 13AD: [Debian LXC migration namespace correction and fail-closed preflight](stage-13-component-update-plan.md#13ad-debian-lxc-migrator-sandbox-correction) on unchanged schema 26. Both CI workflows and target LXC upgrade acceptance required before closure.
+
+Stage 14A–14C: [Optional HTTP/3 policy, TLS snapshots, deployment planning and isolated dependency compatibility](stage-14-http3.md), unchanged schema 26. No runtime activation or persisted transport modes. Both CI workflows required before 14D–14F.

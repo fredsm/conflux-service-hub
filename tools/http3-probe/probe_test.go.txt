@@ -1,0 +1,34 @@
+package probe
+
+import (
+	"context"
+	"crypto/tls"
+	"net/http"
+	"testing"
+
+	"github.com/quic-go/quic-go"
+	"github.com/quic-go/quic-go/http3"
+)
+
+// Compile the selected APIs without constructing a live listener or client.
+// This is a dependency compatibility check, not production transport code.
+func TestHTTP3API(t *testing.T) {
+	q := &quic.Config{Allow0RTT: false, EnableDatagrams: false}
+	server := &http3.Server{
+		QUICConfig: q,
+		TLSConfig: http3.ConfigureTLSConfig(&tls.Config{MinVersion: tls.VersionTLS13}),
+		EnableDatagrams: false,
+	}
+	client := &http3.Transport{
+		QUICConfig: q,
+		Dial: func(ctx context.Context, addr string, tlsCfg *tls.Config, cfg *quic.Config) (*quic.Conn, error) {
+			return nil, context.Canceled // never dial during this test
+		},
+		EnableDatagrams: false,
+	}
+	var _ http.RoundTripper = client
+	var _ func(context.Context) error = server.Shutdown
+	if server.QUICConfig.Allow0RTT || client.QUICConfig.EnableDatagrams {
+		t.Fatal("unsafe explicit settings")
+	}
+}
