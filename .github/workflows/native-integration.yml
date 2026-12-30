@@ -61,9 +61,12 @@ jobs:
           python3 deployments/test-stage11.py "$RUNNER_TEMP/conflux-network"
       - name: Stage 14 native HTTP/3 preview lifecycle and authorization
         run: |
-          CGO_ENABLED=0 go test -count=1 ./internal/dataplane -run '^TestHTTP3Preview'
-          CGO_ENABLED=0 go test -count=1 ./internal/transport -run '^TestHTTP3Outbound'
-          CGO_ENABLED=0 go test -count=1 ./internal/core -run '^(TestHTTP3PreviewHTTPServices|TestHTTPSFileServiceLive|TestWebDAVLive)$'
+          bash -n deployments/check-stage14.sh
+          bash -n deployments/test-native.sh
+          bash deployments/check-stage14.sh --help
+          CGO_ENABLED=0 go test -v -count=1 ./internal/dataplane -run '^TestHTTP3Preview'
+          CGO_ENABLED=0 go test -v -count=1 ./internal/transport -run '^TestHTTP3Outbound'
+          CGO_ENABLED=0 go test -v -count=1 ./internal/core -run '^(TestHTTP3PreviewHTTPServices|TestHTTPSFileServiceLive|TestWebDAVLive)$'
 
       - name: Stage 14 native CDN transport parity with mounted storage
         run: |

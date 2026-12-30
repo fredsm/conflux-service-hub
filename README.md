@@ -166,3 +166,5 @@ Stage 13Z: [Signed migration protocol and stopped database activation](docs/stag
 Stage 13AA: [Secure independent updater replacement and v0.0.5 bridge](docs/stage-13-updater-self-update.md), unchanged schema 26. CI and real LXC acceptance required before release/deployment.
 
 Stage 13AB: [Signed native Fresh/Reinstall/Upgrade, administrator setup and lifecycle recovery acceptance](docs/stage-13-installation-modes.md). Schema 26 unchanged; CI and target-LXC acceptance are separate release gates.
+
+Stage 14A–14X: [Optional native QUIC/HTTP/3 for embedded loopback ingress and scoped HTTPS upstreams](docs/stage-14-http3.md), schema 26. Existing service adapters and caches are shared; features remain off by default. Target LXC validation and signed release are separate acceptance gates.

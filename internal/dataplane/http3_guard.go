@@ -54,7 +54,16 @@ type http3PeerLease struct {
 	requests      chan struct{}
 	conn          atomic.Pointer[quic.Conn]
 	rejected      atomic.Bool
+ handshakeObserved atomic.Bool
 	counter       *listenerCounters
+}
+
+// Exactly one terminal outcome for an admitted handshake. Pre-admission
+// budget refusals are counted separately and never counted as started.
+func (l *http3PeerLease) finishHandshake(valid bool){
+ if l.handshakeObserved.CompareAndSwap(false,true){
+  if valid{l.counter.quicHandshakeValidated.Add(1)}else{l.counter.quicHandshakeIncomplete.Add(1)}
+ }
 }
 
 func http3Lease(ctx context.Context) *http3PeerLease {
@@ -237,6 +246,8 @@ func (p *http3PacketConn) ReadFrom(b []byte) (int, net.Addr, error) {
 			continue
 		}
 		copy(b, p.scratch[:n])
+ p.gate.counter.quicPacketsRead.Add(1)
+ p.gate.counter.quicBytesRead.Add(uint64(n))
 		return n, addr, nil
 	}
 }
@@ -253,7 +264,9 @@ func (p *http3PacketConn) WriteTo(b []byte, addr net.Addr) (int, error) {
 		p.gate.drop(true)
 		return len(b), nil
 	}
-	return p.PacketConn.WriteTo(b, addr)
+	n,err:=p.PacketConn.WriteTo(b,addr)
+ if n>0{p.gate.counter.quicPacketsWritten.Add(1);p.gate.counter.quicBytesWritten.Add(uint64(n))}
+ return n,err
 }
 
 // The normal QUIC listener returns completed handshakes. Revalidate actual
@@ -289,7 +302,8 @@ func (l *http3CheckedListener) Accept(ctx context.Context) (*quic.Conn, error) {
 		if !lease.check() {
 			continue
 		}
-		return conn, nil
+		lease.finishHandshake(true)
+        return conn, nil
 	}
 }
 

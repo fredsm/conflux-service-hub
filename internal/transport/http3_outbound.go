@@ -239,7 +239,8 @@ func (h *http3Outbound) roundTrip(t *originTransport, req *http.Request) (resp *
 		})
 		setupDone()
 		if dialErr != nil {
-			_ = p.Close()
+            h.observe("handshake-failed")
+            _ = p.Close()
 			_ = tr.Close()
 			release()
 			// Both QUIC idle and handshake timeouts can occur before
@@ -262,7 +263,8 @@ func (h *http3Outbound) roundTrip(t *originTransport, req *http.Request) (resp *
 		if !ok || actual.AddrPort() != peer || !state.TLS.HandshakeComplete || state.TLS.Version != tls.VersionTLS13 ||
 			state.TLS.NegotiatedProtocol != "h3" || state.TLS.DidResume || len(state.TLS.VerifiedChains) == 0 ||
 			state.Used0RTT || state.SupportsDatagrams.Local || state.SupportsStreamResetPartialDelivery.Local {
-			_ = conn.CloseWithError(0x101, "")
+			h.observe("handshake-failed")
+            _ = conn.CloseWithError(0x101, "")
 			_ = p.Close()
 			_ = tr.Close()
 			release()
@@ -280,6 +282,7 @@ func (h *http3Outbound) roundTrip(t *originTransport, req *http.Request) (resp *
 	// stream. A successful sibling request cannot reset its idle watchdog.
 	call, stopCall := context.WithCancel(phase)
 	watch := newHTTP3StreamWatch(http3StreamIdle, stopCall)
+ h.observe("stream-start")
 	var once sync.Once
 	cleanup := func(retire bool) {
 		once.Do(func() {
@@ -293,7 +296,8 @@ func (h *http3Outbound) roundTrip(t *originTransport, req *http.Request) (resp *
 			} else {
 				pc.close()
 			}
-			finish()
+			h.observe("stream-end")
+            finish()
 		})
 	}
 	out := req.WithContext(call)

@@ -228,6 +228,15 @@ function ConnectivityDiagnostics({api,refresh}){
  ["Fallback","Prefer HTTP/3: eligible pre-request timeout/refusal only; require HTTP/3: never"],
  ["Trust","Existing registered certificate, trust, identity and egress policies"],
  ["H3 attempts / responses",(d.upstream.http3_attempts||0)+" / "+(d.upstream.http3_responses||0)],
- ["H3 fallbacks / failures",(d.upstream.http3_fallbacks||0)+" / "+(d.upstream.http3_failed||0)]
- ),h("p",{className:"muted small"},"Read-only deployment selections; loopback ingress only. No network probe or per-origin negotiated-version claim. Counters are process-wide, not per upstream.")),h(Panel,{title:"Outbound transport"},recordDetail(["Operations attempted",d.upstream.attempts],["Configuration rejected",d.upstream.configuration_rejected],["Transport failures",d.upstream.transport_failed],["Responses opened",d.upstream.responses_opened]),h("p",{className:"small muted"},"Counters reset on process restart. A dispatched request or opened response is not a guarantee of application success; TLS guard rejections are not a count of every TLS handshake failure."))));
+ ["H3 fallbacks / failures",(d.upstream.http3_fallbacks||0)+" / "+(d.upstream.http3_failed||0)],
+ ["Inbound QUIC connections",total("quic_active_connections")+" active · "+total("quic_connections")+" admitted"],
+ ["Inbound handshakes",total("quic_handshake_validated")+" validated · "+total("quic_handshake_incomplete")+" incomplete · "+total("quic_handshake_rejected")+" guard rejections"],
+ ["Inbound H3 streams",total("quic_active_streams")+" active · "+total("quic_requests")+" requests"],
+ ["Inbound datagrams",total("quic_packets_read")+" received · "+total("quic_packets_written")+" sent · "+total("quic_packet_rejected")+" rejected"],
+ ["Inbound UDP payload",byteCount(total("quic_bytes_read"))+" in · "+byteCount(total("quic_bytes_written"))+" out"],
+ ["Outbound QUIC reservations",(d.upstream.http3_active_connections||0)+" active · "+(d.upstream.http3_peak_connections||0)+" peak"],
+ ["Outbound H3 exchanges",(d.upstream.http3_active_streams||0)+" active · "+(d.upstream.http3_peak_streams||0)+" peak · "+(d.upstream.http3_streams_started||0)+" started"],
+ ["Outbound handshake / stream rejections",(d.upstream.http3_handshake_failed||0)+" / "+(d.upstream.http3_stream_rejected||0)],
+ ["Shared network budget",d.network_resources?.limits?byteCount(d.network_resources.reserved_buffer_bytes)+" / "+byteCount(d.network_resources.limits.buffer_bytes)+" reserved":"Not reported"]
+ ),h("p",{className:"muted small"},"Read-only deployment selections; loopback ingress only. No network probe or per-origin negotiated-version claim. Outbound counters are process-wide, not per upstream. Handshake outcomes count admitted connections; guard rejections may overlap. Budget reservations are not measured heap or RSS.")),h(Panel,{title:"Outbound transport"},recordDetail(["Operations attempted",d.upstream.attempts],["Configuration rejected",d.upstream.configuration_rejected],["Transport failures",d.upstream.transport_failed],["Responses opened",d.upstream.responses_opened]),h("p",{className:"small muted"},"Counters reset on process restart. A dispatched request or opened response is not a guarantee of application success; TLS guard rejections are not a count of every TLS handshake failure."))));
 }

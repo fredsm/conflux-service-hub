@@ -115,3 +115,15 @@ func TestHTTP3PreviewPacketFence(t *testing.T) {
 		t.Fatal("missing rejection counters")
 	}
 }
+
+func TestHTTP3PreviewHandshakeAccounting(t *testing.T) {
+ c:=&listenerCounters{}
+ validated:=&http3PeerLease{counter:c}
+ validated.finishHandshake(true)
+ validated.finishHandshake(false)
+ incomplete:=&http3PeerLease{counter:c}
+ incomplete.finishHandshake(false)
+ incomplete.finishHandshake(true)
+ got:=c.snapshot()
+ if got.QUICHandshakeValidated!=1||got.QUICHandshakeIncomplete!=1{t.Fatalf("nonexclusive handshake outcomes %+v",got)}
+}

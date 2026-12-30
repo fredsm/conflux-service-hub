@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+ "runtime"
+ "sync"
 	"strings"
 	"testing"
 	"time"
@@ -254,4 +256,49 @@ func TestHTTP3PreviewHTTPServices(t *testing.T) {
 		request("POST", "/relay", `{"input":42}`, true, 200, `{"result":42}`)
 		request("POST", "/direct", `{"input":42}`, true, 200, `{"result":42}`)
 	}
+ // Mixed transport traffic on the same admitted instance. Bound fanout
+ // and bytes, use real connections, and verify policy throughout the run.
+ var before,after runtime.MemStats
+ runtime.ReadMemStats(&before)
+ started:=time.Now()
+ var wg sync.WaitGroup
+ const workers=4
+ errs:=make(chan error,workers)
+ for i:=0;i<workers;i++{
+  wg.Add(1)
+  go func(i int){
+   defer wg.Done()
+   tr:=http.RoundTripper(tcp);proto:=1
+   if i%2==1{tr=quic;proto=3}
+   cl:=&http.Client{Transport:tr,Timeout:10*time.Second}
+   for _,path:=range []string{"/static","/classic/test","/proxy/test","/relay","/direct"}{
+    method,body,want:="GET","","{}"
+    switch path{
+    case "/classic/test":want="1:/classic/test"
+    case "/proxy/test":method="POST";body=strings.Repeat("m",32<<10);want=body
+    case "/relay","/direct":method="POST";body=`{"input":42}`;want=`{"result":42}`
+    }
+    req,e:=http.NewRequestWithContext(ctx,method,"https://"+address+path,strings.NewReader(body))
+    if e!=nil{errs<-e;return}
+    req.Header.Set("Authorization","Bearer "+issued.Token)
+    req.Header.Set("Content-Type","application/json")
+    resp,e:=cl.Do(req);if e!=nil{errs<-e;return}
+    got,e:=io.ReadAll(io.LimitReader(resp.Body,64<<10));resp.Body.Close()
+    if e!=nil||resp.StatusCode!=200||resp.ProtoMajor!=proto||string(got)!=want{errs<-fmt.Errorf("mixed worker %d %s status=%d HTTP/%d bytes=%d: %v",i,path,resp.StatusCode,resp.ProtoMajor,len(got),e);return}
+   }
+  }(i)
+ }
+ wg.Wait();close(errs)
+ for e:=range errs{if e!=nil{t.Fatal(e)}}
+ runtime.ReadMemStats(&after)
+ diag:=app.Plane.Diagnostics()
+ if diag.NetworkResources.PeakBufferBytes>diag.NetworkResources.Limits.BufferBytes||diag.NetworkResources.PeakSessions>diag.NetworkResources.Limits.Sessions||diag.Upstream.HTTP3PeakConnections>16||diag.Upstream.HTTP3StreamsStarted==0{t.Fatalf("mixed-load budgets or cleanup: %+v %+v",diag.NetworkResources,diag.Upstream)}
+ t.Logf("mixed TCP/H3: %d exchanges in %s; heap before/after=%d/%d bytes; peak shared budget=%d bytes; peak sessions=%d",workers*5,time.Since(started),before.HeapAlloc,after.HeapAlloc,diag.NetworkResources.PeakBufferBytes,diag.NetworkResources.PeakSessions)
+ tcp.CloseIdleConnections();_ = quic.Close()
+ shutdown,cancelShutdown:=context.WithTimeout(context.Background(),10*time.Second);defer cancelShutdown()
+ if err:=app.Plane.Close(shutdown);err!=nil{t.Fatal(err)}
+ drained:=app.Plane.Diagnostics()
+ if drained.NetworkResources.ActiveSessions!=0||drained.NetworkResources.ReservedBufferBytes!=0||drained.Upstream.HTTP3ActiveConnections!=0||drained.Upstream.HTTP3ActiveStreams!=0{t.Fatalf("mixed load shutdown leaked reservations: %+v %+v",drained.NetworkResources,drained.Upstream)}
+ for _,row:=range drained.Listeners{if row.Counters.QUICActiveConnections!=0||row.Counters.QUICActiveStreams!=0{t.Fatalf("listener drain leaked: %+v",row.Counters)}}
+
 }

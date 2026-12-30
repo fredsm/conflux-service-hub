@@ -18,6 +18,10 @@ type listenerCounters struct {
 	connections, activeConnections, peakConnections                                                 atomic.Uint64
 	tlsGuardRejected                                                                                atomic.Uint64
 	quicPacketRejected, quicPathPacketRejected, quicPathRejected, quicHandshakeRejected, quicRequestRejected atomic.Uint64
+ quicConnections, quicActiveConnections, quicPeakConnections atomic.Uint64
+ quicHandshakeValidated, quicHandshakeIncomplete atomic.Uint64
+ quicRequests, quicActiveStreams, quicPeakStreams atomic.Uint64
+ quicPacketsRead, quicPacketsWritten, quicBytesRead, quicBytesWritten atomic.Uint64
 	abuseRejected, policyRecheckDenied, destinationDialFailed, udpAmplificationRejected             atomic.Uint64
 	tcpOut, tcpIn                                                                                   atomic.Uint64
 	forwardOut, forwardIn                                                                           atomic.Uint64
@@ -25,6 +29,18 @@ type listenerCounters struct {
 }
 
 type ListenerCounters struct {
+ QUICConnections uint64 `json:"quic_connections,omitempty"`
+ QUICActiveConnections uint64 `json:"quic_active_connections,omitempty"`
+ QUICPeakConnections uint64 `json:"quic_peak_connections,omitempty"`
+ QUICHandshakeValidated uint64 `json:"quic_handshake_validated,omitempty"`
+ QUICHandshakeIncomplete uint64 `json:"quic_handshake_incomplete,omitempty"`
+ QUICRequests uint64 `json:"quic_requests,omitempty"`
+ QUICActiveStreams uint64 `json:"quic_active_streams,omitempty"`
+ QUICPeakStreams uint64 `json:"quic_peak_streams,omitempty"`
+ QUICPacketsRead uint64 `json:"quic_packets_read,omitempty"`
+ QUICPacketsWritten uint64 `json:"quic_packets_written,omitempty"`
+ QUICBytesRead uint64 `json:"quic_bytes_read,omitempty"`
+ QUICBytesWritten uint64 `json:"quic_bytes_written,omitempty"`
 	Requests                  uint64 `json:"requests"`
 	AbuseRejected             uint64 `json:"abuse_rejected"`
 	PolicyRecheckDenied       uint64 `json:"policy_recheck_denied"`
@@ -98,6 +114,18 @@ func (c *listenerCounters) snapshot() ListenerCounters {
 		return ListenerCounters{}
 	}
 	return ListenerCounters{
+ QUICConnections:c.quicConnections.Load(),
+ QUICActiveConnections:c.quicActiveConnections.Load(),
+ QUICPeakConnections:c.quicPeakConnections.Load(),
+ QUICHandshakeValidated:c.quicHandshakeValidated.Load(),
+ QUICHandshakeIncomplete:c.quicHandshakeIncomplete.Load(),
+ QUICRequests:c.quicRequests.Load(),
+ QUICActiveStreams:c.quicActiveStreams.Load(),
+ QUICPeakStreams:c.quicPeakStreams.Load(),
+ QUICPacketsRead:c.quicPacketsRead.Load(),
+ QUICPacketsWritten:c.quicPacketsWritten.Load(),
+ QUICBytesRead:c.quicBytesRead.Load(),
+ QUICBytesWritten:c.quicBytesWritten.Load(),
 		QUICPacketRejected:c.quicPacketRejected.Load(), QUICPathPacketRejected:c.quicPathPacketRejected.Load(), QUICPathRejected:c.quicPathRejected.Load(), QUICHandshakeRejected:c.quicHandshakeRejected.Load(), QUICRequestRejected:c.quicRequestRejected.Load(),
 		AbuseRejected: c.abuseRejected.Load(), PolicyRecheckDenied: c.policyRecheckDenied.Load(), DestinationDialFailed: c.destinationDialFailed.Load(), UDPAmplificationRejected: c.udpAmplificationRejected.Load(), Requests: c.requests.Load(), Admitted: c.admitted.Load(), Dispatched: c.dispatched.Load(), InvalidRequests: c.invalid.Load(),
 		AuthenticationDenied: c.authDenied.Load(), PolicyDenied: c.policyDenied.Load(), NoRoute: c.noRoute.Load(), Unavailable: c.unavailable.Load(),
@@ -112,6 +140,12 @@ type ListenerDiagnostics struct {
 	Counters ListenerCounters `json:"counters"`
 }
 type UpstreamCounters struct {
+ HTTP3ActiveConnections uint64 `json:"http3_active_connections,omitempty"`
+ HTTP3PeakConnections uint64 `json:"http3_peak_connections,omitempty"`
+ HTTP3HandshakeFailed uint64 `json:"http3_handshake_failed,omitempty"`
+ HTTP3StreamsStarted uint64 `json:"http3_streams_started,omitempty"`
+ HTTP3ActiveStreams uint64 `json:"http3_active_streams,omitempty"`
+ HTTP3PeakStreams uint64 `json:"http3_peak_streams,omitempty"`
 	HTTP3Connections uint64 `json:"http3_connections,omitempty"`
 	HTTP3Reused uint64 `json:"http3_reused,omitempty"`
 	HTTP3StreamRejected uint64 `json:"http3_stream_rejected,omitempty"`
@@ -141,6 +175,7 @@ type Diagnostics struct {
 }
 type upstreamCounters struct {
 	h3Connections,h3Reused,h3StreamRejected atomic.Uint64
+ h3ActiveConnections,h3PeakConnections,h3HandshakeFailed,h3StreamsStarted,h3ActiveStreams,h3PeakStreams atomic.Uint64
 	h3Attempts,h3Responses,h3Fallbacks,h3Failed atomic.Uint64
 	attempts, configRejected, transportFailed, responsesOpened atomic.Uint64
 }
@@ -181,6 +216,6 @@ func (m *Manager) diagnosticsLocked() Diagnostics {
 		d.NetworkSecurity = m.netGuard.Snapshot(d.SampledAt)
 	}
 	d.HTTP3 = m.http3StatusLocked()
- d.Upstream = UpstreamCounters{HTTP3Connections:m.upstream.h3Connections.Load(),HTTP3Reused:m.upstream.h3Reused.Load(),HTTP3StreamRejected:m.upstream.h3StreamRejected.Load(),HTTP3Attempts:m.upstream.h3Attempts.Load(), HTTP3Responses:m.upstream.h3Responses.Load(), HTTP3Fallbacks:m.upstream.h3Fallbacks.Load(), HTTP3Failed:m.upstream.h3Failed.Load(), Attempts: m.upstream.attempts.Load(), ConfigurationRejected: m.upstream.configRejected.Load(), TransportFailed: m.upstream.transportFailed.Load(), ResponsesOpened: m.upstream.responsesOpened.Load()}
+ d.Upstream = UpstreamCounters{HTTP3ActiveConnections:m.upstream.h3ActiveConnections.Load(),HTTP3PeakConnections:m.upstream.h3PeakConnections.Load(),HTTP3HandshakeFailed:m.upstream.h3HandshakeFailed.Load(),HTTP3StreamsStarted:m.upstream.h3StreamsStarted.Load(),HTTP3ActiveStreams:m.upstream.h3ActiveStreams.Load(),HTTP3PeakStreams:m.upstream.h3PeakStreams.Load(), HTTP3Connections:m.upstream.h3Connections.Load(),HTTP3Reused:m.upstream.h3Reused.Load(),HTTP3StreamRejected:m.upstream.h3StreamRejected.Load(),HTTP3Attempts:m.upstream.h3Attempts.Load(), HTTP3Responses:m.upstream.h3Responses.Load(), HTTP3Fallbacks:m.upstream.h3Fallbacks.Load(), HTTP3Failed:m.upstream.h3Failed.Load(), Attempts: m.upstream.attempts.Load(), ConfigurationRejected: m.upstream.configRejected.Load(), TransportFailed: m.upstream.transportFailed.Load(), ResponsesOpened: m.upstream.responsesOpened.Load()}
 	return d
 }

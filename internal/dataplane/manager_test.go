@@ -395,6 +395,8 @@ func testHTTPTransports(t *testing.T, independent, preview bool) {
 		if err=out.Close(closeCall);err!=nil{closeStop();t.Fatal(err)}
 		closeStop()
 		if n:=out.Diagnostics().NetworkResources.ActiveSessions;n!=0{t.Fatal("outbound session leaked",n)}
+        drained:=out.Diagnostics().Upstream
+        if drained.HTTP3StreamsStarted!=2||drained.HTTP3ActiveStreams!=0||drained.HTTP3ActiveConnections!=0||drained.HTTP3PeakConnections!=1||drained.HTTP3PeakStreams==0||drained.HTTP3HandshakeFailed!=0{t.Fatalf("HTTP/3 drain accounting: %+v",drained)}
 	}
 	if preview {
 		tcp := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}, Timeout: 4*time.Second}
@@ -643,7 +645,15 @@ func testHTTPTransports(t *testing.T, independent, preview bool) {
 	if counters.Requests < 18 || counters.Admitted < 4 || counters.Dispatched != counters.Admitted || counters.AuthenticationDenied < 4 || counters.PolicyDenied < 2 || counters.NoRoute < 1 || counters.InvalidRequests < 3 || counters.Unavailable < 2 || counters.Connections < 2 || counters.TLSGuardRejected < 1 || counters.ActiveRequests != 0 {
 		t.Fatalf("unexpected listener counters: %+v", counters)
 	}
-	if diag.ReconcileAttempts < 5 || diag.ReconcileErrors != 0 || diag.LastReconcileSuccess == nil || len(diag.ProtectedAddresses) != 2 {
+	if preview {
+        if counters.QUICConnections==0||counters.QUICHandshakeValidated==0||counters.QUICRequests==0||counters.QUICPeakStreams==0||counters.QUICPacketsRead==0||counters.QUICPacketsWritten==0||counters.QUICBytesRead==0||counters.QUICBytesWritten==0 {
+            t.Fatalf("missing HTTP/3 protocol metrics: %+v",counters)
+        }
+        if counters.QUICPeakConnections>http3PreviewConnections {
+            t.Fatalf("invalid HTTP/3 accounting: %+v",counters)
+        }
+    } else if counters.QUICConnections!=0||counters.QUICRequests!=0 {t.Fatal("TCP populated QUIC counters")}
+    if diag.ReconcileAttempts < 5 || diag.ReconcileErrors != 0 || diag.LastReconcileSuccess == nil || len(diag.ProtectedAddresses) != 2 {
 		t.Fatalf("unexpected reconcile diagnostics: %+v", diag)
 	}
 	// New manager reconstructs persisted enabled listeners after shutdown.
@@ -654,8 +664,14 @@ func testHTTPTransports(t *testing.T, independent, preview bool) {
 		t.Fatal(e)
 	}
 	checkClosed(t, l.Listener.Address)
-	if preview { checkUDPClosed(t,l.Listener.Address) }
-	m2, e := New(v, orch, orch.Events, protected)
+	if preview {
+        checkUDPClosed(t,l.Listener.Address)
+        for _,row:=range m.Diagnostics().Listeners{
+            c:=row.Counters
+            if c.QUICActiveConnections!=0||c.QUICActiveStreams!=0||c.QUICConnections!=c.QUICHandshakeValidated+c.QUICHandshakeIncomplete{t.Fatalf("QUIC drain accounting: %+v",c)}
+        }
+    }
+    m2, e := New(v, orch, orch.Events, protected)
 	if e != nil {
 		t.Fatal(e)
 	}

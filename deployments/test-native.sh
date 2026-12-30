@@ -940,6 +940,9 @@ PY
   curl --fail --silent --show-error -o "$work/recovery-login" "${proxy_headers[@]}" -H 'Origin: https://conflux.test' -H 'Content-Type: application/json' -d '{"username":"upgradeadmin","password":"local upgrade password"}' "$proxy_base/management/v1/auth/login"
   python3 -c 'import json,sys;assert json.load(sys.stdin)["csrf_token"]' < "$work/recovery-login"
 
+  # Stage 14: signed Core and updater upgrade must leave HTTP/3 disabled.
+  sudo bash deployments/check-stage14.sh baseline
+
   # 13AC.5: authenticated online component plans on the actual services.
   source deployments/test-component-plans.sh
 

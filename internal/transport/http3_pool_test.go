@@ -18,6 +18,20 @@ import (
 	"github.com/quic-go/quic-go/http3"
 )
 
+// Fixture-only loss injection. Deliberately hide raw socket optimizations
+// so every outgoing datagram passes this one-shot loss gate.
+type http3LossPacket struct {
+ net.PacketConn
+ armed atomic.Bool
+ dropped atomic.Int64
+}
+func(p *http3LossPacket)WriteTo(b []byte,a net.Addr)(int,error){
+ if len(b)>=100&&b[0]&0x80==0&&p.armed.CompareAndSwap(true,false){
+  p.dropped.Add(1)
+  return len(b),nil
+ }
+ return p.PacketConn.WriteTo(b,a)
+}
 func TestHTTP3OutboundPoolMultiplexAndRetire(t *testing.T) {
 	tcp := httptest.NewTLSServer(http.NotFoundHandler())
 	defer tcp.Close()
@@ -26,7 +40,8 @@ func TestHTTP3OutboundPoolMultiplexAndRetire(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer udp.Close()
-	gate := make(chan struct{})
+	loss:=&http3LossPacket{PacketConn:udp}
+ gate := make(chan struct{})
 	var gateOnce sync.Once
 	defer gateOnce.Do(func() { close(gate) })
 	h3 := &http3.Server{TLSConfig: &tls.Config{Certificates: tcp.TLS.Certificates}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -40,10 +55,11 @@ func TestHTTP3OutboundPoolMultiplexAndRetire(t *testing.T) {
 				return
 			}
 		}
-		_, _ = io.WriteString(w, "ok")
+		if r.URL.Path=="/loss"{_,_=io.WriteString(w,strings.Repeat("loss-recovery",8192));return}
+        _, _ = io.WriteString(w, "ok")
 	})}
 	defer h3.Close()
-	go func() { _ = h3.Serve(udp) }()
+	go func() { _ = h3.Serve(loss) }()
 	roots := x509.NewCertPool()
 	roots.AddCert(tcp.Certificate())
 	pool := NewHTTP3Pool()
@@ -120,7 +136,18 @@ func TestHTTP3OutboundPoolMultiplexAndRetire(t *testing.T) {
 	if active.Load() != 1 || streams.Load() != 1 || connected.Load() != 1 || reused.Load() != 1 {
 		t.Fatal("socket/stream accounting mismatch")
 	}
-	// A fresh registry revision must not reuse the old TLS connection.
+	// Drop one real short-header datagram while another stream is held.
+ // The same native QUIC connection must recover without TCP fallback or
+ // replaying the HTTP operation. No fragile absolute latency threshold.
+ loss.armed.Store(true)
+ started:=time.Now()
+ recovering:=call("1","flux-a","/loss")
+ data,e:=io.ReadAll(recovering.Body);recovering.Body.Close()
+ if e!=nil||string(data)!=strings.Repeat("loss-recovery",8192)||loss.dropped.Load()!=1||recovering.Header.Get("X-Test-Peer")!=held.Header.Get("X-Test-Peer")||connected.Load()!=1||streams.Load()!=1{
+  t.Fatalf("packet loss recovery failed bytes=%d dropped=%d err=%v",len(data),loss.dropped.Load(),e)
+ }
+ t.Logf("native HTTP/3 one-datagram recovery: %s, %d response bytes",time.Since(started),len(data))
+ // A fresh registry revision must not reuse the old TLS connection.
 	fresh := call("2", "flux-a", "/other")
 	if fresh.Header.Get("X-Test-Peer") == held.Header.Get("X-Test-Peer") {
 		t.Fatal("stale revision reused")

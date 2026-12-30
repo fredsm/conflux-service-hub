@@ -99,8 +99,9 @@ func (m *Manager) upstreamContext(ctx context.Context, id, kind, fluxID string, 
 				return nil, nil, false
 			}
 			setupDone := func() { handshake(); setup() }
-			var once sync.Once
-			release := func() { once.Do(func() { setupDone(); session(); <-slots }) }
+			peak(&m.upstream.h3ActiveConnections,&m.upstream.h3PeakConnections)
+            var once sync.Once
+            release := func() { once.Do(func() { setupDone(); dec(&m.upstream.h3ActiveConnections); session(); <-slots }) }
 			return release, setupDone, true
 		},
 		Observe: func(event string) {
@@ -109,7 +110,14 @@ func (m *Manager) upstreamContext(ctx context.Context, id, kind, fluxID string, 
 				m.upstream.h3Connections.Add(1)
 			case "reused":
 				m.upstream.h3Reused.Add(1)
-			case "stream-rejected":
+			case "handshake-failed":
+                m.upstream.h3HandshakeFailed.Add(1)
+            case "stream-start":
+                m.upstream.h3StreamsStarted.Add(1)
+                peak(&m.upstream.h3ActiveStreams,&m.upstream.h3PeakStreams)
+            case "stream-end":
+                dec(&m.upstream.h3ActiveStreams)
+            case "stream-rejected":
 				m.upstream.h3StreamRejected.Add(1)
 			case "attempt":
 				m.upstream.h3Attempts.Add(1)

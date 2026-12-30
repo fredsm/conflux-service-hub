@@ -205,3 +205,5 @@ Stage 14M–14O: [Bounded outbound connection reuse, independent stream lifetime
 
 Stage 14P–14R: [CDN native HTTP/3 integration, hybrid origins and shared cache transport parity](stage-14-http3.md#14pr--cdn-transport-parity-and-native-validation) on unchanged schema 26. Preview only; both CI workflows required.
 Stage 14S–14U: [HTTP proxy, relay, direct/pipeline, File Service and WebDAV compatibility; read-only Connectivity transport visibility](stage-14-http3.md#14su--existing-http-services-and-connectivity-console) on unchanged schema 26. Preview only; both CI workflows required before 14V–14X.
+
+Stage 14V–14X: [Protocol diagnostics, bounded mixed TCP/HTTP3 and loss-recovery fixtures, native deployment and signed-release acceptance](stage-14-http3.md#14vx--diagnostics-mixed-load-validation-and-deployment-readiness), schema 26 unchanged. Implementation closes the optional preview stage; both CI workflows, target LXC acceptance and operator release gates remain required.

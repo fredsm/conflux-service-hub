@@ -40,7 +40,8 @@ func http3ServerConfig() *quic.Config {
 // service handler used for TCP owns route policy, identity and dispatch.
 func http3ServiceHandler(next http.Handler, counter *listenerCounters, requireMTLS bool, budget *netbudget.Pool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lease := http3Lease(r.Context())
+		counter.quicRequests.Add(1)
+        lease := http3Lease(r.Context())
 		peer, ok := http3RequestPeer(r.RemoteAddr)
 		if lease == nil || !ok || peer != lease.peer || !lease.check() {
 			if lease != nil {
@@ -80,6 +81,8 @@ func http3ServiceHandler(next http.Handler, counter *listenerCounters, requireMT
 			return
 		}
 		defer release()
+        peak(&counter.quicActiveStreams,&counter.quicPeakStreams)
+        defer dec(&counter.quicActiveStreams)
 		rc := http.NewResponseController(w)
 		deadline := time.Now().Add(30 * time.Second)
 		if rc.SetReadDeadline(deadline) != nil || rc.SetWriteDeadline(deadline) != nil {
@@ -163,14 +166,18 @@ func (m *Manager) startHTTP3Pair(ctx context.Context, p store.ListenerPlan, coun
 			lease := &http3PeerLease{peer: peer, handshakeDone: handshakeDone, requests: make(chan struct{}, http3PreviewRequestsPerConnection), counter: counter}
 			gate.register(lease)
 			counter.beginConnection()
-			connections.Add(1)
+            counter.quicConnections.Add(1)
+            peak(&counter.quicActiveConnections,&counter.quicPeakConnections)
+            connections.Add(1)
 			// Library cancellation covers failed handshakes as well as
 			// accepted connections. No per-packet or per-stream Go queue.
 			context.AfterFunc(life, func() {
 				handshakeDone()
 				gate.release(lease)
 				dec(&counter.activeConnections)
-				budgetRelease()
+                dec(&counter.quicActiveConnections)
+                lease.finishHandshake(false)
+                budgetRelease()
 				sourceRelease()
 				<-slots
 				connections.Done()

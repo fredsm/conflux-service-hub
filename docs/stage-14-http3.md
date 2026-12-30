@@ -322,3 +322,108 @@ ingress. Older Core status is shown as not reported. Schema 26 is
 unchanged; no new registry fields or environment variables. Public
 ingress, detailed metrics, production load and real LXC acceptance remain
 gated. Both CI workflows are required before 14V–X.
+
+## 14V–X — diagnostics, mixed-load validation and deployment readiness
+
+### 14V — bounded protocol observations
+
+The existing protected Connectivity diagnostics snapshot and console now
+report separately: admitted/active/peak QUIC connections, validated and
+incomplete admitted handshakes, guard/packet/path rejections, H3 request
+and active/peak admitted stream counts, UDP datagrams and payload bytes
+passing the packet fence, and outbound H3 connection reservations,
+handshake failures, started/active/peak HTTP exchanges, reuse, fallback
+and failure. Handshake outcomes are mutually exclusive per admitted
+connection; guard rejection counters can overlap. Pre-admission refusals
+are not started handshakes. An outbound started exchange precedes
+RoundTrip, not proof of a wire-level stream. These process-local atomic
+counters have no peer, path, credential, destination or request labels.
+Samples are nontransactional; counters survive listener generation
+changes and reset on process restart. Resource reservations are accounting
+weights, not measured heap, RSS, or kernel UDP buffering. No polling worker,
+new persisted metric tables, or allocations of QUIC transports while off.
+
+### 14W — bounded validation
+
+Real TCP/H3 mixed service traffic (proxy, relay, direct, static and
+conventional origins) runs concurrently with bounded fanout and data.
+Verify response/parity and admission budgets, record latency, heap
+samples and peak reservation bytes, then drain and assert zero live
+network reservations and QUIC exchanges. The scoped pool fixture drops
+one actual outbound QUIC short-header datagram while a sibling stream
+remains active, verifies recovery on the same connection and retains
+scope/revision fencing and cancellation. No artificial production
+throughput guarantee or CI timing threshold beyond deadlines.
+Existing tests cover TLS/mTLS, credential revocation, protected egress,
+fallback classification, range and file streaming, mounted storage,
+restart without opt-in and schema-preserving signed rollback. Native
+CI runs the tests verbosely for measurement review. This is isolated
+loopback fixture evidence, not a target LXC benchmark.
+
+### 14X — deployment acceptance and signed release readiness
+
+Schema remains **26**. Install and upgrade protocols, component versions,
+signed manifest format, native systemd services and default environment
+remain unchanged. The current release workflow builds amd64/arm64,
+runs race tests and blocks signing on incomplete or nonclean dependency
+scans. Do not publish until both CI workflows pass on the exact candidate
+and the existing [Stage 13 release gate](stage-13-acceptance.md#13x--release-gate-and-target-lxc-acceptance)
+has been reviewed. Release signing/publishing is a separate operator
+action, not automatically triggered by this checkpoint.
+
+Read-only acceptance helper from a reviewed checkout (not installed as a
+service): `deployments/check-stage14.sh`. Native CI calls baseline mode
+after signed Core upgrade. The helper assumes the default readiness bind
+127.0.0.1:8444. Run on the disposable Debian 13 Proxmox LXC:
+
+1. Back up the DB and Vault using the existing maintenance workflow;
+   verify signed candidate manifests; upgrade using the trusted installer
+   or Update Manager. Leave both preview variables unset. Verify Core
+   and independent updater are active, schema 26, credentials and data
+   preserved, and conventional services operate normally. Choose an
+   unused nonprivileged loopback port (example 19443).
+   ```sh
+   sudo bash deployments/check-stage14.sh baseline 19443
+   ```
+2. On a disposable test installation only, register an embedded HTTPS
+   listener with exact bind 127.0.0.1:19443, a validated certificate
+   with loopback IP SAN, a deterministic static GET route and scoped
+   test credential. Do not use a management/readiness address or Nginx
+   port. Set `CONFLUX_HTTP3_PREVIEW=edge=127.0.0.1:19443` in the trusted
+   Core environment (match the actual registered listener ID); restart
+   Core only. No public binds, firewall changes, Alt-Svc or independent
+   ingress. Verify the Connectivity listener is observed TCP + HTTP/3.
+3. Use an HTTP/3-capable curl build inside the LXC; Debian's existing curl
+   may not have HTTP3 support. Prepare a root-owned mode-0600 file
+   containing only the test `Authorization: Bearer ...` header, plus
+   the trusted public CA. Never put a credential in a command line,
+   screenshot, or CI log. Run against the actual test route:
+   ```sh
+   sudo bash deployments/check-stage14.sh preview https://127.0.0.1:19443/static /root/test-ca.pem /root/test-bearer.header
+   ```
+   Helper requires real HTTP/3 (no TCP fallback), real TLS verification,
+   the same HTTP/1.1 and H3 200 payload, and no Alt-Svc. It does not
+   configure listeners or approve a new destination.
+4. Separately validate explicitly selected registered HTTPS origins
+   with prefer-h3 and require-h3, TLS identity and scope, CDN cache/range
+   parity, file/WebDAV cancellation and representative mixed load;
+   verify diagnostic peaks and zero active reservations after drain.
+   Capture LXC CPU/RSS, packet loss, latency and repeated cold/warm
+   throughput measurements under representative load. CI metrics do not
+   establish a production resource envelope.
+5. Remove both preview variables, restart Core, verify TCP remains
+   available, UDP on the test port is released, repeat baseline check.
+   **Always remove both preview variables before rolling back to any
+   older Core**; older builds may silently ignore strict deployment
+   preferences. Do not rely on require-h3 to enforce a policy across
+   rollback. Leave existing Nginx and firewall rules unchanged.
+6. Test signed upgrade and rollback on a separate disposable LXC with
+   DB/config/identity preservation; review both CI workflows, security
+   audit and component release versions. Record actual results and
+   operator sign-off; delete temporary test credentials and trust files.
+
+The development implementation of Stage 14 ends here. Public inbound
+QUIC, QUIC-only ingress, Alt-Svc advertisement, independent QUIC ingress
+ownership, persistent transport policies and UI-based mode mutation
+remain intentionally gated. Target LXC acceptance and signed release
+publication are not claimed by completing the implementation.
