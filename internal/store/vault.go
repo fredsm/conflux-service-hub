@@ -102,9 +102,9 @@ func scanVault(row interface{Scan(...any)error})(VaultRecord,error){
  e=json.Unmarshal(tags,&r.Tags);return r,e
 }
 func getVault(ctx context.Context,q queryer,id string)(VaultRecord,error){return scanVault(q.QueryRowContext(ctx,vaultSelect+" WHERE id=?",id))}
-func(v *Vault) Get(ctx context.Context,id string)(VaultRecord,error){return getVault(ctx,v.s.db,id)}
+func(v *Vault) Get(ctx context.Context,id string)(VaultRecord,error){r,e:=getVault(ctx,v.s.db,id);if e==nil&&r.Type=="ca-keypair"{return VaultRecord{},ErrNotFound};return r,e}
 func(v *Vault) List(ctx context.Context,after string,limit int)([]VaultRecord,error){
- rows,e:=v.s.db.QueryContext(ctx,vaultSelect+" WHERE id>? ORDER BY id LIMIT ?",after,boundedLimit(limit));if e!=nil{return nil,e};defer rows.Close()
+ rows,e:=v.s.db.QueryContext(ctx,vaultSelect+" WHERE kind<>'ca-keypair' AND id>? ORDER BY id LIMIT ?",after,boundedLimit(limit));if e!=nil{return nil,e};defer rows.Close()
  out:=[]VaultRecord{};for rows.Next(){r,e:=scanVault(rows);if e!=nil{return nil,e};out=append(out,r)};return out,rows.Err()
 }
 func validMetadata(r VaultRecord,now time.Time)bool{
@@ -120,6 +120,7 @@ func(v *Vault) writeVersion(ctx context.Context,tx *sql.Tx,r VaultRecord,value [
  _,e=tx.ExecContext(ctx,"INSERT INTO vault_records(id,version,key_version,nonce,ciphertext,created_at) VALUES(?,?,?,?,?,?)",r.ID,r.Version,ver,nonce,ct,now.Unix());return e
 }
 func(v *Vault) Create(ctx context.Context,a SessionActor,c VaultCreate,now time.Time)(VaultRecord,error){
+ if c.Type=="ca-keypair"{return VaultRecord{},ErrVaultInvalid}
  return v.createVaultRecord(ctx,a,c,"vault.create",now)
 }
 // createVaultRecord uses the same authorization and atomic encryption boundary
@@ -129,7 +130,9 @@ func(v *Vault) createVaultRecord(ctx context.Context,a SessionActor,c VaultCreat
  if r.Tags==nil{r.Tags=[]string{}}
  if !validMetadata(r,now)||vault.ValidateValue(c.Type,c.Value)!=nil||r.ExpiresAt!=nil&&*r.ExpiresAt<=now.Unix(){return r,ErrVaultInvalid}
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return r,e};defer tx.Rollback()
- if _,e=requireActor(ctx,tx,a,security.VaultWrite,true,now);e!=nil{return r,e}
+ permission:=security.VaultWrite
+ if r.Type=="ca-keypair"{permission=security.CAWrite}
+ if _,e=requireActor(ctx,tx,a,permission,true,now);e!=nil{return r,e}
  if _,e=getVault(ctx,tx,c.ID);e==nil{return r,ErrVaultConflict}else if !errors.Is(e,ErrNotFound){return r,e}
  tags,_:=json.Marshal(r.Tags)
  if _,e=tx.ExecContext(ctx,"INSERT INTO vault_entries VALUES(?,?,?,?,?,?,?,?,?,?,?)",r.ID,r.Type,r.Name,r.Description,tags,r.Enabled,r.ExpiresAt,r.Version,r.Revision,r.CreatedAt,r.UpdatedAt);e!=nil{return r,e}
@@ -139,7 +142,7 @@ func(v *Vault) createVaultRecord(ctx context.Context,a SessionActor,c VaultCreat
 func(v *Vault) Update(ctx context.Context,a SessionActor,id string,c VaultUpdate,now time.Time)(VaultRecord,error){
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return VaultRecord{},e};defer tx.Rollback()
  if _,e=requireActor(ctx,tx,a,security.VaultWrite,true,now);e!=nil{return VaultRecord{},e}
- r,e:=getVault(ctx,tx,id);if e!=nil{return r,e};if c.ExpectedRevision!=r.Revision{return r,ErrVaultConflict}
+ r,e:=getVault(ctx,tx,id);if e!=nil{return r,e};if r.Type=="ca-keypair"{return VaultRecord{},ErrNotFound};if c.ExpectedRevision!=r.Revision{return r,ErrVaultConflict}
  if c.Name!=nil{r.Name=*c.Name};if c.Description!=nil{r.Description=*c.Description};if c.Tags!=nil{r.Tags=*c.Tags};if c.Enabled!=nil{r.Enabled=*c.Enabled}
  if c.ExpiresAt!=nil{if *c.ExpiresAt==0{r.ExpiresAt=nil}else if *c.ExpiresAt<=now.Unix(){return r,ErrVaultInvalid}else{r.ExpiresAt=c.ExpiresAt}}
  if !validMetadata(r,now){return r,ErrVaultInvalid};if r.Tags==nil{r.Tags=[]string{}}
@@ -150,7 +153,7 @@ func(v *Vault) Update(ctx context.Context,a SessionActor,id string,c VaultUpdate
 func(v *Vault) Rotate(ctx context.Context,a SessionActor,id string,expected int64,value []byte,now time.Time)(VaultRecord,error){
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return VaultRecord{},e};defer tx.Rollback()
  if _,e=requireActor(ctx,tx,a,security.VaultWrite,true,now);e!=nil{return VaultRecord{},e}
- r,e:=getVault(ctx,tx,id);if e!=nil{return r,e};if expected!=r.Revision{return r,ErrVaultConflict}
+ r,e:=getVault(ctx,tx,id);if e!=nil{return r,e};if r.Type=="ca-keypair"{return VaultRecord{},ErrNotFound};if expected!=r.Revision{return r,ErrVaultConflict}
  if vault.ValidateValue(r.Type,value)!=nil{return r,ErrVaultInvalid}
  r.Version++;r.Revision++;r.UpdatedAt=now.Unix()
  if e=v.writeVersion(ctx,tx,r,value,now);e!=nil{return r,e}
@@ -172,7 +175,7 @@ func(v *Vault) SetGrant(ctx context.Context,a SessionActor,id,fluxID string,allo
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return e};defer tx.Rollback()
  if _,e=requireActor(ctx,tx,a,security.VaultWrite,true,now);e!=nil{return e}
  r,e:=getVault(ctx,tx,id);if e!=nil{return e}
- if allow&&r.Type=="tls-keypair"{return ErrVaultInvalid}
+ if r.Type=="ca-keypair"{return ErrNotFound};if allow&&r.Type=="tls-keypair"{return ErrVaultInvalid}
  action:="vault.grant.revoke"
  if allow{action="vault.grant.add";_,e=tx.ExecContext(ctx,"INSERT INTO vault_grants VALUES(?,?,?) ON CONFLICT DO NOTHING",id,fluxID,now.Unix())}else{_,e=tx.ExecContext(ctx,"DELETE FROM vault_grants WHERE record_id=? AND flux_id=?",id,fluxID)}
  if e!=nil{return e}
@@ -182,7 +185,7 @@ func(v *Vault) SetGrant(ctx context.Context,a SessionActor,id,fluxID string,allo
 func(v *Vault) Delete(ctx context.Context,a SessionActor,id string,expected int64,now time.Time)error{
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return e};defer tx.Rollback()
  if _,e=requireActor(ctx,tx,a,security.VaultWrite,true,now);e!=nil{return e}
- r,e:=getVault(ctx,tx,id);if e!=nil{return e};if expected!=r.Revision||r.Enabled{return ErrVaultConflict}
+ r,e:=getVault(ctx,tx,id);if e!=nil{return e};if r.Type=="ca-keypair"{return ErrNotFound};if expected!=r.Revision||r.Enabled{return ErrVaultConflict}
  referenced,e:=connectivityVaultReferenced(ctx,tx,id);if e!=nil{return e};if referenced{return ErrVaultConflict}
  var n int
  if e=tx.QueryRowContext(ctx,"SELECT (SELECT count(*) FROM vault_grants WHERE record_id=?)+(SELECT count(*) FROM software_vault_grants WHERE record_id=?)+(SELECT count(*) FROM software_registry_revisions WHERE credential_id=?)+(SELECT count(*) FROM software_definition_revisions WHERE key_id=?)+(SELECT count(*) FROM git_repository_revisions WHERE credential_id=?)+(SELECT count(*) FROM git_credential_grants WHERE record_id=?)",id,id,id,id,id,id).Scan(&n);e!=nil{return e};if n!=0{return ErrVaultConflict}
@@ -197,7 +200,7 @@ func(v *Vault) Delete(ctx context.Context,a SessionActor,id string,expected int6
 func validateVaultReference(ctx context.Context,q queryer,fluxID,ref string,now time.Time)(VaultRecord,error){
  id,ok:=vault.ReferenceID(ref);if !ok||!vault.ValidID(fluxID){return VaultRecord{},ErrVaultInvalid}
  r,e:=getVault(ctx,q,id);if e!=nil{return r,e}
- if !r.Enabled||r.Type=="tls-keypair"||r.ExpiresAt!=nil&&*r.ExpiresAt<=now.Unix(){return r,ErrDenied}
+ if !r.Enabled||r.Type=="ca-keypair"||r.Type=="tls-keypair"||r.ExpiresAt!=nil&&*r.ExpiresAt<=now.Unix(){return r,ErrDenied}
  var n int
  if e=q.QueryRowContext(ctx,"SELECT count(*) FROM vault_grants WHERE record_id=? AND flux_id=?",id,fluxID).Scan(&n);e!=nil{return r,e}
  if n!=1{return r,ErrDenied};return r,nil

@@ -85,6 +85,11 @@ func InspectManaged(kind string, value []byte, now time.Time) ([]ManagedCertific
 				return nil, "", ErrInvalid
 			}
 		}
+	case "ca-keypair":
+		_, certs, err = ParseCAKeypair(value)
+		if err != nil {
+			return nil, "", ErrInvalid
+		}
 	case "tls-keypair":
 		_, certs, err = ParseKeypair(value)
 		if err != nil {

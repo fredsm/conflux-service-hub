@@ -46,7 +46,7 @@ func(t *tlsValidator) generation(ctx context.Context,id string)(string,error){
 		for _,ref:=range d.VaultReferences(){
 			vid,ok:=ref.ID();if !ok{return connectivity.ErrTLSMaterial}
 			r,err:=getVault(ctx,t.tx,vid);if errors.Is(err,ErrNotFound){return connectivity.ErrTLSMaterial};if err!=nil{return err}
-			if !r.Enabled||r.Version<ref.Version||r.ExpiresAt!=nil&&*r.ExpiresAt<=t.now.Unix(){return connectivity.ErrTLSMaterial}
+			if r.Type=="ca-keypair"||!r.Enabled||r.Version<ref.Version||r.ExpiresAt!=nil&&*r.ExpiresAt<=t.now.Unix(){return connectivity.ErrTLSMaterial}
 			fmt.Fprintf(h,"vault:%s:%d:%d\n",vid,ref.Version,r.Revision)
 		}
 		for _,ref:=range d.ProfileReferences(){if err:=visit(ref.ID);err!=nil{return err}}

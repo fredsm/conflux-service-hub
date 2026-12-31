@@ -59,11 +59,46 @@ The new Security → Certificate manager screen provides imports, typed self-
 signed creation and metadata inspection. Existing connectivity profiles and
 credential enrollment remain unchanged.
 
+## B4 checkpoint: private CA custody and management
+
+- Optional local root CA generation: ECDSA P-256, positive random 128-bit
+  serial, 1–3650 days (UI default 1825), self-signed, critical CA basic
+  constraints with path length zero, certificate/CRL signing usage only.
+  No subordinate issuers, TLS identity use, imported CA private keys, or
+  issuance endpoints. A root's path length limits validated chains; it is
+  not a hardware-enforced capability restriction.
+- Protected `ca-keypair` Vault records use the existing authenticated
+  encryption envelope, including the distinct type in its AAD. They are
+  excluded from ordinary Vault and certificate inventories and cannot be
+  created, rotated, deleted, re-enabled, granted to Fluxes or resolved by
+  generic Vault calls. Existing trust/identity loaders accept different
+  types, so creation never configures trust. The CA key is software-held
+  (not HSM-backed); local administrator/host compromise and backups of both
+  ciphertext and master keys remain within the existing Vault threat model.
+- Schema 28 adds a dedicated human `management.certificate-authorities.write`
+  permission for the administrator role only. The separate future issuance
+  permission will be introduced when signing operations exist. Human
+  session authorization and recent authentication are rechecked inside
+  each write transaction; API mutations also require CSRF. No machine
+  issuance endpoint is registered.
+- The separate Security → Certificate authorities screen lists custody
+  metadata, creates roots, inspects public certificate metadata, and
+  retires with an expected revision. Retirement is one-way at this
+  checkpoint, preserves the encrypted immutable signing key, and is not
+  revocation or removal of external trust. Retired material is not
+  decrypted for inspection. The signing/export workflows are still absent;
+  "available" in the UI refers only to the custody record, not authorization
+  to issue certificates.
+
+| Method | Route | Meaning |
+|---|---|---|
+| GET | /management/v1/certificate-authorities | Paginated private CA inventory |
+| GET | /management/v1/certificate-authorities/{id} | Public metadata inspection |
+| POST | /management/v1/certificate-authorities | Create local root CA |
+| POST | /management/v1/certificate-authorities/{id}/retire | Irreversible retirement |
+
 ## Remaining approved checkpoints
 
-- B4: optional private CA custody and management. Introduce a distinct
-  protected signing key type and issuance permission boundary; do not
-  reuse a generic Flux-resolvable key. No automatic CA activation.
 - B5: constrained server/client issuance, explicit serial tracking,
   certificate purpose, lifetime bounds and CA verification.
 - B6: generate/import/sign CSRs with proof of possession, strict extension

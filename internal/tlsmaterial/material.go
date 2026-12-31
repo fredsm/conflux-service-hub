@@ -93,6 +93,10 @@ func ParseCertificates(raw []byte) ([]*x509.Certificate,error) {
 // ParseKeypair validates structure, ordered leaf-to-issuer chain, and matching
 // private key. Time, EKU, hostname, and configured trust are checked separately.
 func ParseKeypair(value []byte) (tls.Certificate,[]*x509.Certificate,error) {
+	return parseKeypair(value, false)
+}
+
+func parseKeypair(value []byte, ca bool) (tls.Certificate,[]*x509.Certificate,error) {
 	var input KeypairValue
 	if len(value)==0 || len(value)>MaxMaterial { return tls.Certificate{},nil,ErrInvalid }
 	dec:=json.NewDecoder(bytes.NewReader(value))
@@ -101,7 +105,7 @@ func ParseKeypair(value []byte) (tls.Certificate,[]*x509.Certificate,error) {
 	certPEM,keyPEM:=[]byte(input.CertificatePEM),[]byte(input.PrivateKeyPEM)
 	defer clear(keyPEM)
 	certs,err:=ParseCertificates(certPEM)
-	if err!=nil || certs[0].IsCA { return tls.Certificate{},nil,ErrInvalid }
+	if err!=nil || certs[0].IsCA != ca { return tls.Certificate{},nil,ErrInvalid }
 	for i:=1;i<len(certs);i++ {
 		if certs[i-1].CheckSignatureFrom(certs[i])!=nil { return tls.Certificate{},nil,ErrInvalid }
 	}

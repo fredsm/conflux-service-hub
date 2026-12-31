@@ -96,7 +96,7 @@ func TestSchema4HumanMigrationPreservesAdmin(t *testing.T){
 		"DROP INDEX user_single_role",
 		"DELETE FROM permissions",
 		"DELETE FROM roles WHERE id<>'administrator'",
-		"DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version=27; DELETE FROM schema_migrations WHERE version>=5",
+		"DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version>=27; DELETE FROM schema_migrations WHERE version>=5",
 		"PRAGMA user_version=4",
 		"INSERT INTO sessions VALUES ('old','admin-id','later','now')",
 	}{if _,e=s.db.Exec(stmt);e!=nil{t.Fatal(e)}}

@@ -3,7 +3,7 @@ package schema
 
 const (
 	Legacy  = 3
-	Current = 27
+	Current = 28
 )
 
 func Supported(version int) bool { return version >= Legacy && version <= Current }

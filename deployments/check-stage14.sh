@@ -19,10 +19,10 @@ systemctl is-active --quiet conflux || fail 'Core inactive'
 systemctl is-active --quiet conflux-updater-control || fail 'updater control inactive'
 pid=$(systemctl show -p MainPID --value conflux)
 [[ $pid =~ ^[1-9][0-9]*$ ]] || fail 'Core PID unavailable'
-test "$(/opt/conflux/current/conflux -schema-version)" = 27 || fail 'expected schema 27'
+test "$(/opt/conflux/current/conflux -schema-version)" = 28 || fail 'expected schema 28'
 # Use only the protected native readiness endpoint, not assumed UI proxy settings.
 curl -q --noproxy '*' --fail --silent --show-error --max-time 5 http://127.0.0.1:8444/internal/ready |
-  python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and d["database_schema"]==27, "Core not ready on schema 27"; print("Ready:",d["version"],"schema",d["database_schema"])'
+  python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d["status"]=="ok" and d["database_schema"]==28, "Core not ready on schema 28"; print("Ready:",d["version"],"schema",d["database_schema"])'
 # Never print the process environment, header file, bearer, or payload.
 if [[ $mode == baseline ]]; then
   runuser -u conflux -- python3 -I - "$pid" <<'PY'

@@ -387,7 +387,7 @@ def run(binary, directory, tcp_target, udp_target, http_target):
         # Capture committed WAL data and all registered Vault keys while the
         # original process still owns the source DB; stage without overwriting.
         health_result = maintenance("--maintenance=check")
-        assert health_result["integrity_ok"] and health_result["schema"] == 27
+        assert health_result["integrity_ok"] and health_result["schema"] == 28
         bundle = directory / "operational-recovery"
         staged = directory / "staged-recovery"
         assert maintenance("--maintenance=backup", "--maintenance-kind=recovery", "--maintenance-confirm",

@@ -291,7 +291,7 @@ func TestSchema27StartsWithIndependentPolicies(t *testing.T) {
 	}
 	db.Close()
 	r, e := RunMigration(ctx, dir, "migrate", 26)
-	if e != nil || !r.PreservationChecked || r.Target != 27 {
+	if e != nil || !r.PreservationChecked || r.Target != SchemaVersion {
 		t.Fatal(r, e)
 	}
 	s, e := OpenExisting(ctx, path)
@@ -313,5 +313,35 @@ func TestSchema27StartsWithIndependentPolicies(t *testing.T) {
 	_, d, e := s.AuthorizeClientToken(ctx, hash, security.AccessRequest{Scope: security.Scope{Resource: "management:system", Action: "read"}, Method: "GET"}, now)
 	if e != nil || d.Allowed || d.Reason != "invalid_credential" {
 		t.Fatal(d, e)
+	}
+}
+
+func TestSchema28AuthorityPermission(t *testing.T) {
+	ctx := context.Background()
+	dir := historicalMigrationFixture(t, 27)
+	path := filepath.Join(dir, MigrationDatabase)
+	db, e := openMigration(path, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var n int
+	if e = db.QueryRow("SELECT count(*) FROM permissions WHERE permission=?", security.CAWrite).Scan(&n); e != nil || n != 0 {
+		t.Fatal("premature CA permission", n, e)
+	}
+	db.Close()
+	r, e := RunMigration(ctx, dir, "migrate", 27)
+	if e != nil || !r.PreservationChecked || r.Target != 28 {
+		t.Fatal(r, e)
+	}
+	s, e := OpenExisting(ctx, path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if !s.Allow(ctx, security.Principal{Kind: security.Human, ID: "fixture-user"}, security.CAWrite) {
+		t.Fatal("CA permission not migrated")
+	}
+	if e = s.db.QueryRow("SELECT count(*) FROM permissions WHERE permission=? AND role_id!='administrator'", security.CAWrite).Scan(&n); e != nil || n != 0 {
+		t.Fatal("CA permission over-granted", n, e)
 	}
 }

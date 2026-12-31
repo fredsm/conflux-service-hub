@@ -188,5 +188,17 @@ func migrateSteps(ctx context.Context, tx *sql.Tx, current, target int) error {
 			return fmt.Errorf("migration 27: %w", err)
 		}
 	}
+	if current < 28 && target >= 28 {
+		// Protected CA key records must never be managed by older binaries.
+		for _, stmt := range []string{
+			"INSERT INTO permissions(role_id,permission) VALUES('administrator','management.certificate-authorities.write') ON CONFLICT DO NOTHING",
+			"INSERT INTO schema_migrations(version,applied_at) VALUES (28,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+			"PRAGMA user_version=28",
+		} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("migration 28: %w", err)
+			}
+		}
+	}
 	return nil
 }

@@ -13,7 +13,7 @@ import (
 )
 
 // The certificate library is a typed view of Vault entries, not a second
-// source of key material. A future signing CA must have a separate key type.
+// source of key material. Private CAs use their own protected key type.
 type CertificateMaterial struct {
 	VaultRecord
 	Status       string                               `json:"status"`
@@ -37,15 +37,25 @@ type CertificateGenerate struct {
 func certificateKind(kind string) bool { return kind == "certificate" || kind == "tls-keypair" }
 
 func (v *Vault) ListCertificateMaterials(ctx context.Context, a SessionActor, after string, limit int, now time.Time) ([]VaultRecord, error) {
+	return v.listCertificateMaterials(ctx, a, after, limit, now, false)
+}
+
+func (v *Vault) listCertificateMaterials(ctx context.Context, a SessionActor, after string, limit int, now time.Time, authority bool) ([]VaultRecord, error) {
+	permission := security.VaultWrite
+	kinds := "('certificate','tls-keypair')"
+	if authority {
+		permission = security.CAWrite
+		kinds = "('ca-keypair')"
+	}
 	tx, e := v.s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, e
 	}
 	defer tx.Rollback()
-	if _, e = requireActor(ctx, tx, a, security.VaultWrite, false, now); e != nil {
+	if _, e = requireActor(ctx, tx, a, permission, false, now); e != nil {
 		return nil, e
 	}
-	rows, e := tx.QueryContext(ctx, vaultSelect+" WHERE kind IN ('certificate','tls-keypair') AND id>? ORDER BY id LIMIT ?", after, boundedLimit(limit))
+	rows, e := tx.QueryContext(ctx, vaultSelect+" WHERE kind IN "+kinds+" AND id>? ORDER BY id LIMIT ?", after, boundedLimit(limit))
 	if e != nil {
 		return nil, e
 	}
@@ -68,19 +78,27 @@ func (v *Vault) ListCertificateMaterials(ctx context.Context, a SessionActor, af
 }
 
 func (v *Vault) InspectCertificateMaterial(ctx context.Context, a SessionActor, id string, now time.Time) (CertificateMaterial, error) {
+	return v.inspectCertificateMaterial(ctx, a, id, now, false)
+}
+
+func (v *Vault) inspectCertificateMaterial(ctx context.Context, a SessionActor, id string, now time.Time, authority bool) (CertificateMaterial, error) {
+	permission := security.VaultWrite
+	if authority {
+		permission = security.CAWrite
+	}
 	tx, e := v.s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return CertificateMaterial{}, e
 	}
 	defer tx.Rollback()
-	if _, e = requireActor(ctx, tx, a, security.VaultWrite, false, now); e != nil {
+	if _, e = requireActor(ctx, tx, a, permission, false, now); e != nil {
 		return CertificateMaterial{}, e
 	}
 	r, e := getVault(ctx, tx, id)
 	if e != nil {
 		return CertificateMaterial{}, e
 	}
-	if !certificateKind(r.Type) {
+	if (authority && r.Type != "ca-keypair") || (!authority && !certificateKind(r.Type)) {
 		return CertificateMaterial{}, ErrNotFound
 	}
 	out := CertificateMaterial{VaultRecord: r, Status: "unavailable", Certificates: []tlsmaterial.ManagedCertificateInfo{}}
@@ -111,13 +129,13 @@ func (v *Vault) InspectCertificateMaterial(ctx context.Context, a SessionActor, 
 
 // Check permission and freshness before cryptographic work, and again at the
 // atomic Vault creation boundary. No API receives the generated private key.
-func (v *Vault) certificateCreatePreflight(ctx context.Context, a SessionActor, id, name string, now time.Time) error {
+func (v *Vault) certificateCreatePreflight(ctx context.Context, a SessionActor, id, name string, permission security.Permission, now time.Time) error {
 	tx, e := v.s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
-	if _, e = requireActor(ctx, tx, a, security.VaultWrite, true, now); e != nil {
+	if _, e = requireActor(ctx, tx, a, permission, true, now); e != nil {
 		return e
 	}
 	if !vault.ValidID(id) || len(name) == 0 || len(name) > 128 {
@@ -132,7 +150,7 @@ func (v *Vault) certificateCreatePreflight(ctx context.Context, a SessionActor, 
 }
 
 func (v *Vault) ImportCertificateMaterial(ctx context.Context, a SessionActor, in CertificateImport, now time.Time) (VaultRecord, error) {
-	if e := v.certificateCreatePreflight(ctx, a, in.ID, in.Name, now); e != nil {
+	if e := v.certificateCreatePreflight(ctx, a, in.ID, in.Name, security.VaultWrite, now); e != nil {
 		return VaultRecord{}, e
 	}
 	if len(in.CertificatePEM) == 0 || len(in.CertificatePEM)+len(in.PrivateKeyPEM) > tlsmaterial.MaxMaterial {
@@ -162,7 +180,7 @@ func (v *Vault) ImportCertificateMaterial(ctx context.Context, a SessionActor, i
 }
 
 func (v *Vault) GenerateCertificateMaterial(ctx context.Context, a SessionActor, in CertificateGenerate, now time.Time) (VaultRecord, error) {
-	if e := v.certificateCreatePreflight(ctx, a, in.ID, in.Name, now); e != nil {
+	if e := v.certificateCreatePreflight(ctx, a, in.ID, in.Name, security.VaultWrite, now); e != nil {
 		return VaultRecord{}, e
 	}
 	raw, e := tlsmaterial.GenerateSelfSigned(in.SelfSignedRequest, now)

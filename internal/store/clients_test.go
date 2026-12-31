@@ -102,7 +102,7 @@ func TestSchema5ClientMigrationPreservesHumanSession(t *testing.T){
 		"INSERT INTO client_identities VALUES ('legacy','Legacy',1)",
 		"INSERT INTO client_credentials VALUES ('placeholder','legacy',X'01',NULL,NULL)",
 		"INSERT INTO access_policies VALUES ('placeholder','{}',1)",
-		"DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version=27; DELETE FROM schema_migrations WHERE version>=6",
+		"DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version>=27; DELETE FROM schema_migrations WHERE version>=6",
 		"PRAGMA user_version=5",
 	}{if _,e=s.db.Exec(stmt);e!=nil{t.Fatal(e)}}
 	if e=s.Close();e!=nil{t.Fatal(e)}
