@@ -10,6 +10,7 @@ const (
 	FluxWrite Permission = "management.flux.write"
 	ClientWrite Permission = "management.clients.write"
 	PolicyWrite Permission = "management.policies.write"
+	CertificateIssue Permission = "management.certificates.issue"
 	CAWrite Permission = "management.certificate-authorities.write"
 	VaultWrite Permission = "management.vault.write"
 	SystemWrite Permission = "management.system.write"
@@ -54,7 +55,7 @@ func Roles() []Role {
 		return append(append([]Permission{}, read...), extra...)
 	}
 	return []Role{
-		{Administrator, "Administrator", combine(UserRead, UserWrite, RoleWrite, SessionRead, SessionRevoke, AuditRead, FluxWrite, ClientWrite, PolicyWrite, VaultWrite, CAWrite, SystemWrite, ConnectivityRead, ConnectivityWrite, SoftwareRegistryWrite, SoftwareTrustWrite, SoftwareAcquire, SoftwarePublish, SoftwareDeploy, SoftwareRollback, BlueprintWrite, GitRead, GitWrite, GitTrustWrite, TopologyWrite, RemoteAgentWrite)},
+		{Administrator, "Administrator", combine(UserRead, UserWrite, RoleWrite, SessionRead, SessionRevoke, AuditRead, FluxWrite, ClientWrite, PolicyWrite, VaultWrite, CAWrite, CertificateIssue, SystemWrite, ConnectivityRead, ConnectivityWrite, SoftwareRegistryWrite, SoftwareTrustWrite, SoftwareAcquire, SoftwarePublish, SoftwareDeploy, SoftwareRollback, BlueprintWrite, GitRead, GitWrite, GitTrustWrite, TopologyWrite, RemoteAgentWrite)},
 		{Operator, "Operator", combine(FluxWrite, ConnectivityRead)},
 		{Viewer, "Viewer", combine()},
 		{SecurityAdministrator, "Security Administrator", combine(UserRead, UserWrite, SessionRead, SessionRevoke, AuditRead, ClientWrite, PolicyWrite, VaultWrite, ConnectivityRead, SoftwareTrustWrite, GitRead, GitTrustWrite)},

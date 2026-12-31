@@ -89,7 +89,7 @@ func TestSchema5ClientMigrationPreservesHumanSession(t *testing.T){
   "DROP TABLE client_certificates",
 		"DROP TABLE connectivity_managed",
 		 "DROP TABLE vault_grants",
-		"DROP TABLE vault_entries",
+		"DROP TABLE IF EXISTS certificate_issuances; DROP TABLE vault_entries",
 		"DROP TABLE vault_state",
 		"DROP TABLE vault_keys",
 		"ALTER TABLE vault_records DROP COLUMN created_at",

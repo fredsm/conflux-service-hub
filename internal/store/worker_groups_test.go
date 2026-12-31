@@ -31,7 +31,7 @@ func TestSchema16PreservesExistingPlacementAndDraftToken(t *testing.T) {
 	}
 	// Reconstruct schema 15 exactly; migration must not reserialize any definition.
 	dropSchema17ForTest(t,s)
-	if _, e = s.db.Exec("DROP TABLE worker_group_revisions; DROP TABLE worker_groups; DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version>=27; DELETE FROM schema_migrations WHERE version=16; PRAGMA user_version=15"); e != nil {
+	if _, e = s.db.Exec("DROP TABLE worker_group_revisions; DROP TABLE worker_groups; DROP TABLE IF EXISTS certificate_issuances; DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version>=27; DELETE FROM schema_migrations WHERE version=16; PRAGMA user_version=15"); e != nil {
 		t.Fatal(e)
 	}
 	if e = s.Close(); e != nil {
@@ -135,7 +135,7 @@ func TestSchema16MigrationRollsBack(t *testing.T) {
 	defer s.Close()
 	// Force a conflict with the second DDL statement; the first must roll back.
 	dropSchema17ForTest(t,s)
-	if _, e = s.db.Exec("DROP TABLE worker_group_revisions; DROP TABLE worker_groups; CREATE TABLE worker_group_revisions (id TEXT); DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version>=27; DELETE FROM schema_migrations WHERE version=16; PRAGMA user_version=15"); e != nil {
+	if _, e = s.db.Exec("DROP TABLE worker_group_revisions; DROP TABLE worker_groups; CREATE TABLE worker_group_revisions (id TEXT); DROP TABLE IF EXISTS certificate_issuances; DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version>=27; DELETE FROM schema_migrations WHERE version=16; PRAGMA user_version=15"); e != nil {
 		t.Fatal(e)
 	}
 	if e = s.migrate(ctx); e == nil {

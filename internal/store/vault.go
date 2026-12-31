@@ -126,19 +126,26 @@ func(v *Vault) Create(ctx context.Context,a SessionActor,c VaultCreate,now time.
 // createVaultRecord uses the same authorization and atomic encryption boundary
 // for each typed manager; action is chosen by internal code, never by clients.
 func(v *Vault) createVaultRecord(ctx context.Context,a SessionActor,c VaultCreate,action string,now time.Time)(VaultRecord,error){
+ tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return VaultRecord{},e};defer tx.Rollback()
+ permission:=security.VaultWrite
+ if c.Type=="ca-keypair"{permission=security.CAWrite}
+ if _,e=requireActor(ctx,tx,a,permission,true,now);e!=nil{return VaultRecord{},e}
+ r,e:=v.insertVaultRecord(ctx,tx,a,c,action,now);if e!=nil{return r,e}
+ return r,tx.Commit()
+}
+// insertVaultRecord is transaction-local; callers must authorize the exact
+// operation before invoking it. Issuance uses this to commit key + ledger together.
+func(v *Vault) insertVaultRecord(ctx context.Context,tx *sql.Tx,a SessionActor,c VaultCreate,action string,now time.Time)(VaultRecord,error){
  r:=VaultRecord{ID:c.ID,Type:c.Type,Name:c.Name,Description:c.Description,Tags:c.Tags,Enabled:true,ExpiresAt:c.ExpiresAt,Version:1,Revision:1,CreatedAt:now.Unix(),UpdatedAt:now.Unix()}
  if r.Tags==nil{r.Tags=[]string{}}
  if !validMetadata(r,now)||vault.ValidateValue(c.Type,c.Value)!=nil||r.ExpiresAt!=nil&&*r.ExpiresAt<=now.Unix(){return r,ErrVaultInvalid}
- tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return r,e};defer tx.Rollback()
- permission:=security.VaultWrite
- if r.Type=="ca-keypair"{permission=security.CAWrite}
- if _,e=requireActor(ctx,tx,a,permission,true,now);e!=nil{return r,e}
- if _,e=getVault(ctx,tx,c.ID);e==nil{return r,ErrVaultConflict}else if !errors.Is(e,ErrNotFound){return r,e}
+ if _,e:=getVault(ctx,tx,c.ID);e==nil{return r,ErrVaultConflict}else if !errors.Is(e,ErrNotFound){return r,e}
  tags,_:=json.Marshal(r.Tags)
- if _,e=tx.ExecContext(ctx,"INSERT INTO vault_entries VALUES(?,?,?,?,?,?,?,?,?,?,?)",r.ID,r.Type,r.Name,r.Description,tags,r.Enabled,r.ExpiresAt,r.Version,r.Revision,r.CreatedAt,r.UpdatedAt);e!=nil{return r,e}
- if e=v.writeVersion(ctx,tx,r,c.Value,now);e!=nil{return r,e}
- if e=audit(ctx,tx,now,"human",a.UserID,action,r.ID,"success");e!=nil{return r,e};return r,tx.Commit()
+ if _,e:=tx.ExecContext(ctx,"INSERT INTO vault_entries VALUES(?,?,?,?,?,?,?,?,?,?,?)",r.ID,r.Type,r.Name,r.Description,tags,r.Enabled,r.ExpiresAt,r.Version,r.Revision,r.CreatedAt,r.UpdatedAt);e!=nil{return r,e}
+ if e:=v.writeVersion(ctx,tx,r,c.Value,now);e!=nil{return r,e}
+ if e:=audit(ctx,tx,now,"human",a.UserID,action,r.ID,"success");e!=nil{return r,e};return r,nil
 }
+
 func(v *Vault) Update(ctx context.Context,a SessionActor,id string,c VaultUpdate,now time.Time)(VaultRecord,error){
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return VaultRecord{},e};defer tx.Rollback()
  if _,e=requireActor(ctx,tx,a,security.VaultWrite,true,now);e!=nil{return VaultRecord{},e}
@@ -154,6 +161,7 @@ func(v *Vault) Rotate(ctx context.Context,a SessionActor,id string,expected int6
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return VaultRecord{},e};defer tx.Rollback()
  if _,e=requireActor(ctx,tx,a,security.VaultWrite,true,now);e!=nil{return VaultRecord{},e}
  r,e:=getVault(ctx,tx,id);if e!=nil{return r,e};if r.Type=="ca-keypair"{return VaultRecord{},ErrNotFound};if expected!=r.Revision{return r,ErrVaultConflict}
+ if issued,e:=hasIssuance(ctx,tx,id);e!=nil{return r,e}else if issued{return r,ErrVaultConflict}
  if vault.ValidateValue(r.Type,value)!=nil{return r,ErrVaultInvalid}
  r.Version++;r.Revision++;r.UpdatedAt=now.Unix()
  if e=v.writeVersion(ctx,tx,r,value,now);e!=nil{return r,e}
@@ -186,6 +194,7 @@ func(v *Vault) Delete(ctx context.Context,a SessionActor,id string,expected int6
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return e};defer tx.Rollback()
  if _,e=requireActor(ctx,tx,a,security.VaultWrite,true,now);e!=nil{return e}
  r,e:=getVault(ctx,tx,id);if e!=nil{return e};if r.Type=="ca-keypair"{return ErrNotFound};if expected!=r.Revision||r.Enabled{return ErrVaultConflict}
+ if issued,e:=hasIssuance(ctx,tx,id);e!=nil{return e}else if issued{return ErrVaultConflict}
  referenced,e:=connectivityVaultReferenced(ctx,tx,id);if e!=nil{return e};if referenced{return ErrVaultConflict}
  var n int
  if e=tx.QueryRowContext(ctx,"SELECT (SELECT count(*) FROM vault_grants WHERE record_id=?)+(SELECT count(*) FROM software_vault_grants WHERE record_id=?)+(SELECT count(*) FROM software_registry_revisions WHERE credential_id=?)+(SELECT count(*) FROM software_definition_revisions WHERE key_id=?)+(SELECT count(*) FROM git_repository_revisions WHERE credential_id=?)+(SELECT count(*) FROM git_credential_grants WHERE record_id=?)",id,id,id,id,id,id).Scan(&n);e!=nil{return e};if n!=0{return ErrVaultConflict}

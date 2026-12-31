@@ -151,10 +151,29 @@ func TestCertificateManagerBoundary(t *testing.T) {
 	call("GET", "/vault/root", "", admin, false, 404)
 	call("GET", "/certificates/root", "", admin, false, 404)
 	call("PUT", "/vault/root/grants/any-flux", "", admin, true, 404)
+	issue := `{"id":"issued","name":"Issued server","issuer_revision":1,"usage":"server","common_name":"issued.home","names":["issued.home"],"days":30}`
+	call("POST", "/certificate-authorities/root/issue", issue, "", false, 401)
+	call("POST", "/certificate-authorities/root/issue", issue, securityAdmin, true, 403)
+	call("POST", "/certificate-authorities/root/issue", issue, admin, false, 403)
+	call("POST", "/certificate-authorities/imported/issue", issue, admin, true, 404)
+	call("POST", "/certificate-authorities/root/issue", strings.Replace(issue, `"server"`, `"ca"`, 1), admin, true, 400)
+	call("POST", "/certificate-authorities/root/issue", strings.Replace(issue, `"issuer_revision":1`, `"issuer_revision":2`, 1), admin, true, 409)
+	call("POST", "/certificate-authorities/root/issue", strings.Replace(issue, `"days":30`, `"days":366`, 1), admin, true, 400)
+	out = call("POST", "/certificate-authorities/root/issue", issue, admin, true, 201)
+	detail = store.CertificateMaterial{}
+	if e = json.Unmarshal([]byte(out), &detail); e != nil || detail.Issuance == nil || detail.Issuance.IssuerID != "root" || len(detail.Certificates) != 2 || detail.Certificates[0].CA || detail.Certificates[0].SelfSigned {
+		t.Fatal(out, e)
+	}
+	call("POST", "/certificate-authorities/root/issue", issue, admin, true, 409)
+	out = call("GET", "/certificates/issued", "", admin, false, 200)
+	if !strings.Contains(out, `"issuer_id":"root"`) {
+		t.Fatal("missing issuance metadata")
+	}
 	call("POST", "/certificate-authorities/root/retire", `{"expected_revision":1}`, securityAdmin, true, 403)
 	call("POST", "/certificate-authorities/root/retire", `{"expected_revision":1}`, admin, false, 403)
 	call("POST", "/certificate-authorities/root/retire", `{"expected_revision":2}`, admin, true, 409)
 	call("POST", "/certificate-authorities/root/retire", `{"expected_revision":1}`, admin, true, 200)
+	call("POST", "/certificate-authorities/root/issue", strings.Replace(issue, `"issued"`, `"late-issued"`, 1), admin, true, 409)
 	call("PATCH", "/vault/root", `{"enabled":true,"expected_revision":2}`, admin, true, 404)
 	call("DELETE", "/vault/root?expected_revision=2", "", admin, true, 404)
 	call("GET", "/certificate-authorities/root", "", admin, false, 200)
@@ -169,10 +188,11 @@ func TestCertificateManagerBoundary(t *testing.T) {
 			seen[event.Action+"/"+event.TargetID] = true
 		}
 	}
-	if !seen["certificate.generate/edge"] || !seen["certificate.import/imported"] || !seen["certificate.import/pair"] || !seen["certificate.authority.create/root"] || !seen["certificate.authority.retire/root"] {
+	if !seen["certificate.generate/edge"] || !seen["certificate.import/imported"] || !seen["certificate.import/pair"] || !seen["certificate.authority.create/root"] || !seen["certificate.authority.retire/root"] || !seen["certificate.issue/issued"] {
 		t.Fatal("certificate audit events missing")
 	}
 	now = now.Add(store.ReauthLifetime + time.Second)
+	call("POST", "/certificate-authorities/root/issue", issue, admin, true, 403)
 	call("POST", "/certificate-authorities", strings.Replace(ca, `"root"`, `"stale-root"`, 1), admin, true, 403)
 	call("POST", "/certificates/self-signed", strings.Replace(valid, `"edge"`, `"stale"`, 1), admin, true, 403)
 }

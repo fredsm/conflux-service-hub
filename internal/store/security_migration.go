@@ -26,7 +26,7 @@ func migrateHumanSecurity(ctx context.Context, tx *sql.Tx) error {
 	for _, role := range security.Roles() {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO roles(id,name) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name", role.ID, role.Name); err != nil { return err }
 		for _, p := range role.Permissions {
-			if p == security.CAWrite { continue } // introduced exclusively at schema 28
+			if p == security.CAWrite || p == security.CertificateIssue { continue } // introduced at schemas 28/29
 			if _, err := tx.ExecContext(ctx, "INSERT INTO permissions(role_id,permission) VALUES (?,?)", role.ID, p); err != nil { return err }
 		}
 	}

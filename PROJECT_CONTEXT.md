@@ -1,12 +1,12 @@
 # Conflux | Project handover
 
-Development branch: dev. Stage A closed on 636916d (both CI workflows green). Stage B4 certificate-authority custody checkpoint follows. Check branch and HEAD before resuming.
+Development branch: dev. Stage A closed on 636916d (both CI workflows green). Stage B5 managed certificate issuance checkpoint follows. Check branch and HEAD before resuming.
 
 Conflux separates reusable capabilities in the Flux Library from independently configured, running Flux instances. The service hub manages placement, acquisition, deployment, routing and diagnostics.
 
 ## Last verified repository state
 
-Stage 14V–14X added HTTP/3 diagnostics and mixed-load and loss-recovery checks on schema 26. The client/policy redesign moved to schema 27. Stage B1–B3 retained schema 27; B4 increases to 28 for protected CA key custody and dedicated CA permissions, without changing existing TLS/trust/profile enforcement.
+Stage 14V–14X added HTTP/3 diagnostics and mixed-load and loss-recovery checks on schema 26. The client/policy redesign moved to schema 27. Stage B1–B3 retained schema 27; B4 increased to 28 for protected CA key custody and dedicated CA permissions; B5 increases to 29 for the immutable issuance ledger and distinct issuance permission. Existing TLS/trust/profile enforcement is unchanged.
 
 ### Client and policy redesign, 2026-12-31
 
@@ -26,8 +26,14 @@ Stage 14V–14X added HTTP/3 diagnostics and mixed-load and loss-recovery checks
 
 - Dedicated administrator-only Certificate authorities screen and human API for creating, inspecting and permanently retiring private roots. P-256 self-signed root, 1–3650 days, path length zero, cert/CRL signing only. Protected CA key type is encrypted in the existing Vault with type-bound authenticated encryption and excluded from generic management, Flux resolution, ordinary TLS identities and trust bundles. No signing, CSR, export, external revocation or automatic trust. CA private keys are software-held, not HSM-backed.
 - Schema 28 introduces the dedicated administrator CA-management permission and prevents older binaries from operating on the new record type. Independent migrator preserves existing data. All historical migration fixtures and native schema test expectations updated. No new dependencies.
-- Focused crypto, Vault, store and management tests, including malicious type/grant cases, encrypted persistence/reopen, admin-only access, CSRF, reauth, duplicate and stale revisions, retirement and explicit schema-27 migration passed. Full Go suite passed excluding the eight known AF_UNIX-restricted tests; go vet and affected TLS material, Vault, store and management race suites passed. Final store/management/dataplane/core regression passed after adding explicit CA fences to blueprint and listener metadata checks. All nine Node UI contracts, JS syntax, embedded asset and shell syntax checks passed. Browser smoke extended; local Chromium launcher exists but executable is missing. GitHub CI race/browser/native validation pending for B4. No release/deployment.
-- Next B5: separate issuance authorization, bounded server/client leaf issuance and serial tracking, validation and explicit issuer selection. Then B6 CSR, B7 lifecycle/revocation, B8 trust, B9 internal integration, B10 external API/export, B11 regression. Do not start guided Flux setup until Stage B is validated.
+- Focused crypto, Vault, store and management tests, including malicious type/grant cases, encrypted persistence/reopen, admin-only access, CSRF, reauth, duplicate and stale revisions, retirement and explicit schema-27 migration passed. Full Go suite passed excluding the eight known AF_UNIX-restricted tests; go vet and affected TLS material, Vault, store and management race suites passed. Final store/management/dataplane/core regression passed after adding explicit CA fences to blueprint and listener metadata checks. All nine Node UI contracts, JS syntax, embedded asset and shell syntax checks passed. Browser smoke extended; local Chromium launcher exists but executable is missing. Both GitHub CI workflows passed on 497d93a. No release/deployment.
+
+### Certificate Manager Stage B5, 2026-12-31
+
+- Explicit CA row selection, issuer revision fence, administrator-only distinct human issuance permission, fresh authentication, CSRF, and verified P-256 server/client leaf issuance. Validity 1–365 days within the root interval; precise usage, required canonical server SANs, no CA/subordinate/extension overrides. Chain verified against exactly the chosen CA. No automatic trust, client enrollment, service activation, export, or CSR.
+- Schema 29: independent migrator adds immutable issuance ledger with version pins, unique issuer-fingerprint/serial, leaf fingerprint, purpose and validity. Keypair, ledger and audit atomic; issuance serializes with retirement. CA retirement does not revoke existing leaves. Issued TLS keypairs appear in existing certificate library with metadata; generic rotation/deletion blocked pending managed lifecycle; ordinary local disable/metadata changes allowed. No new dependencies.
+- Focused crypto/Vault/store/management Go tests passed, including failed ledger-write rollback, separate permission boundary, server/client EKU and SAN, incorrect CA and expiry, serial uniqueness, encrypted persistence, retirement, and migration of a real schema-28 CA. Broader Go tests passed with eight known AF_UNIX-restricted tests excluded; local AF_UNIX bind explicitly denied. Nine UI contract scripts, JS, embedded assets and shell/Python syntax passed; updated browser smoke requires CI because local Chromium executable is missing. Go vet and affected TLS material, Vault, store and management race tests passed; a final focused rerun included ledger consistency and real CA migration. GitHub CI race/browser/native validation pending. No release or deployment.
+- Next B6: CSR proof of possession, strict extension filtering and external key retention; then B7 lifecycle/revocation, B8 trust, B9 internal integration, B10 external API/export, B11 regression. Do not start guided Flux setup until Stage B is validated.
 
 ### Local Windows build check, 2026-12-30
 
@@ -41,7 +47,7 @@ Next, use a Linux environment for runtime, unit, race and native deployment test
 
 ### Last conversation checkpoint
 
-The first Flux, test-direct, had been activated; no end-to-end access test yet. User approved Stage A and B; A and B1–B3 are closed with both CI workflows green; B4 is implemented. After B4 CI, proceed to B5. Publish a signed build only when approved. Stage C guided cross-resource creation, D/E Flux integration, F connection/testing/diagnostics, G full regression remain planned. Resume Step 3 on the target LXC with the new UI only after the redesign.
+The first Flux, test-direct, had been activated; no end-to-end access test yet. User approved Stage A and B; A and B1–B4 are closed with both CI workflows green; B5 is implemented. After B5 CI, proceed to B6. Publish a signed build only when approved. Stage C guided cross-resource creation, D/E Flux integration, F connection/testing/diagnostics, G full regression remain planned. Resume Step 3 on the target LXC with the new UI only after the redesign.
 
 ### Verification
 
@@ -57,6 +63,8 @@ Check both CI workflows for the selected commit, target LXC acceptance and signe
 - docs/development.md
 
 ## Recent changes
+
+- 497d93a B4: protected private CA custody and retirement
 
 - a2733f2 B1–B3: Vault-backed certificate manager and self-signed identities
 

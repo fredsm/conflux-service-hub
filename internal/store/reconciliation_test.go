@@ -15,7 +15,7 @@ import (
 func dropSchema23ForTest(t *testing.T, s *Store) {
 	t.Helper()
 	dropSchema24ForTest(t, s)
-	if _, e := s.db.Exec("DROP TABLE blueprint_reconciliation_receipts; DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version>=27; DELETE FROM schema_migrations WHERE version=23; PRAGMA user_version=22"); e != nil {
+	if _, e := s.db.Exec("DROP TABLE blueprint_reconciliation_receipts; DROP TABLE IF EXISTS certificate_issuances; DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version>=27; DELETE FROM schema_migrations WHERE version=23; PRAGMA user_version=22"); e != nil {
 		t.Fatal(e)
 	}
 }

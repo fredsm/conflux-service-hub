@@ -97,10 +97,50 @@ credential enrollment remain unchanged.
 | POST | /management/v1/certificate-authorities | Create local root CA |
 | POST | /management/v1/certificate-authorities/{id}/retire | Irreversible retirement |
 
-## Remaining approved checkpoints
+## B5 checkpoint: managed server/client issuance
 
-- B5: constrained server/client issuance, explicit serial tracking,
-  certificate purpose, lifetime bounds and CA verification.
+- A human administrator explicitly selects a non-retired managed CA and its
+  expected revision, then chooses a single-purpose server or client identity.
+  Dedicated `management.certificates.issue` permission is separate from
+  `management.certificate-authorities.write` and Vault management; initially
+  granted only to the administrator role, not delegated to security
+  administrators, Fluxes or client credentials. Issuance requires recent
+  authentication and CSRF and checks permission inside the write transaction.
+- Generate a new P-256 leaf private key and positive random 128-bit serial.
+  Server identities require 1–16 distinct canonical DNS/IP SANs; client
+  identities have no server SANs. Only digital signature key usage and the
+  one requested server/client EKU are allowed, no CA/subordinate or arbitrary
+  extensions. Requested validity is 1–365 days (default 90); the entire leaf
+  interval must fit the CA's validity. Only the one-minute backdate may be
+  clamped; an overlong request fails instead of silently shortening it.
+  Reject untrusted, wrong-type, unavailable, expired and retired issuers.
+  Verify the resulting leaf-first chain against exactly the selected root
+  and validate usage and every requested server name before committing.
+- Schema 29 adds the `certificate_issuances` table (immutable certificate
+  and issuer version pins, issuer and leaf fingerprints, serial, purpose,
+  and issuance/validity dates). The unique issuer-fingerprint/serial and
+  leaf fingerprint constraints prevent duplicate records. The leaf keypair,
+  ledger and audit commit in one transaction or none do. Issuing and
+  retiring serialize; no signing may occur after retirement commits.
+  Inspecting the certificate shows its issuance metadata and checks it
+  against the stored public chain without loading the CA key.
+- Issued identities use existing `tls-keypair` custody and appear in
+  Certificate manager. Ordinary Vault rotations/deletions of issued
+  identities are blocked until B7 implements managed lifecycle; metadata
+  edits and local disabling are still allowed and do not constitute
+  certificate revocation. CA retirement stops new issuance, not existing
+  peer trust. No automatic trust profile, client enrollment, service
+  activation, private key export, CSR or external signing endpoint.
+- Security → Certificate authorities → Issue certificate uses the explicitly
+  selected row; the result presents the public serial and fingerprint.
+  Security → Certificate manager → Inspect shows the issuer and purpose.
+
+| Method | Route | Meaning |
+|---|---|---|
+| POST | /management/v1/certificate-authorities/{id}/issue | Issue a managed single-purpose identity |
+| GET | /management/v1/certificates/{id} | Includes immutable issuance metadata when applicable |
+
+## Remaining approved checkpoints
 - B6: generate/import/sign CSRs with proof of possession, strict extension
   filtering, and no requirement to share external private keys.
 - B7: expiration, renewal, rotation and revocation state; clearly distinguish
@@ -113,5 +153,6 @@ credential enrollment remain unchanged.
   approval/issuance permissions are distinct from service access policies.
 - B11: security negative tests, UI workflow and full regression validation.
 
-Commit and verify CI at each checkpoint. Do not ship a signing API, broaden
-trust automatically, or expose a private key during the foundation phase.
+Commit and verify CI at each checkpoint. Keep signing human-only until the
+explicitly authorized external workflow, never broaden trust automatically,
+and never expose CA private keys through management APIs.

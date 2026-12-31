@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/fredsm/conflux-service-hub/internal/security"
+	"github.com/fredsm/conflux-service-hub/internal/tlsmaterial"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
 )
 
@@ -149,7 +150,7 @@ func TestMigrationRejectsInvalidAndRollsBack(t *testing.T) {
 		name, sql string
 		version   int
 	}{
-		{"future", "PRAGMA user_version=28", 26},
+		{"future", "PRAGMA user_version=30", 26},
 		{"ledger", "DELETE FROM schema_migrations WHERE version=3", 11},
 		{"collision", "CREATE TABLE remote_operations (x)", 11},
 		{"legacy-vault", "INSERT INTO vault_records VALUES('legacy',1,1,x'00',x'00')", 4},
@@ -178,7 +179,7 @@ func TestMigrationRejectsInvalidAndRollsBack(t *testing.T) {
 			}
 			expected := test.version
 			if test.name == "future" {
-				expected = 28
+				expected = 30
 			}
 			if v != expected {
 				t.Fatal(v, expected)
@@ -330,7 +331,7 @@ func TestSchema28AuthorityPermission(t *testing.T) {
 	}
 	db.Close()
 	r, e := RunMigration(ctx, dir, "migrate", 27)
-	if e != nil || !r.PreservationChecked || r.Target != 28 {
+	if e != nil || !r.PreservationChecked || r.Target != SchemaVersion {
 		t.Fatal(r, e)
 	}
 	s, e := OpenExisting(ctx, path)
@@ -343,5 +344,75 @@ func TestSchema28AuthorityPermission(t *testing.T) {
 	}
 	if e = s.db.QueryRow("SELECT count(*) FROM permissions WHERE permission=? AND role_id!='administrator'", security.CAWrite).Scan(&n); e != nil || n != 0 {
 		t.Fatal("CA permission over-granted", n, e)
+	}
+}
+
+func TestSchema29IssuancePermission(t *testing.T) {
+	ctx := context.Background()
+	dir := historicalMigrationFixture(t, 28)
+	path := filepath.Join(dir, MigrationDatabase)
+	db, e := openMigration(path, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var n int
+	if e = db.QueryRow("SELECT count(*) FROM permissions WHERE permission=?", security.CertificateIssue).Scan(&n); e != nil || n != 0 {
+		t.Fatal("premature issuance permission", n, e)
+	}
+	// Construct actual schema-28 CA material before using the independent
+	// migrator; existing key custody must survive without re-encryption.
+	legacy := &Store{db: db, stateDirectory: dir}
+	now := time.Unix(1800000000, 0)
+	keys := vault.NewKeyring(vault.DefaultKeyDir(path))
+	v, e := OpenVault(ctx, legacy, keys, now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, e := legacy.CredentialByName(ctx, "operator")
+	if e != nil {
+		t.Fatal(e)
+	}
+	a := SessionActor{UserID: c.UserID, TokenHash: []byte("migration-session")}
+	if _, e = legacy.CompleteLogin(ctx, c, "migration-session", a.TokenHash, now); e != nil {
+		t.Fatal(e)
+	}
+	root, e := v.CreateAuthority(ctx, a, AuthorityCreate{ID: "retained-root", Name: "Retained root", AuthorityRequest: tlsmaterial.AuthorityRequest{CommonName: "Retained root", Days: 30}}, now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	before, e := v.InspectAuthority(ctx, a, root.ID, now)
+	if e != nil || len(before.Certificates) != 1 {
+		t.Fatal(before, e)
+	}
+	db.Close()
+	r, e := RunMigration(ctx, dir, "migrate", 28)
+	if e != nil || !r.PreservationChecked || r.Target != 29 {
+		t.Fatal(r, e)
+	}
+	s, e := OpenExisting(ctx, path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if !s.Allow(ctx, security.Principal{Kind: security.Human, ID: "fixture-user"}, security.CertificateIssue) {
+		t.Fatal("issuance permission not migrated")
+	}
+	if e = s.db.QueryRow("SELECT count(*) FROM permissions WHERE permission=? AND role_id!='administrator'", security.CertificateIssue).Scan(&n); e != nil || n != 0 {
+		t.Fatal("issuance permission over-granted", n, e)
+	}
+	if e = s.db.QueryRow("SELECT count(*) FROM certificate_issuances").Scan(&n); e != nil || n != 0 {
+		t.Fatal("unexpected issuance records", n, e)
+	}
+	v, e = OpenVault(ctx, s, keys, now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	after, e := v.InspectAuthority(ctx, a, root.ID, now)
+	if e != nil || len(after.Certificates) != 1 || after.Certificates[0].SHA256 != before.Certificates[0].SHA256 {
+		t.Fatal("CA lost during migration", after, e)
+	}
+	issued, e := v.IssueCertificate(ctx, a, root.ID, CertificateIssue{ID: "migrated-issued", Name: "Migrated issued", IssuerRevision: 1, SelfSignedRequest: tlsmaterial.SelfSignedRequest{Usage: "client", CommonName: "device", Days: 2}}, now)
+	if e != nil || issued.Issuance == nil {
+		t.Fatal("migrated CA cannot issue", issued, e)
 	}
 }

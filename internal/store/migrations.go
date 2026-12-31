@@ -200,5 +200,10 @@ func migrateSteps(ctx context.Context, tx *sql.Tx, current, target int) error {
 			}
 		}
 	}
+	if current < 29 && target >= 29 {
+		if err := migrateCertificateIssuance(ctx, tx); err != nil {
+			return fmt.Errorf("migration 29: %w", err)
+		}
+	}
 	return nil
 }

@@ -267,6 +267,7 @@ function CertificateManager({api,refresh,open,run}){
   const info=await api("/certificates/"+encoded(r.id));
   open({title:"Certificate details · "+r.name,content:h(React.Fragment,null,
    recordDetail(["Material status",info.status],["Vault version",info.version],["Vault revision",info.revision]),
+   info.issuance&&recordDetail(["Issued by",info.issuance.issuer_id],["Issuer key version",info.issuance.issuer_version],["Issued at",date(info.issuance.issued_at)],["Issued purpose",info.issuance.purpose]),
    h("p",{className:"small muted"},"Current material does not establish issuer trust or activate a connection."),
    (info.certificates||[]).map((c,i)=>h("div",{key:c.sha256,className:"card"},h("h3",null,(info.type==="certificate"?"Authority ":"Chain certificate ")+(i+1)),
     recordDetail(["Subject",c.subject],["Issuer",c.issuer],["SHA-256 fingerprint",h(Text,{value:c.sha256})],["Serial",h(Text,{value:c.serial})],["Valid from",date(c.not_before)],["Expires",date(c.not_after)],["CA",c.ca?"Yes":"No"],["Self-signed",c.self_signed?"Yes":"No"],["Usage",c.usages?.join(", ")||"—"],["DNS names",c.dns_names?.join(", ")||"—"],["IP addresses",c.ip_addresses?.join(", ")||"—"],["Public key",c.public_key_algorithm],["Signature",c.signature_algorithm]))) )});
@@ -282,7 +283,7 @@ function CertificateManager({api,refresh,open,run}){
 // public trust bundles; no generic Vault controls or trust toggles are shown.
 function CertificateAuthorities({api,refresh,open,run}){
  const list=useList(api,"/certificate-authorities",refresh);
- const create=()=>open({title:"Create private CA",description:"Create a local root CA with an encrypted signing key that cannot be exported through the API. No trust profile or signing service is enabled.",fields:[
+ const create=()=>open({title:"Create private CA",description:"Create a local root CA with an encrypted signing key that cannot be exported through the API. No trust profile is configured.",fields:[
   field("id","Authority ID","text",{maxLength:63}),field("name","Name","text",{maxLength:128}),
   field("common_name","Common name","text",{maxLength:128}),field("days","Validity (days)","number",{value:1825,min:1,max:3650})],
   confirm:"Create CA",submit:v=>api("/certificate-authorities","POST",{id:v.id,name:v.name,common_name:v.common_name,days:number(v.days)})});
@@ -293,7 +294,16 @@ function CertificateAuthorities({api,refresh,open,run}){
    ...(detail.certificates||[]).map(c=>h("div",{key:c.sha256,className:"card"},
     recordDetail(["Subject",c.subject],["Issuer",c.issuer],["SHA-256 fingerprint",h(Text,{value:c.sha256})],["Serial",h(Text,{value:c.serial})],["Valid from",date(c.not_before)],["Expires",date(c.not_after)],["Public key",c.public_key_algorithm],["Signature",c.signature_algorithm]))))});
  },false);
+ const issue=r=>open({title:"Issue certificate · "+r.name,description:"Selected issuer: "+r.id+". Generate a new private key and a single-purpose server or client certificate. The key remains encrypted in Vault. Validity must fit the issuer expiration. No trust, client access, or service is enabled.",fields:[
+  field("id","Certificate ID","text",{maxLength:63}),field("name","Name","text",{maxLength:128}),
+  field("usage","Usage","select",{value:"server",options:options("server","client")}),field("common_name","Common name","text",{maxLength:128}),
+  field("names","Server DNS names or IP addresses (comma-separated)","text",{show:v=>v.usage==="server",maxLength:4096}),
+  field("days","Validity (days)","number",{value:90,min:1,max:365})],
+  confirm:"Issue",submit:v=>api("/certificate-authorities/"+encoded(r.id)+"/issue","POST",{id:v.id,name:v.name,issuer_revision:r.revision,usage:v.usage,common_name:v.common_name,names:v.usage==="server"?parseList(v.names):[],days:number(v.days)}),
+  onResult:detail=>open({title:"Certificate issued · "+detail.name,content:h(React.Fragment,null,
+   recordDetail(["Certificate ID",detail.id],["Issued by",detail.issuance.issuer_id],["Purpose",detail.issuance.purpose],["Serial",h(Text,{value:detail.issuance.serial})],["Expires",date(detail.issuance.not_after)],["SHA-256 fingerprint",h(Text,{value:detail.issuance.fingerprint})]),
+   h("p",{className:"small muted"},"The identity is available in Certificate manager. Issuance does not establish trust or grant access."))})});
  const retire=r=>open({title:"Retire private CA",description:"Retirement is permanent. The encrypted signing key is retained; retirement does not revoke certificates or change external trust.",fields:[],confirm:"Retire CA",submit:()=>api("/certificate-authorities/"+encoded(r.id)+"/retire","POST",{expected_revision:r.revision})});
- return h(React.Fragment,null,h(PageHeading,{title:"Certificate authorities",description:"Optional private roots. Certificate issuance is not yet available.",actions:[h(Button,{key:"create",primary:true,onClick:create},"Create private CA")]}),
-  h(Panel,{title:"Private authorities"},h(Listing,{list,columns:[["Name",r=>r.name],["ID",r=>r.id],["Key version",r=>r.version],["Custody",r=>h(State,{value:r.enabled?"Available":"Retired"})]],actions:r=>h(React.Fragment,null,h(Button,{onClick:()=>inspect(r)},"Inspect"),r.enabled&&h(Button,{onClick:()=>retire(r)},"Retire"))})));
+ return h(React.Fragment,null,h(PageHeading,{title:"Certificate authorities",description:"Optional private roots and managed certificate issuance.",actions:[h(Button,{key:"create",primary:true,onClick:create},"Create private CA")]}),
+  h(Panel,{title:"Private authorities"},h(Listing,{list,columns:[["Name",r=>r.name],["ID",r=>r.id],["Key version",r=>r.version],["Custody",r=>h(State,{value:r.enabled?"Available":"Retired"})]],actions:r=>h(React.Fragment,null,h(Button,{onClick:()=>inspect(r)},"Inspect"),r.enabled&&h(Button,{onClick:()=>issue(r)},"Issue certificate"),r.enabled&&h(Button,{onClick:()=>retire(r)},"Retire"))})));
 }

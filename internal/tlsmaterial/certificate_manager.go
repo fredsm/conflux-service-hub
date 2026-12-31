@@ -131,9 +131,8 @@ type SelfSignedRequest struct {
 	Days       int      `json:"days"`
 }
 
-// GenerateSelfSigned makes a non-CA, single-purpose TLS identity. Private
-// material is returned only to trusted in-process callers for Vault custody.
-func GenerateSelfSigned(in SelfSignedRequest, now time.Time) ([]byte, error) {
+// leafTemplate is the only input path for locally generated identities.
+func leafTemplate(in SelfSignedRequest, now time.Time) (*x509.Certificate, error) {
 	if now.IsZero() || in.Days < 1 || in.Days > 365 || strings.TrimSpace(in.CommonName) == "" || len(in.CommonName) > 128 || !utf8.ValidString(in.CommonName) {
 		return nil, ErrInvalid
 	}
@@ -183,11 +182,31 @@ func GenerateSelfSigned(in SelfSignedRequest, now time.Time) ([]byte, error) {
 		serial.SetInt64(1)
 	}
 	tpl.SerialNumber = serial
+	return tpl, nil
+}
+
+// GenerateSelfSigned makes a non-CA, single-purpose TLS identity. Private
+// material is returned only to trusted in-process callers for Vault custody.
+func GenerateSelfSigned(in SelfSignedRequest, now time.Time) ([]byte, error) {
+	tpl, err := leafTemplate(in, now)
+	if err != nil {
+		return nil, err
+	}
+	return generateLeaf(tpl, tpl, nil, now)
+}
+
+// generateLeaf creates a fresh key and encodes the leaf-first chain. In the
+// self-signed case parentKey is nil; otherwise only typed CA code calls this.
+func generateLeaf(tpl, parent *x509.Certificate, parentKey *ecdsa.PrivateKey, now time.Time) ([]byte, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	signer := parentKey
+	if signer == nil {
+		signer = key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, parent, &key.PublicKey, signer)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +217,11 @@ func GenerateSelfSigned(in SelfSignedRequest, now time.Time) ([]byte, error) {
 	defer clear(keyDER)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})
 	defer clear(keyPEM)
-	value, err := json.Marshal(KeypairValue{CertificatePEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), PrivateKeyPEM: string(keyPEM)})
+	chain := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if parentKey != nil {
+		chain = append(chain, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: parent.Raw})...)
+	}
+	value, err := json.Marshal(KeypairValue{CertificatePEM: string(chain), PrivateKeyPEM: string(keyPEM)})
 	if err != nil {
 		return nil, err
 	}

@@ -144,6 +144,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    }
    if(p==="/certificate-authorities"&&method==="GET")return respond({items:authorities,next_cursor:""});
    if(p==="/certificate-authorities"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.deepEqual(b,{id:"ui-root",name:"UI root",common_name:"Home Root",days:1825});const record={id:b.id,name:b.name,type:"ca-keypair",enabled:true,version:1,revision:1};authorities.push(record);return respond(record,201)}
+   if(p==="/certificate-authorities/ui-root/issue"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.deepEqual(b,{id:"ui-issued",name:"Issued server",issuer_revision:1,usage:"server",common_name:"issued.home",names:["issued.home"],days:90});const record={id:b.id,name:b.name,type:"tls-keypair",enabled:true,version:1,revision:1};managedCertificates.push(record);return respond({...record,status:"current",issuance:{issuer_id:"ui-root",issuer_version:1,purpose:"server",serial:"abc1",fingerprint:"f".repeat(64),not_after:Math.floor(Date.now()/1000)+86400}},201)}
    if(p==="/certificate-authorities/ui-root/retire"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(route.request().postDataJSON(),{expected_revision:1});authorities[0]={...authorities[0],enabled:false,revision:2};return respond(authorities[0])}
    if(p==="/certificate-authorities/ui-root")return respond({...authorities[0],status:"current",certificates:[{sha256:"e".repeat(64),subject:"CN=Home Root",issuer:"CN=Home Root",serial:"02",not_before:Math.floor(Date.now()/1000)-10,not_after:Math.floor(Date.now()/1000)+86400,ca:true,self_signed:true,public_key_algorithm:"ECDSA",signature_algorithm:"ECDSA-SHA256"}]});
    if(p==="/certificates")return respond({items:managedCertificates,next_cursor:""});
@@ -503,9 +504,20 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("dialog",{name:"Authority details · UI root",exact:true}).waitFor();
   await page.getByText("ECDSA-SHA256",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("button",{name:"Issue certificate",exact:true}).click();
+  await page.getByLabel("Certificate ID",{exact:true}).fill("ui-issued");
+  await page.getByLabel("Name",{exact:true}).fill("Issued server");
+  await page.getByLabel("Common name",{exact:true}).fill("issued.home");
+  await page.getByLabel("Server DNS names or IP addresses (comma-separated)",{exact:true}).fill("issued.home");
+  await page.getByRole("button",{name:"Issue",exact:true}).click();
+  await page.getByRole("dialog",{name:"Certificate issued · Issued server",exact:true}).waitFor();
+  await page.getByText("abc1",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
   await page.getByRole("button",{name:"Retire",exact:true}).click();
   await page.getByRole("button",{name:"Retire CA",exact:true}).click();
   await page.getByRole("cell",{name:"Retired",exact:true}).waitFor();
+  await page.locator("nav").getByRole("button",{name:"Certificate manager",exact:true}).click();
+  await page.getByRole("cell",{name:"Issued server",exact:true}).waitFor();
   await page.getByRole("button",{name:"Vault",exact:true}).click();
   await page.getByRole("button",{name:"New secret",exact:true}).click();
   await page.getByLabel("Record ID",{exact:true}).fill("ui-key");

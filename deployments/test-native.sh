@@ -521,7 +521,7 @@ updater_bundle(){
 import hashlib,json,pathlib,sys
 d,v,a=sys.argv[1:];p=pathlib.Path(d)/f"conflux-updater-{v}-linux-{a}"
 # The independent updater catalog must remain usable even if Core's protocol increases.
-m=dict(format=1,version=v,channel="stable",database_schema=28,update_protocol=2,
+m=dict(format=1,version=v,channel="stable",database_schema=29,update_protocol=2,
        updater=dict(version=v,replacement_protocol=1,assets=[dict(name=p.name,os="linux",arch=a,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())]))
 (pathlib.Path(d)/"manifest.json").write_text(json.dumps(m))
 PY
@@ -643,7 +643,7 @@ PY
   cat > "$dir/payload/conflux-migrator" <<'SH'
 #!/bin/sh
 if [ "$1" = "-action" ] && [ "$2" = "capabilities" ]; then
-  printf '%s\n' '{"migration_protocol":1,"target_schema":28}'
+  printf '%s\n' '{"migration_protocol":1,"target_schema":29}'
   exit 0
 fi
 exit 1

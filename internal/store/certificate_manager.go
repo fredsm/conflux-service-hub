@@ -18,6 +18,7 @@ type CertificateMaterial struct {
 	VaultRecord
 	Status       string                               `json:"status"`
 	Certificates []tlsmaterial.ManagedCertificateInfo `json:"certificates"`
+	Issuance     *Issuance                            `json:"issuance,omitempty"`
 }
 
 type CertificateImport struct {
@@ -102,6 +103,12 @@ func (v *Vault) inspectCertificateMaterial(ctx context.Context, a SessionActor, 
 		return CertificateMaterial{}, ErrNotFound
 	}
 	out := CertificateMaterial{VaultRecord: r, Status: "unavailable", Certificates: []tlsmaterial.ManagedCertificateInfo{}}
+	if !authority {
+		out.Issuance, e = getIssuance(ctx, tx, r.ID, r.Version)
+		if e != nil {
+			return CertificateMaterial{}, e
+		}
+	}
 	if !r.Enabled {
 		out.Status = "disabled"
 		return out, nil
@@ -120,6 +127,10 @@ func (v *Vault) inspectCertificateMaterial(ctx context.Context, a SessionActor, 
 	defer clear(raw)
 	info, status, e := tlsmaterial.InspectManaged(r.Type, raw, now)
 	if e != nil {
+		out.Status = "invalid_material"
+		return out, nil
+	}
+	if out.Issuance != nil && !out.Issuance.matches(info) {
 		out.Status = "invalid_material"
 		return out, nil
 	}

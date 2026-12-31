@@ -7,6 +7,7 @@ import (
 )
 
 func (h *HumanAuth) registerAuthorities(m *http.ServeMux, protect func(security.Permission, http.HandlerFunc) http.HandlerFunc) {
+	m.HandleFunc("POST /management/v1/certificate-authorities/{id}/issue", protect(security.CertificateIssue, h.authorityIssue))
 	for pattern, fn := range map[string]http.HandlerFunc{
 		"GET /management/v1/certificate-authorities":              h.authorities,
 		"GET /management/v1/certificate-authorities/{id}":         h.authority,
@@ -61,4 +62,21 @@ func (h *HumanAuth) authorityRetire(w http.ResponseWriter, r *http.Request) {
 	}
 	out, e := h.vault.RetireAuthority(r.Context(), actor(r), r.PathValue("id"), in.ExpectedRevision, h.now())
 	h.vaultResult(w, r, out, e, "certificate.authority.retire")
+}
+
+func (h *HumanAuth) authorityIssue(w http.ResponseWriter, r *http.Request) {
+	if !csrf(w, r) {
+		return
+	}
+	var in store.CertificateIssue
+	if s, code := DecodeJSON(w, r, &in); s != 0 {
+		writeError(w, r, s, code)
+		return
+	}
+	out, e := h.vault.IssueCertificate(r.Context(), actor(r), r.PathValue("id"), in, h.now())
+	if e == nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusCreated)
+	}
+	h.vaultResult(w, r, out, e, "certificate.issue")
 }
