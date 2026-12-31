@@ -135,11 +135,12 @@ jobs:
           printf '%s' "$vault_result" | python3 -c 'import sys,json; d=json.load(sys.stdin); assert d["version"]==1 and "value" not in d and "ciphertext" not in d'
           curl --fail --silent --cacert "$cert" -b "$jar" "$base/management/v1/vault/smoke-key/versions" | grep '"key_version":1'
           test "$(curl --silent --cacert "$cert" -b "$jar" -H 'Content-Type: application/json' -X PATCH -d '{"enabled":false,"expected_revision":1}' -o /dev/null -w '%{http_code}' "$base/management/v1/vault/smoke-key")" = 403
-          issued=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"label":"smoke","scopes":[{"resource":"management:system","action":"read"}]}' "$base/management/v1/clients/watch/credentials")
+          issued=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"label":"smoke"}' "$base/management/v1/clients/watch/credentials")
           machine=$(printf '%s' "$issued" | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
           credential=$(printf '%s' "$issued" | python3 -c 'import json,sys; print(json.load(sys.stdin)["credential"]["id"])')
           test "$(curl --silent --cacert "$cert" -H "Authorization: Bearer $machine" -o /dev/null -w '%{http_code}' "$base/management/v1/system")" = 403
-          curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"client_id":"watch","enabled":true,"expected_revision":0,"name":"system","rules":[{"effect":"allow","resource":"management:system","action":"read","methods":["GET"]}]}' "$base/management/v1/policies/watch-system" >/dev/null
+          curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"enabled":true,"expected_revision":0,"name":"system","rules":[{"effect":"allow","resource":"management:system","action":"read","methods":["GET"]}]}' "$base/management/v1/policies/watch-system" >/dev/null
+          curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -X PUT "$base/management/v1/clients/watch/policies/watch-system" >/dev/null
           curl --fail --silent --cacert "$cert" -H "Authorization: Bearer $machine" "$base/management/v1/system" | grep '"database":"ready"'
           test "$(curl --silent --cacert "$cert" -H "Authorization: Bearer $machine" -o /dev/null -w '%{http_code}' "$base/management/v1/users")" = 401
           curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -X DELETE "$base/management/v1/clients/watch/credentials/$credential"

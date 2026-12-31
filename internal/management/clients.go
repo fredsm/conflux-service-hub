@@ -67,10 +67,10 @@ func credentialTTL(seconds *int64)(time.Duration,bool){
 }
 func(h *HumanAuth) credentialIssue(w http.ResponseWriter,r *http.Request){
 	if !csrf(w,r){return};a:=actor(r)
-	var body struct{Label string `json:"label"`;Scopes []security.Scope `json:"scopes"`;ExpiresIn *int64 `json:"expires_in_seconds"`}
+	var body struct{Label string `json:"label"`;ExpiresIn *int64 `json:"expires_in_seconds"`}
 	if status,code:=DecodeJSON(w,r,&body);status!=0{writeError(w,r,status,code);return}
 	ttl,ok:=credentialTTL(body.ExpiresIn);if !ok{writeError(w,r,400,"invalid_expiration");return}
-	out,err:=h.db.IssueClientCredential(r.Context(),a,r.PathValue("id"),body.Label,body.Scopes,ttl,h.now());if err!=nil{h.storeError(w,r,err,"client.credential.issue",a.UserID);return}
+	out,err:=h.db.IssueClientCredential(r.Context(),a,r.PathValue("id"),body.Label,ttl,h.now());if err!=nil{h.storeError(w,r,err,"client.credential.issue",a.UserID);return}
 	w.Header().Set("Content-Type","application/json");w.WriteHeader(201);writeJSON(w,out)
 }
 func(h *HumanAuth) credentialRotate(w http.ResponseWriter,r *http.Request){
@@ -119,6 +119,8 @@ func(h *HumanAuth) registerClients(mux *http.ServeMux,protect protectFunc){
 	mux.HandleFunc("POST "+root+"/clients",protect(security.ClientWrite,h.clientCreate))
 	mux.HandleFunc("GET "+root+"/clients/{id}",protect(security.ClientWrite,h.clientGet))
 	mux.HandleFunc("PATCH "+root+"/clients/{id}",protect(security.ClientWrite,h.clientUpdate))
+	mux.HandleFunc("PUT "+root+"/clients/{id}/policies/{policy}",protect(security.ClientWrite,h.clientPolicyAssign))
+	mux.HandleFunc("DELETE "+root+"/clients/{id}/policies/{policy}",protect(security.ClientWrite,h.clientPolicyAssign))
 	mux.HandleFunc("GET "+root+"/clients/{id}/credentials",protect(security.ClientWrite,h.credentialList))
 	mux.HandleFunc("POST "+root+"/clients/{id}/credentials",protect(security.ClientWrite,h.credentialIssue))
 	mux.HandleFunc("POST "+root+"/clients/{id}/credentials/{credential}/rotate",protect(security.ClientWrite,h.credentialRotate))
@@ -134,4 +136,11 @@ func(h *HumanAuth) registerClients(mux *http.ServeMux,protect protectFunc){
 	mux.HandleFunc("PUT "+root+"/policies/{id}",protect(security.PolicyWrite,h.policyPut))
 	mux.HandleFunc("DELETE "+root+"/policies/{id}",protect(security.PolicyWrite,h.policyDelete))
 	mux.HandleFunc("POST "+root+"/policies/simulate",protect(security.PolicyWrite,h.policySimulate))
+}
+
+func(h *HumanAuth) clientPolicyAssign(w http.ResponseWriter,r *http.Request){
+ if !csrf(w,r){return}
+ a:=actor(r)
+ if err:=h.db.SetClientPolicy(r.Context(),a,r.PathValue("id"),r.PathValue("policy"),r.Method==http.MethodPut,h.now());err!=nil{h.storeError(w,r,err,"client.policy.assign",a.UserID);return}
+ w.WriteHeader(http.StatusNoContent)
 }

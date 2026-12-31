@@ -44,7 +44,7 @@ func TestMTLSCertificateAdmissionAndLiveRevocation(t *testing.T){
 	client,e:=s.CreateClient(ctx,a,"watch","Watch","",now);if e!=nil{t.Fatal(e)}
 	on:=true;if _,e=s.UpdateClient(ctx,a,client.ID,ClientUpdate{Enabled:&on},now);e!=nil{t.Fatal(e)}
 	scope:=security.Scope{Resource:"flux:maps",Action:"read"}
-	enroll:=ClientCertificateEnrollment{Label:"watch",TrustProfileID:"trust",CertificatePEM:cc,Scopes:[]security.Scope{scope}}
+	enroll:=ClientCertificateEnrollment{Label:"watch",TrustProfileID:"trust",CertificatePEM:cc}
 	request:=security.AccessRequest{Scope:scope,Method:"GET"}
 	srv:=httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){
 		if r.TLS==nil{w.WriteHeader(401);return}
@@ -59,15 +59,16 @@ func TestMTLSCertificateAdmissionAndLiveRevocation(t *testing.T){
 	up,e:=v.BuildUpstreamClient(ctx,"up",nil,now);if e!=nil{t.Fatal(e)};defer up.CloseIdleConnections()
 	check:=func(want int){t.Helper();r,e:=up.Get(srv.URL);if e!=nil{t.Fatal(e)};r.Body.Close();if r.StatusCode!=want{t.Fatalf("status %d want %d",r.StatusCode,want)}}
 	check(403) // CA trust is not client authorization.
-	bad:=enroll;bad.Scopes=[]security.Scope{{Resource:"management:system",Action:"read"}}
-	if _,e=v.EnrollClientCertificate(ctx,a,client.ID,bad,time.Hour,now);!errors.Is(e,ErrClientInvalid){t.Fatalf("management scope: %v",e)}
+	bad:=enroll;bad.TrustProfileID="missing"
+	if _,e=v.EnrollClientCertificate(ctx,a,client.ID,bad,time.Hour,now);!errors.Is(e,ErrClientInvalid){t.Fatalf("invalid trust: %v",e)}
 	bound,e:=v.EnrollClientCertificate(ctx,a,client.ID,enroll,time.Hour,now);if e!=nil{t.Fatal(e)}
 	check(403) // enrollment without an allow policy is insufficient.
-	if _,e=s.PutPolicy(ctx,a,"allow",PolicyChange{ClientID:client.ID,Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Allow maps",Rules:[]security.Rule{{Effect:"allow",Scope:scope,Methods:[]string{"GET"}}}}},now);e!=nil{t.Fatal(e)}
+	if _,e=putFixturePolicy(s,ctx,a,"allow",fixturePolicyChange{ClientID:client.ID,Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Allow maps",Rules:[]security.Rule{{Effect:"allow",Scope:scope,Methods:[]string{"GET"}}}}},now);e!=nil{t.Fatal(e)}
 	check(200)
 	_,decision,e:=v.AuthorizeMTLS(ctx,"edge",tls.ConnectionState{},request,now);if e!=nil||decision.Allowed{t.Fatal("accepted fabricated empty TLS state")}
-	if _,e=s.PutPolicy(ctx,a,"deny",PolicyChange{ClientID:client.ID,Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Deny maps",Rules:[]security.Rule{{Effect:"deny",Scope:scope}}}},now);e!=nil{t.Fatal(e)}
+	if _,e=putFixturePolicy(s,ctx,a,"deny",fixturePolicyChange{ClientID:client.ID,Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Deny maps",Rules:[]security.Rule{{Effect:"deny",Scope:scope}}}},now);e!=nil{t.Fatal(e)}
 	check(403)
+	if e=s.SetClientPolicy(ctx,a,client.ID,"deny",false,now);e!=nil{t.Fatal(e)}
 	if e=s.DeletePolicy(ctx,a,"deny",1,now);e!=nil{t.Fatal(e)}
 	check(200)
 	rows,e:=s.ListClientCertificates(ctx,client.ID,"",100);if e!=nil||len(rows)!=1||rows[0].LastUsedAt==nil{t.Fatalf("metadata: %+v %v",rows,e)}
@@ -85,7 +86,7 @@ func TestSchema9CertificateMigration(t *testing.T){
 	if _,e=s.CompleteLogin(ctx,c,"session",a.TokenHash,now);e!=nil{t.Fatal(e)}
 	if _,e=s.CreateClient(ctx,a,"watch","Watch","",now);e!=nil{t.Fatal(e)}
 	dropSchema17ForTest(t,s)
-	if _,e=s.db.Exec("DROP TABLE worker_group_revisions; DROP TABLE worker_groups; DROP TABLE webdav_locks; DROP TABLE webdav_properties; DROP TABLE client_ssh_keys; DROP TABLE file_mutation_journal; DROP TABLE file_transfer_reservations; DROP TABLE file_client_quota_usage; DROP TABLE file_quota_usage; DROP TABLE file_upload_sessions; DROP TABLE payload_crypto_grants; DROP TABLE payload_crypto_usage; DROP TABLE pipeline_drafts; DROP TABLE pipeline_revisions; DROP TABLE pipeline_heads; DROP TABLE client_certificates; DELETE FROM schema_migrations WHERE version>=10; PRAGMA user_version=9");e!=nil{t.Fatal(e)}
+	if _,e=s.db.Exec("DROP TABLE worker_group_revisions; DROP TABLE worker_groups; DROP TABLE webdav_locks; DROP TABLE webdav_properties; DROP TABLE client_ssh_keys; DROP TABLE file_mutation_journal; DROP TABLE file_transfer_reservations; DROP TABLE file_client_quota_usage; DROP TABLE file_quota_usage; DROP TABLE file_upload_sessions; DROP TABLE payload_crypto_grants; DROP TABLE payload_crypto_usage; DROP TABLE pipeline_drafts; DROP TABLE pipeline_revisions; DROP TABLE pipeline_heads; DROP TABLE client_certificates; DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version=27; DELETE FROM schema_migrations WHERE version>=10; PRAGMA user_version=9");e!=nil{t.Fatal(e)}
 	if e=s.Close();e!=nil{t.Fatal(e)}
 	s,e=Open(ctx,path);if e!=nil{t.Fatal(e)};defer s.Close()
 	if e=s.Health(ctx);e!=nil{t.Fatal(e)}
@@ -103,7 +104,7 @@ func TestSchema10ListenerMigrationRemainsDisabled(t *testing.T){
 	legacy:=connectivity.Definition{ID:"legacy-http",Name:"Legacy",Kind:connectivity.ListenerKind,Configuration:connectivity.Configuration{Listener:&connectivity.Listener{Address:"127.0.0.1:9443",Protocol:"http"}}}
 	if _,e=s.PutConnectivity(ctx,a,legacy,0,now);e!=nil{t.Fatal(e)}
 	dropSchema17ForTest(t,s)
-	if _,e=s.db.Exec("DROP TABLE worker_group_revisions; DROP TABLE worker_groups; DROP TABLE webdav_locks; DROP TABLE webdav_properties; DROP TABLE client_ssh_keys; DROP TABLE file_mutation_journal; DROP TABLE file_transfer_reservations; DROP TABLE file_client_quota_usage; DROP TABLE file_quota_usage; DROP TABLE file_upload_sessions; DROP TABLE payload_crypto_grants; DROP TABLE payload_crypto_usage; DROP TABLE pipeline_drafts; DROP TABLE pipeline_revisions; DROP TABLE pipeline_heads; DELETE FROM schema_migrations WHERE version>=11; PRAGMA user_version=10");e!=nil{t.Fatal(e)}
+	if _,e=s.db.Exec("DROP TABLE worker_group_revisions; DROP TABLE worker_groups; DROP TABLE webdav_locks; DROP TABLE webdav_properties; DROP TABLE client_ssh_keys; DROP TABLE file_mutation_journal; DROP TABLE file_transfer_reservations; DROP TABLE file_client_quota_usage; DROP TABLE file_quota_usage; DROP TABLE file_upload_sessions; DROP TABLE payload_crypto_grants; DROP TABLE payload_crypto_usage; DROP TABLE pipeline_drafts; DROP TABLE pipeline_revisions; DROP TABLE pipeline_heads; DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version=27; DELETE FROM schema_migrations WHERE version>=11; PRAGMA user_version=10");e!=nil{t.Fatal(e)}
 	if e=s.Close();e!=nil{t.Fatal(e)}
 	s,e=Open(ctx,path);if e!=nil{t.Fatal(e)};defer s.Close()
 	if e=s.Health(ctx);e!=nil{t.Fatal(e)}

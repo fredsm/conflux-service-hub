@@ -85,6 +85,7 @@ func MatchesCDNObject(ctx context.Context, prefix, name string) bool {
 // against live route, listener, TLS and credential policy.
 type FileHTTPAdmission struct {
 	CredentialKind, CredentialID string
+	Method string
 	Recheck                      func(context.Context) error
 	RecheckPath                  func(context.Context, string) error
 }

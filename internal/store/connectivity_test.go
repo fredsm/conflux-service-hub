@@ -41,7 +41,7 @@ func TestConnectivitySchema7Migration(t *testing.T) {
   "DROP TABLE client_certificates",
 		"DROP TABLE connectivity_managed",
 		"DELETE FROM permissions WHERE permission LIKE 'management.connectivity.%'",
-		"DELETE FROM schema_migrations WHERE version>=8",
+		"DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version=27; DELETE FROM schema_migrations WHERE version>=8",
 		"PRAGMA user_version=7",
 	}{if _,err=s.db.Exec(stmt);err!=nil{t.Fatal(err)}}
 	if err=s.Close();err!=nil{t.Fatal(err)}

@@ -96,10 +96,10 @@ func testTCPProxy(t *testing.T, mutual, independent bool) {
 			t.Fatal(e)
 		}
 		scope := security.Scope{Resource: "flux:tcp-example", Action: "connect"}
-		if _, e = app.Vault.EnrollClientCertificate(ctx, actor, id.ID, store.ClientCertificateEnrollment{Label: "client", TrustProfileID: "trust", CertificatePEM: cc, Scopes: []security.Scope{scope}}, time.Hour, now); e != nil {
+		if _, e = app.Vault.EnrollClientCertificate(ctx, actor, id.ID, store.ClientCertificateEnrollment{Label: "client", TrustProfileID: "trust", CertificatePEM: cc}, time.Hour, now); e != nil {
 			t.Fatal(e)
 		}
-		if _, e = app.Store.PutPolicy(ctx, actor, "allow", store.PolicyChange{ClientID: id.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "TCP", Rules: []security.Rule{{Effect: "allow", Scope: scope, Methods: []string{security.TCPConnectMethod}}}}}, now); e != nil {
+		if _, e = putFixturePolicy(app.Store,ctx, actor, "allow", fixturePolicyChange{ClientID: id.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "TCP", Rules: []security.Rule{{Effect: "allow", Scope: scope, Methods: []string{security.TCPConnectMethod}}}}}, now); e != nil {
 			t.Fatal(e)
 		}
 		pair, e := tls.X509KeyPair([]byte(cc), []byte(ck))

@@ -40,13 +40,16 @@ func TestClientManagementAuthorizationBoundary(t *testing.T){
 	if w:=call("POST","/clients",create,"",true,false,true);w.Code!=403{t.Fatal("CSRF bypass")}
 	w:=call("POST","/clients",create,"",true,true,true);if w.Code!=201{t.Fatalf("create: %d %s",w.Code,w.Body.String())}
 	w=call("PATCH","/clients/watch",`{"enabled":true}`,"",true,true,true);if w.Code!=200{t.Fatalf("enable: %d %s",w.Code,w.Body.String())}
-	w=call("POST","/clients/watch/credentials",`{"label":"watch","scopes":[{"resource":"management:system","action":"read"}]}`,"",true,true,true)
+	if w=call("POST","/clients/watch/credentials",`{"label":"old","scopes":[]}`,"",true,true,true);w.Code!=400{t.Fatal("obsolete credential scopes accepted")}
+	w=call("POST","/clients/watch/credentials",`{"label":"watch"}`,"",true,true,true)
 	if w.Code!=201{t.Fatalf("issue: %d %s",w.Code,w.Body.String())}
 	var issued store.IssuedCredential
 	if e=json.Unmarshal(w.Body.Bytes(),&issued);e!=nil||issued.Token==""{t.Fatal("missing credential")}
 	if w=call("GET","/system","",issued.Token,false,false,true);w.Code!=403{t.Fatal("default deny missing")}
-	w=call("PUT","/policies/watch-system",`{"client_id":"watch","enabled":true,"expected_revision":0,"name":"system","rules":[{"effect":"allow","resource":"management:system","action":"read","methods":["GET"]}]}`,"",true,true,true)
+	w=call("PUT","/policies/watch-system",`{"enabled":true,"expected_revision":0,"name":"system","rules":[{"effect":"allow","resource":"management:system","action":"read","methods":["GET"]}]}`,"",true,true,true)
 	if w.Code!=201{t.Fatalf("policy: %d %s",w.Code,w.Body.String())}
+	if w=call("GET","/system","",issued.Token,false,false,true);w.Code!=403{t.Fatal("unassigned policy granted access")}
+	w=call("PUT","/clients/watch/policies/watch-system","","",true,true,true);if w.Code!=204{t.Fatalf("assign: %d %s",w.Code,w.Body.String())}
 	for _,tc:=range []struct{path string;human,tls bool;status int}{
 		{"/system",false,true,200},{"/system",true,true,401},{"/system",false,false,401},
 		{"/library",false,true,403},{"/users",false,true,401},{"/clients",false,true,401},{"/audit",false,true,401},{"/auth/me",false,true,401},

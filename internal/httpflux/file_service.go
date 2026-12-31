@@ -65,7 +65,7 @@ func(f *FileService) admission(ctx context.Context,action string)(transfer.Admis
 	pins:=f.p.Configuration
 	return transfer.Admission{Actor:store.FileTransferActor{
 		FluxID:lease.FluxID,FluxRevision:lease.Revision,ShareID:pins.ShareID,ShareRevision:pins.ShareRevision,
-		StorageID:pins.StorageID,StorageRevision:pins.StorageRevision,ClientID:p.ID,CredentialKind:auth.CredentialKind,CredentialID:auth.CredentialID,Protocol:"https",
+		StorageID:pins.StorageID,StorageRevision:pins.StorageRevision,ClientID:p.ID,CredentialKind:auth.CredentialKind,CredentialID:auth.CredentialID,Method:auth.Method,Protocol:"https",
 	},Authorize:func(call context.Context,op storage.FileOperation)error{
 		actual,ok:=runtime.CoreHTTPLease(call)
 		if !ok||actual!=lease||!op.Valid(true)||connectivity.FileMutation(op.Operation)!=(action=="write"){return storage.ErrDenied}

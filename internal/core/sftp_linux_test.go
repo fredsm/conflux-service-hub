@@ -51,10 +51,10 @@ func TestLiveSFTPFileService(t *testing.T){
 	_,clientPrivate,e:=ed25519.GenerateKey(rand.Reader);if e!=nil{t.Fatal(e)}
 	signer,e:=ssh.NewSignerFromKey(clientPrivate);if e!=nil{t.Fatal(e)}
 	scopes:=[]security.Scope{{Resource:"flux:sftp-files",Action:"read"},{Resource:"flux:sftp-files",Action:"write"}}
-	enrolled,e:=app.Store.EnrollSSHKey(ctx,actor,"watch",store.SSHKeyEnrollment{Label:"Watch",PublicKey:string(ssh.MarshalAuthorizedKey(signer.PublicKey())),Scopes:scopes},time.Hour,now)
+	enrolled,e:=app.Store.EnrollSSHKey(ctx,actor,"watch",store.SSHKeyEnrollment{Label:"Watch",PublicKey:string(ssh.MarshalAuthorizedKey(signer.PublicKey()))},time.Hour,now)
 	if e!=nil{t.Fatal(e)}
-	policy:=store.PolicyChange{ClientID:"watch",Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"SFTP",Rules:[]security.Rule{{Effect:"allow",Scope:scopes[0]},{Effect:"allow",Scope:scopes[1]}}}}
-	if _,e=app.Store.PutPolicy(ctx,actor,"sftp-policy",policy,now);e!=nil{t.Fatal(e)}
+	policy:=fixturePolicyChange{ClientID:"watch",Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"SFTP",Rules:[]security.Rule{{Effect:"allow",Scope:scopes[0]},{Effect:"allow",Scope:scopes[1]}}}}
+	if _,e=putFixturePolicy(app.Store,ctx,actor,"sftp-policy",policy,now);e!=nil{t.Fatal(e)}
 	rootDef:=connectivity.Definition{ID:"files-root",Name:"Root",Kind:connectivity.StorageKind,Configuration:connectivity.Configuration{Storage:&connectivity.Storage{Root:root,Writable:true}}}
 	ops:=[]string{"read","stat","list","create","overwrite","delete","mkdir","rename","rmdir"}
 	share:=connectivity.Definition{ID:"files-share",Name:"Share",Kind:connectivity.FileShareKind,Configuration:connectivity.Configuration{FileShare:&connectivity.FileShare{StorageID:rootDef.ID,Writable:true,Quota:connectivity.FileQuota{MaxBytes:1<<20,MaxFiles:100,MaxPendingBytes:1<<20},Grants:[]connectivity.FileGrant{{ClientID:"watch",Effect:"allow",Operations:ops}}}}}

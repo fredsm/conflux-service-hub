@@ -11,7 +11,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
  try {
   const page = await browser.newPage({viewport:{width:1250,height:850}});
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
-  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,cdnDraft=null,cdnActive=null,purges=0,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[],fileDraft=null,networkDraft=null,sshKeys=[];
+  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,cdnDraft=null,cdnActive=null,purges=0,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[],fileDraft=null,networkDraft=null,sshKeys=[],policies=[],policyIDs=[],bearerCredentials=[];
   const registry=new Map([
    ["draft-root",{revision:1,definition:{id:"draft-root",name:"Unapproved root",kind:"storage",storage:{root:"/srv/draft",backend:"local"}}}],
    ["private-trust",{revision:1,definition:{id:"private-trust",name:"Private trust",kind:"trust",trust:{mode:"custom",authorities:[{ref:"vault://ca",version:1}]}}}],
@@ -105,7 +105,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p==="/flux-drafts/ui-tcp/validate")return respond({configuration_valid:true,activatable:false,network_tested:false,pins:{listener_revision:1,destination_policy_revision:1,endpoint_revision:1}});
    if(p==="/file-services/status")return respond({runtime:{enabled:true,active_operations:0,active_limit:64,protocols:[{protocol:"sftp",uploads_committed:1}]},ledger:{pending_uploads:0,dirty_shares:0}});
    if(p==="/connectivity/ui-share/file-status")return respond({code:"ready",share_revision:1,storage_revision:1,initialized:true,limits:{max_bytes:1000,max_files:10,max_pending_bytes:500},committed_bytes:10,committed_files:1,pending_bytes:0,pending_files:0});
-   if(p==="/clients/watch/ssh-keys"){if(method==="GET")return respond({items:sshKeys});const b=route.request().postDataJSON();assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(b.scopes,[{resource:"flux:ui-sftp",action:"read"}]);sshKeys=[{...b,fingerprint:"c".repeat(64),expires_at:Math.floor(Date.now()/1000)+3600}];return respond(sshKeys[0],201)}
+   if(p==="/clients/watch/ssh-keys"){if(method==="GET")return respond({items:sshKeys});const b=route.request().postDataJSON();assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.ok(!("scopes" in b));sshKeys=[{...b,fingerprint:"c".repeat(64),expires_at:Math.floor(Date.now()/1000)+3600}];return respond(sshKeys[0],201)}
    if(p.startsWith("/clients/watch/ssh-keys/")&&method==="DELETE"){sshKeys=sshKeys.map(x=>({...x,revoked_at:Math.floor(Date.now()/1000)}));return route.fulfill({status:204})}
    if(p==="/flux-drafts/test-draft"&&method==="PUT"){
     assert.equal(route.request().headers()["x-csrf-token"],"mock");
@@ -143,8 +143,12 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
     assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON(),id=p.split("/")[2],old=registry.get(id);assert.equal(b.definition.id,id);assert.equal(b.expected_revision,old?.revision||0);if(id==="ui-share"){assert.equal(b.definition.file_share.storage_id,"ui-maps");assert.deepEqual(b.definition.file_share.grants,[{client_id:"watch",prefix:"",effect:"allow",operations:["read","stat","list"]}])}if(id==="routing")assert.deepEqual(b.definition.upstream.allowed_cidrs,["192.168.20.15/32"]);if(id==="ui-cache")assert.deepEqual(b.definition.cache_policy,{mode:"disk",max_bytes:67108864,max_object_bytes:16777216,default_ttl_seconds:60,max_ttl_seconds:3600,cache_ranges:true,segment_bytes:1048576});if(id==="ui-maps")assert.deepEqual(b.definition.storage,{root:"/srv/conflux/maps",backend:"local",writable:false});if(id==="maps-edge"&&!old)assert.equal(b.definition.listener.enabled,false);const rec={definition:b.definition,revision:(old?.revision||0)+1};registry.set(id,rec);return respond(rec)
    }
    if(p==="/vault"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();if(b.type==="encryption-key"){assert.equal(b.value,Buffer.alloc(32,7).toString("base64"));cryptoRecord={id:b.id,name:b.name,type:b.type,version:1,revision:1,enabled:true};return respond(cryptoRecord,201)}assert.equal(b.type,"tls-keypair");assert.equal(b.value.private_key_pem,"fixture private key");assert.equal(b.value.certificate_pem,"fixture chain");importedPair=true;return respond({id:b.id,version:1},201)}
-   if(p==="/clients")return respond({items:[{id:"watch",name:"Watch",enabled:true}],next_cursor:""});
-   if(p==="/clients/watch/certificates"){if(method==="GET")return respond({items:clientCerts,next_cursor:""});assert.equal(method,"POST");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.trust_profile_id,"private-trust");assert.equal(b.certificate_pem,"fixture public leaf");assert.ok(!("private_key_pem" in b));const cert={fingerprint:"b".repeat(64),label:b.label,trust_profile_id:b.trust_profile_id,scopes:b.scopes,expires_at:Math.floor(Date.now()/1000)+3600,certificate_not_after:Math.floor(Date.now()/1000)+3600};clientCerts=[cert];return respond(cert,201)}
+   if(p==="/clients")return respond({items:[{id:"watch",name:"Watch",enabled:true,policy_ids:policyIDs}],next_cursor:""});
+   if(p==="/policies")return respond({items:policies,next_cursor:""});
+   if(p==="/policies/shared-read"&&method==="PUT"){const b=route.request().postDataJSON();assert.deepEqual(b,{name:"Shared read",enabled:true,rules:[{effect:"allow",resource:"management:system",action:"read",methods:["GET"]}],expected_revision:0});policies=[{...b,id:"shared-read",revision:1,assigned_clients:0}];return respond(policies[0],201)}
+   if(p==="/clients/watch/policies/shared-read"&&method==="PUT"){policyIDs=["shared-read"];policies[0].assigned_clients=1;return route.fulfill({status:204})}
+   if(p==="/clients/watch/credentials"){if(method==="GET")return respond({items:bearerCredentials});const b=route.request().postDataJSON();assert.deepEqual(b,{label:"UI token",expires_in_seconds:30*86400});const credential={id:"token-id",label:b.label,client_id:"watch",expires_at:Math.floor(Date.now()/1000)+30*86400};bearerCredentials=[credential];return respond({credential,token:"fixture-token"},201)}
+   if(p==="/clients/watch/certificates"){if(method==="GET")return respond({items:clientCerts,next_cursor:""});assert.equal(method,"POST");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.equal(b.trust_profile_id,"private-trust");assert.equal(b.certificate_pem,"fixture public leaf");assert.ok(!("private_key_pem" in b));const cert={fingerprint:"b".repeat(64),label:b.label,trust_profile_id:b.trust_profile_id,expires_at:Math.floor(Date.now()/1000)+3600,certificate_not_after:Math.floor(Date.now()/1000)+3600};clientCerts=[cert];return respond(cert,201)}
    if(p.startsWith("/clients/watch/certificates/")&&method==="DELETE"){assert.equal(route.request().headers()["x-csrf-token"],"mock");clientCerts=clientCerts.map(x=>({...x,revoked_at:Math.floor(Date.now()/1000)}));return route.fulfill({status:204})}
    if(p==="/vault"&&method==="GET")return respond({items:cryptoRecord?[cryptoRecord]:[]});
    if(p==="/vault/ui-key/versions")return respond({items:[{version:1,key_version:1}]});
@@ -443,10 +447,31 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.setViewportSize({width:390,height:844});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
   await page.setViewportSize({width:1250,height:850});
-  for(const label of ["Users & roles","Clients","Access policies","Vault","Sessions","Audit log","My account"]){
-   await page.getByRole("button",{name:label,exact:true}).click();
+  for(const label of ["Users & roles","Clients","Credentials","Access policies","Vault","Sessions","Audit log","My account"]){
+   await page.locator("nav").getByRole("button",{name:label,exact:true}).click();
    await page.getByRole("heading",{name:label,exact:true}).first().waitFor();
   }
+  await page.getByRole("button",{name:"Access policies",exact:true}).click();
+  await page.getByRole("button",{name:"New policy",exact:true}).click();
+  await page.getByLabel("Policy ID",{exact:true}).fill("shared-read");
+  await page.getByLabel("Name",{exact:true}).fill("Shared read");
+  await page.getByLabel("Resource 1",{exact:true}).selectOption("management:system");
+  await page.getByText("Method conditions — all applicable",{exact:true}).click();
+  await page.getByLabel("GET",{exact:true}).check();
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByRole("cell",{name:"Shared read",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Clients",exact:true}).click();
+  await page.getByRole("button",{name:"Manage policies",exact:true}).click();
+  await page.getByLabel("Access policy",{exact:true}).selectOption("shared-read");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByRole("cell",{name:"shared-read",exact:true}).waitFor();
+  await page.locator("nav").getByRole("button",{name:"Credentials",exact:true}).click();
+  await page.getByLabel("Client",{exact:true}).selectOption("watch");
+  await page.getByRole("button",{name:"Issue credential",exact:true}).click();
+  await page.getByLabel("Label",{exact:true}).fill("UI token");
+  await page.getByRole("button",{name:"Save",exact:true}).click();
+  await page.getByText("fixture-token",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
   await page.getByRole("button",{name:"Vault",exact:true}).click();
   await page.getByRole("button",{name:"New secret",exact:true}).click();
   await page.getByLabel("Record ID",{exact:true}).fill("ui-key");
@@ -537,7 +562,6 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"Enroll SSH key",exact:true}).click();
   await page.getByLabel("Label",{exact:true}).fill("Watch SSH");
   await page.getByLabel("Ed25519 public key",{exact:true}).fill("ssh-ed25519 AAAA fixture");
-  await page.getByLabel("SFTP Flux IDs (comma-separated)",{exact:true}).fill("ui-sftp");
   await page.getByRole("button",{name:"Save",exact:true}).click();
   await page.getByRole("cell",{name:"Watch SSH",exact:true}).waitFor();
   await page.getByRole("button",{name:"Revoke",exact:true}).click();

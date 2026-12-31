@@ -183,5 +183,10 @@ func migrateSteps(ctx context.Context, tx *sql.Tx, current, target int) error {
 			return fmt.Errorf("migration 26: %w", err)
 		}
 	}
+	if current < 27 && target >= 27 {
+		if err := migratePolicyLibrary(ctx, tx); err != nil {
+			return fmt.Errorf("migration 27: %w", err)
+		}
+	}
 	return nil
 }

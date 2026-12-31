@@ -198,11 +198,11 @@ func TestHTTP3PreviewHTTPServices(t *testing.T) {
 	if _, err = app.Store.UpdateClient(ctx, actor, "reader", store.ClientUpdate{Enabled: &enabled}, now); err != nil {
 		t.Fatal(err)
 	}
-	issued, err := app.Store.IssueClientCredential(ctx, actor, "reader", "reader", scopes, time.Hour, now)
+	issued, err := app.Store.IssueClientCredential(ctx, actor, "reader", "reader", time.Hour, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = app.Store.PutPolicy(ctx, actor, "reader-policy", store.PolicyChange{ClientID: "reader", Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "Reader", Rules: rules}}, now); err != nil {
+	if _, err = putFixturePolicy(app.Store,ctx, actor, "reader-policy", fixturePolicyChange{ClientID: "reader", Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "Reader", Rules: rules}}, now); err != nil {
 		t.Fatal(err)
 	}
 	if err = app.Plane.Reconcile(ctx); err != nil {

@@ -22,14 +22,12 @@ import (
 type SSHKeyEnrollment struct {
 	Label string `json:"label"`
 	PublicKey string `json:"public_key"`
-	Scopes []security.Scope `json:"scopes"`
 }
 type SSHKey struct {
 	Fingerprint string `json:"fingerprint"`
 	ClientID string `json:"client_id"`
 	Label string `json:"label"`
 	PublicKey string `json:"public_key"`
-	Scopes []security.Scope `json:"scopes"`
 	CreatedAt int64 `json:"created_at"`
 	ExpiresAt int64 `json:"expires_at"`
 	RevokedAt *int64 `json:"revoked_at,omitempty"`
@@ -38,23 +36,19 @@ type SSHKey struct {
 func SSHFingerprint(k ssh.PublicKey)string{
 	h:=sha256.Sum256(k.Marshal());return hex.EncodeToString(h[:])
 }
-func sshScopes(scopes []security.Scope)bool{
-	if !security.ValidScopes(scopes){return false}
-	for _,s:=range scopes{if !strings.HasPrefix(s.Resource,"flux:")||(s.Action!="read"&&s.Action!="write"){return false}}
-	return true
-}
 const sshColumns="fingerprint,client_id,label,public_key,scopes,created_at,expires_at,revoked_at,last_used_at"
 func scanSSH(row interface{Scan(...any)error})(SSHKey,error){
 	var k SSHKey;var raw,scopes []byte
 	e:=row.Scan(&k.Fingerprint,&k.ClientID,&k.Label,&raw,&scopes,&k.CreatedAt,&k.ExpiresAt,&k.RevokedAt,&k.LastUsedAt)
 	if errors.Is(e,sql.ErrNoRows){return k,ErrNotFound};if e!=nil{return k,e}
 	pub,e:=ssh.ParsePublicKey(raw)
-	if e!=nil||pub.Type()!=ssh.KeyAlgoED25519||SSHFingerprint(pub)!=k.Fingerprint||json.Unmarshal(scopes,&k.Scopes)!=nil||!sshScopes(k.Scopes){return k,ErrClientInvalid}
+	if e!=nil||pub.Type()!=ssh.KeyAlgoED25519||SSHFingerprint(pub)!=k.Fingerprint{return k,ErrClientInvalid}
+	if string(scopes)!="[]"&&k.RevokedAt==nil{k.RevokedAt=&k.CreatedAt}
 	k.PublicKey=strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)));return k,nil
 }
 func(s *Store) EnrollSSHKey(ctx context.Context,a SessionActor,id string,in SSHKeyEnrollment,ttl time.Duration,now time.Time)(SSHKey,error){
 	var out SSHKey
-	if !validCredential(in.Label,in.Scopes,ttl)||!sshScopes(in.Scopes)||len(in.PublicKey)>4096{return out,ErrClientInvalid}
+	if !validCredential(in.Label,ttl)||len(in.PublicKey)>4096{return out,ErrClientInvalid}
 	pub,_,options,rest,e:=ssh.ParseAuthorizedKey([]byte(in.PublicKey))
 	if e!=nil||pub.Type()!=ssh.KeyAlgoED25519||len(options)!=0||len(bytes.TrimSpace(rest))!=0{return out,ErrClientInvalid}
 	fp:=SSHFingerprint(pub)
@@ -64,8 +58,7 @@ func(s *Store) EnrollSSHKey(ctx context.Context,a SessionActor,id string,in SSHK
 	var n int
 	if e=tx.QueryRowContext(ctx,"SELECT count(*) FROM client_ssh_keys WHERE fingerprint=? OR client_id=?",fp,id).Scan(&n);e!=nil{return out,e}
 	if n>=64{return out,ErrClientConflict}
-	scopes,e:=json.Marshal(in.Scopes);if e!=nil{return out,e}
-	res,e:=tx.ExecContext(ctx,"INSERT INTO client_ssh_keys(fingerprint,client_id,label,public_key,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(fingerprint) DO NOTHING",fp,id,in.Label,pub.Marshal(),scopes,now.Unix(),now.Add(ttl).Unix());if e!=nil{return out,e}
+	res,e:=tx.ExecContext(ctx,"INSERT INTO client_ssh_keys(fingerprint,client_id,label,public_key,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(fingerprint) DO NOTHING",fp,id,in.Label,pub.Marshal(),[]byte("[]"),now.Unix(),now.Add(ttl).Unix());if e!=nil{return out,e}
 	if count,e:=res.RowsAffected();e!=nil||count!=1{return out,ErrClientConflict}
 	if e=audit(ctx,tx,now,"human",a.UserID,"client.ssh-key.enroll",fp,"success");e!=nil{return out,e}
 	out,e=scanSSH(tx.QueryRowContext(ctx,"SELECT "+sshColumns+" FROM client_ssh_keys WHERE fingerprint=?",fp));if e!=nil{return out,e};return out,tx.Commit()
@@ -135,7 +128,6 @@ func(s *Store) CheckSFTPKey(ctx context.Context,p SFTPHostPin,client,fp string,k
 	for _,op:=range settings.Operations{
 		if operation!=""&&operation!=op{continue}
 		req:=sftpRequest(p.FluxID,op)
-		if !security.HasScope(k.Scopes,req.Scope){continue}
 		decision,e:=evaluateClientPolicies(ctx,tx,client,req);if e!=nil{return e}
 		if decision.Allowed{allowed=true;break}
 	}

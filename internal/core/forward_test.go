@@ -98,10 +98,10 @@ func testForwardProxy(t *testing.T, independent bool) {
 	}
 	invoke := security.Scope{Resource: "flux:forward", Action: "invoke"}
 	connect := security.Scope{Resource: "flux:forward", Action: "connect"}
-	if _, e = app.Vault.EnrollClientCertificate(ctx, actor, client.ID, store.ClientCertificateEnrollment{Label: "client", TrustProfileID: "trust", CertificatePEM: cc, Scopes: []security.Scope{invoke, connect}}, time.Hour, now); e != nil {
+	if _, e = app.Vault.EnrollClientCertificate(ctx, actor, client.ID, store.ClientCertificateEnrollment{Label: "client", TrustProfileID: "trust", CertificatePEM: cc}, time.Hour, now); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = app.Store.PutPolicy(ctx, actor, "allow", store.PolicyChange{ClientID: client.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "Forward", Rules: []security.Rule{{Effect: "allow", Scope: invoke, Methods: []string{"GET"}}, {Effect: "allow", Scope: connect, Methods: []string{security.ProxyConnectMethod}}}}}, now); e != nil {
+	if _, e = putFixturePolicy(app.Store,ctx, actor, "allow", fixturePolicyChange{ClientID: client.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "Forward", Rules: []security.Rule{{Effect: "allow", Scope: invoke, Methods: []string{"GET"}}, {Effect: "allow", Scope: connect, Methods: []string{security.ProxyConnectMethod}}}}}, now); e != nil {
 		t.Fatal(e)
 	}
 	if e = app.Plane.Reconcile(ctx); e != nil {
@@ -222,7 +222,7 @@ func testForwardProxy(t *testing.T, independent bool) {
 		}
 	}
 	socks(2)
-	if _, e = app.Store.PutPolicy(ctx, actor, "allow", store.PolicyChange{ClientID: client.ID, Enabled: true, ExpectedRevision: 1, PolicyDefinition: security.PolicyDefinition{Name: "Forward", Rules: []security.Rule{
+	if _, e = putFixturePolicy(app.Store,ctx, actor, "allow", fixturePolicyChange{ClientID: client.ID, Enabled: true, ExpectedRevision: 1, PolicyDefinition: security.PolicyDefinition{Name: "Forward", Rules: []security.Rule{
 		{Effect: "allow", Scope: invoke, Methods: []string{"GET"}},
 		{Effect: "allow", Scope: connect, Methods: []string{security.ProxyConnectMethod, security.SOCKS5ConnectMethod}},
 	}}}, time.Now()); e != nil {

@@ -1,7 +1,7 @@
 const assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
 const ctx=vm.createContext({TextEncoder,React:{createElement(){},useState(){},useEffect(){},useRef(){}},ReactDOM:{createRoot(){return {render(){}}}},document:{getElementById(){}}});
 for(const f of ["connectivity.js","file-services.js","workers.js","network-services.js","app.js"])vm.runInContext(fs.readFileSync(path.join(__dirname,"../internal/management/web",f),"utf8"),ctx);
-const f=vm.runInContext("({networkDraftFields,networkDraftDefinition,networkEndpointFields,networkEndpointConfig,networkListenerConfig,destinationPolicyFields,destinationPolicyConfig,networkPolicyRules,networkPolicyEditable,networkCertificateScopes,editConnectivity,showNetworkValidation})",ctx);
+const f=vm.runInContext("({networkDraftFields,networkDraftDefinition,networkEndpointFields,networkEndpointConfig,networkListenerConfig,destinationPolicyFields,destinationPolicyConfig,networkPolicyRules,networkPolicyEditable,editConnectivity,showNetworkValidation})",ctx);
 const plain=x=>JSON.parse(JSON.stringify(x)),values=fields=>Object.fromEntries(fields.map(f=>[f.name,f.value??""]));
 const listener={address:"127.0.0.1:19001",protocol:"tcp",enabled:false,network:{flux_id:"relay",source_cidrs:["127.0.0.1/32"]}};
 const endpoint={protocol:"tcp",host:"127.0.0.1",port:19004,tls:true,trust_profile_id:"trust",client_certificate_profile_id:"client-cert"};
@@ -23,7 +23,6 @@ def=plain(f.networkDraftDefinition({...v,type:"udp-proxy"}));assert.ok(!("connec
 let calls=[],spec;const api=(...a)=>calls.push(a),open=v=>{spec=v};f.editConnectivity(api,open,registry,"destination-policy",{revision:4,definition:{id:"policy",name:"Policy",kind:"destination-policy",destination_policy:policy}});spec.submit(values(spec.fields));assert.equal(calls[0][2].expected_revision,4);assert.deepEqual(plain(calls[0][2].definition.destination_policy),policy);
 f.editConnectivity(api,open,registry,"listener",{revision:2,definition:{id:"edge",name:"Edge",kind:"listener",listener}});spec.submit(values(spec.fields));assert.deepEqual(plain(calls[1][2].definition.listener),listener);
 let rules=plain(f.networkPolicyRules({flux_id:"relay",effect:"allow",method_GET:true,method_SOCKS5_CONNECT:true}));assert.deepEqual(rules,[{effect:"allow",resource:"flux:relay",action:"invoke",methods:["GET"]},{effect:"allow",resource:"flux:relay",action:"connect",methods:["SOCKS5_CONNECT"]}]);assert.ok(f.networkPolicyEditable({rules}));assert.ok(!f.networkPolicyEditable({rules:[{...rules[0],methods:[]}]}));assert.throws(()=>f.networkPolicyRules({flux_id:"relay",effect:"allow"}));
-assert.deepEqual(plain(f.networkCertificateScopes({flux_id:"relay",invoke:true,connect:true})),[{resource:"flux:relay",action:"invoke"},{resource:"flux:relay",action:"connect"}]);assert.throws(()=>f.networkCertificateScopes({flux_id:"*",invoke:true}));
 console.log("Network Flux, listener, endpoint, correlated policy, enrollment and revision serialization passed.");
 
 const transportViews=vm.runInContext("({upstreamTransportLabel,listenerTransportLabel})",ctx);

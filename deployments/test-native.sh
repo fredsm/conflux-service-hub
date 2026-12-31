@@ -61,7 +61,7 @@ if [[ "${CONFLUX_TEST_NEW_INSTALL:-0}" == 1 ]]; then
   sudo test -x "$work/verified/conflux-migrator"
   sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater" "$work/verified/conflux-migrator" "$work/verified/conflux-updater-supervisor"
   sudo test -f /etc/systemd/system/conflux.service.d/require-initialized.conf
-  sudo -u conflux /opt/conflux/current/conflux-migrator -action validate -workspace /var/lib/conflux | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["target_schema"]==26 and d["integrity_ok"],d'
+  sudo -u conflux /opt/conflux/current/conflux-migrator -action validate -workspace /var/lib/conflux | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["target_schema"]==int(sys.argv[1]) and d["integrity_ok"],d' "$target_schema"
 else
   sudo test ! -e "$work/verified/conflux-migrator"
   sudo bash "$work/verified/deployments/install.sh" "$work/verified/conflux" v0.1.0 "$work/verified/conflux-updater" "" "$work/verified/conflux-updater-supervisor"
@@ -106,7 +106,7 @@ PY
 if sudo test -d /var/lib/conflux/conflux.db.vault-keys; then
   sudo cp -a /var/lib/conflux/conflux.db.vault-keys "$migration_work/"
 fi
-sudo -u conflux /opt/conflux/migration-fixture -action plan -workspace "$migration_work" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["source_schema"]==int(sys.argv[1]) and d["target_schema"]==26,d' "$source_schema"
+sudo -u conflux /opt/conflux/migration-fixture -action plan -workspace "$migration_work" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["source_schema"]==int(sys.argv[1]) and d["target_schema"]==int(sys.argv[2]),d' "$source_schema" "$target_schema"
 sudo -u conflux /opt/conflux/migration-fixture -action migrate -workspace "$migration_work" -source-schema "$source_schema" -confirm-staged-copy | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["integrity_ok"] and d["preservation_checked"],d'
 sudo -u conflux /opt/conflux/migration-fixture -action validate -workspace "$migration_work"
 sudo -u conflux python3 -c 'import sqlite3,sys; c=sqlite3.connect("file:/var/lib/conflux/conflux.db?mode=ro",uri=True); assert c.execute("PRAGMA user_version").fetchone()==(int(sys.argv[1]),); c.close()' "$source_schema"
@@ -251,9 +251,10 @@ curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Con
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"definition":{"id":"native-proxy-route","name":"Native proxy route","kind":"route","route":{"listener_id":"native-edge","host":"edge.internal","path_prefix":"/proxy","flux_id":"native-proxy","action":"read"}},"expected_revision":0}' "$base/management/v1/connectivity/native-proxy-route" >/dev/null
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"id":"native-proxy-client","name":"Native proxy client"}' "$base/management/v1/clients" >/dev/null
 curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PATCH -d '{"enabled":true}' "$base/management/v1/clients/native-proxy-client" >/dev/null
-proxy_cred=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"label":"native","scopes":[{"resource":"flux:native-proxy","action":"read"},{"resource":"flux:relay-draft","action":"read"},{"resource":"flux:native-direct","action":"read"},{"resource":"flux:native-local","action":"read"},{"resource":"flux:native-cached","action":"read"}]}' "$base/management/v1/clients/native-proxy-client/credentials")
+proxy_cred=$(curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -d '{"label":"native"}' "$base/management/v1/clients/native-proxy-client/credentials")
 native_proxy_token=$(printf '%s' "$proxy_cred" | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
-curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"client_id":"native-proxy-client","enabled":true,"expected_revision":0,"name":"Native proxy access","rules":[{"effect":"allow","resource":"flux:native-proxy","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:relay-draft","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:native-direct","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:native-local","action":"read","methods":["GET","HEAD"]},{"effect":"allow","resource":"flux:native-cached","action":"read","methods":["GET"]}]}' "$base/management/v1/policies/native-proxy-policy" >/dev/null
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -H 'Content-Type: application/json' -X PUT -d '{"enabled":true,"expected_revision":0,"name":"Native proxy access","rules":[{"effect":"allow","resource":"flux:native-proxy","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:relay-draft","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:native-direct","action":"read","methods":["GET"]},{"effect":"allow","resource":"flux:native-local","action":"read","methods":["GET","HEAD"]},{"effect":"allow","resource":"flux:native-cached","action":"read","methods":["GET"]}]}' "$base/management/v1/policies/native-proxy-policy" >/dev/null
+curl --fail --silent --cacert "$cert" -b "$jar" -H "X-CSRF-Token: $csrf" -X PUT "$base/management/v1/clients/native-proxy-client/policies/native-proxy-policy" >/dev/null
 native_proxy_get() {
   curl --fail --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_proxy_token" "https://edge.internal:19443/proxy/proxy-test.txt"
 }
@@ -369,8 +370,9 @@ for operation in encrypt decrypt; do
 done
 mgmt clients -d '{"id":"native-crypto-client","name":"Native crypto client"}' >/dev/null
 mgmt clients/native-crypto-client -X PATCH -d '{"enabled":true}' >/dev/null
-native_crypto_token=$(mgmt clients/native-crypto-client/credentials -d '{"label":"native","scopes":[{"resource":"flux:native-encrypt","action":"invoke"},{"resource":"flux:native-decrypt","action":"invoke"}]}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
-mgmt policies/native-crypto-policy -X PUT -d '{"client_id":"native-crypto-client","enabled":true,"expected_revision":0,"name":"Native crypto access","rules":[{"effect":"allow","resource":"flux:native-encrypt","action":"invoke","methods":["POST"]},{"effect":"allow","resource":"flux:native-decrypt","action":"invoke","methods":["POST"]}]}' >/dev/null
+native_crypto_token=$(mgmt clients/native-crypto-client/credentials -d '{"label":"native"}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["token"])')
+mgmt policies/native-crypto-policy -X PUT -d '{"enabled":true,"expected_revision":0,"name":"Native crypto access","rules":[{"effect":"allow","resource":"flux:native-encrypt","action":"invoke","methods":["POST"]},{"effect":"allow","resource":"flux:native-decrypt","action":"invoke","methods":["POST"]}]}' >/dev/null
+mgmt clients/native-crypto-client/policies/native-crypto-policy -X PUT >/dev/null
 native_crypto_call() {
   curl --silent --show-error --noproxy '*' --resolve edge.internal:19443:127.0.0.1 --cacert "$work/native-ca.crt" -H "Authorization: Bearer $native_crypto_token" -H 'Content-Type: application/octet-stream' --data-binary "@$2" -o "$3" -w '%{http_code}' "https://edge.internal:19443/crypto/$1"
 }
@@ -641,7 +643,7 @@ PY
   cat > "$dir/payload/conflux-migrator" <<'SH'
 #!/bin/sh
 if [ "$1" = "-action" ] && [ "$2" = "capabilities" ]; then
-  printf '%s\n' '{"migration_protocol":1,"target_schema":26}'
+  printf '%s\n' '{"migration_protocol":1,"target_schema":27}'
   exit 0
 fi
 exit 1

@@ -23,6 +23,6 @@ d=plain(fileDraftDefinition({...v,type:"file-service",file_resume_retention_seco
 assert.equal(fileDraftDefinition({...v,type:"webdav",file_resume_retention_seconds:3600}).settings.resume_retention_seconds,0);
 assert.equal(fileDraftDefinition({...v,type:"file-service",file_op_create:false,file_resume_retention_seconds:3600}).settings.resume_retention_seconds,0);
 const enrollment={label:"Watch",public_key:"ssh-ed25519 AAAA fixture",fluxes:"sftp-files, other",read:true,write:true,days:30};
-assert.deepEqual(plain(fileSSHEnrollment(enrollment)).scopes,[{resource:"flux:sftp-files",action:"read"},{resource:"flux:sftp-files",action:"write"},{resource:"flux:other",action:"read"},{resource:"flux:other",action:"write"}]);
-assert.throws(()=>fileSSHEnrollment({...enrollment,public_key:"-----BEGIN OPENSSH PRIVATE KEY-----"}));assert.throws(()=>fileSSHEnrollment({...enrollment,read:false,write:false}));
-console.log("File share grants, quotas, paths, protocol settings and SSH scope serialization passed.");
+assert.ok(!("scopes" in fileSSHEnrollment(enrollment)));
+assert.throws(()=>fileSSHEnrollment({...enrollment,public_key:"-----BEGIN OPENSSH PRIVATE KEY-----"}));
+console.log("File share grants, quotas, paths, protocol settings and authentication-only SSH enrollment passed.");

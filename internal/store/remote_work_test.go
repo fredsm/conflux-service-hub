@@ -20,7 +20,7 @@ import (
 
 func dropSchema26ForTest(t *testing.T, s *Store) {
 	t.Helper()
-	if _, e := s.db.Exec("DROP TABLE remote_operations; DROP TABLE remote_assignment_revisions; DROP TABLE remote_assignments; DELETE FROM schema_migrations WHERE version=26; PRAGMA user_version=25"); e != nil {
+	if _, e := s.db.Exec("DROP TABLE remote_operations; DROP TABLE remote_assignment_revisions; DROP TABLE remote_assignments; DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version=27; DELETE FROM schema_migrations WHERE version=26; PRAGMA user_version=25"); e != nil {
 		t.Fatal(e)
 	}
 }

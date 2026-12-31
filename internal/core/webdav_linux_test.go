@@ -44,14 +44,17 @@ func testWebDAVLive(t *testing.T, h3 bool){
 	if _,e=a.Store.CreateClient(ctx,actor,"watch","Watch","",now);e!=nil{t.Fatal(e)}
 	on:=true;if _,e=a.Store.UpdateClient(ctx,actor,"watch",store.ClientUpdate{Enabled:&on},now);e!=nil{t.Fatal(e)}
 	scopes:=[]security.Scope{{Resource:"flux:files",Action:"read"},{Resource:"flux:files",Action:"write"}}
-	issued,e:=a.Store.IssueClientCredential(ctx,actor,"watch","first",scopes,time.Hour,now);if e!=nil{t.Fatal(e)}
-	readOnly,e:=a.Store.IssueClientCredential(ctx,actor,"watch","read-only",scopes[:1],time.Hour,now);if e!=nil{t.Fatal(e)}
- policy:=store.PolicyChange{ClientID:"watch",Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Files",Rules:[]security.Rule{{Effect:"allow",Scope:scopes[0]},{Effect:"allow",Scope:scopes[1]}}}}
-	if _,e=a.Store.PutPolicy(ctx,actor,"files-policy",policy,now);e!=nil{t.Fatal(e)}
+	issued,e:=a.Store.IssueClientCredential(ctx,actor,"watch","first",time.Hour,now);if e!=nil{t.Fatal(e)}
+	if _,e=a.Store.CreateClient(ctx,actor,"reader","Reader","",now);e!=nil{t.Fatal(e)}
+ if _,e=a.Store.UpdateClient(ctx,actor,"reader",store.ClientUpdate{Enabled:&on},now);e!=nil{t.Fatal(e)}
+ readOnly,e:=a.Store.IssueClientCredential(ctx,actor,"reader","read-only",time.Hour,now);if e!=nil{t.Fatal(e)}
+ policy:=fixturePolicyChange{ClientID:"watch",Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Files",Rules:[]security.Rule{{Effect:"allow",Scope:scopes[0]},{Effect:"allow",Scope:scopes[1]}}}}
+	if _,e=putFixturePolicy(a.Store,ctx,actor,"files-policy",policy,now);e!=nil{t.Fatal(e)}
+ if _,e=putFixturePolicy(a.Store,ctx,actor,"reader-files",fixturePolicyChange{ClientID:"reader",Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Reader",Rules:[]security.Rule{{Effect:"allow",Scope:scopes[0]}}}},now);e!=nil{t.Fatal(e)}
 	put:=func(d connectivity.Definition,rev int64){t.Helper();if _,e:=a.Vault.PutConnectivity(ctx,actor,d,rev,now);e!=nil{t.Fatalf("put %s: %v",d.ID,e)}}
 	ops:=[]string{"read","stat","list","create","overwrite","delete","mkdir","rename","rmdir"}
 	put(connectivity.Definition{ID:"files-root",Name:"Root",Kind:connectivity.StorageKind,Configuration:connectivity.Configuration{Storage:&connectivity.Storage{Root:root,Writable:true}}},0)
-	put(connectivity.Definition{ID:"files-share",Name:"Share",Kind:connectivity.FileShareKind,Configuration:connectivity.Configuration{FileShare:&connectivity.FileShare{StorageID:"files-root",Writable:true,Quota:connectivity.FileQuota{MaxBytes:1<<20,MaxFiles:100,MaxPendingBytes:1<<20},Grants:[]connectivity.FileGrant{{ClientID:"watch",Effect:"allow",Operations:ops}}}}},0)
+	put(connectivity.Definition{ID:"files-share",Name:"Share",Kind:connectivity.FileShareKind,Configuration:connectivity.Configuration{FileShare:&connectivity.FileShare{StorageID:"files-root",Writable:true,Quota:connectivity.FileQuota{MaxBytes:1<<20,MaxFiles:100,MaxPendingBytes:1<<20},Grants:[]connectivity.FileGrant{{ClientID:"watch",Effect:"allow",Operations:ops},{ClientID:"reader",Effect:"allow",Operations:ops}}}}},0)
 	d:=flux.Definition{APIVersion:"conflux/v1alpha1",ID:"files",Name:"Files",Type:flux.WebDAVType,Runtime:flux.Embedded,Enabled:true,ResourceRefs:[]string{"files-share"},Settings:json.RawMessage(`{"share_id":"files-share","operations":["read","stat","list","create","overwrite","delete","mkdir","rename","rmdir"],"max_file_bytes":1048576}`)}
 	if _,e=a.Orchestrator.Apply(ctx,d,0);e!=nil{t.Fatal(e)}
 	ca:=testutil.NewCA(t,now,"Root")
@@ -78,7 +81,7 @@ func testWebDAVLive(t *testing.T, h3 bool){
 	request:=func(method,path,token,body string,headers map[string]string,want int)(string,http.Header){
 		t.Helper()
 		req,e:=http.NewRequest(method,"https://"+addr+path,strings.NewReader(body));if e!=nil{t.Fatal(e)}
-		if token!=""{req.SetBasicAuth("watch",token)}
+		if token!=""{user:="watch";if token==readOnly.Token{user="reader"};req.SetBasicAuth(user,token)}
 		for k,v:=range headers{req.Header.Set(k,v)}
 		res,e:=client.Do(req);if e!=nil{t.Fatal(e)};defer res.Body.Close()
 		data,e:=io.ReadAll(res.Body);if e!=nil{t.Fatal(e)}
@@ -114,6 +117,7 @@ func testWebDAVLive(t *testing.T, h3 bool){
  request("OPTIONS","/dav/",issued.Token,"",map[string]string{"Authorization":"Bearer "+issued.Token},200)
  request("MKCOL","/dav/maps/",issued.Token,"",nil,201)
  request("PUT","/dav/maps/hello%20world",issued.Token,"abcdef",nil,201)
+ request("GET","/dav/maps/hello%20world",readOnly.Token,"",nil,200)
  data,h:=request("GET","/dav/maps/hello%20world",issued.Token,"",map[string]string{"Range":"bytes=1-3"},206)
  if data!="bcd"||h.Get("Content-Range")!="bytes 1-3/6"||h.Get("ETag")==""{t.Fatalf("download %q %v",data,h)}
  request("PUT","/dav/maps/hello%20world",issued.Token,"bad",map[string]string{"If-None-Match":"*"},412)

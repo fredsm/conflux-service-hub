@@ -186,7 +186,7 @@ func (m *Manager) handler(p store.ListenerPlan, counter *listenerCounters) http.
 			// The hash never enters the context as data and is cleared when
 			// dispatch returns. Rechecks are synchronous and request-bound.
 			admittedCtx=runtime.WithFileHTTPAdmission(admittedCtx,runtime.FileHTTPAdmission{
-				CredentialKind:admission.CredentialKind,CredentialID:admission.CredentialID,
+				CredentialKind:admission.CredentialKind,CredentialID:admission.CredentialID,Method:original.Method,
 				Recheck:func(call context.Context)error{
 					check,cancel:=context.WithTimeout(call,5*time.Second);defer cancel()
 					current,e:=admit(check,original.URL.Path)

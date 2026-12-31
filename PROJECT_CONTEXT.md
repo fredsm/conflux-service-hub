@@ -1,12 +1,19 @@
 # Conflux | Project handover
 
-Local check on dev at 2d8d33d. Check the current branch and working tree before resuming.
+Development branch: dev. Security redesign based on 07e5e44, with current changes recorded in the accompanying commit. Check branch and HEAD before resuming.
 
 Conflux separates reusable capabilities in the Flux Library from independently configured, running Flux instances. The service hub manages placement, acquisition, deployment, routing and diagnostics.
 
 ## Last verified repository state
 
-Stage 14V–14X added HTTP/3 diagnostics and mixed-load and loss-recovery checks. Schema 26 is unchanged. The more recent sidebar styling change is separate from transport readiness.
+Stage 14V–14X added HTTP/3 diagnostics and mixed-load and loss-recovery checks on schema 26. The client/policy redesign moves to schema 27; transport and certificate/trust-profile architecture is otherwise unchanged.
+
+### Client and policy redesign, 2026-12-31
+
+- Credentials authenticate exactly one client and have no permission mode; each client can own multiple credentials. Independent policies can be assigned to multiple clients, and clients can reference multiple policies. Live default-deny and explicit deny precedence remain enforced.
+- Dedicated Credentials, Clients and Access policies screens; typed rule controls replace JSON and client-side assignment replaces policy ownership. Listeners, Routes, Certificates & trust and other dedicated pages remain. Resource-specific service fences are still enforced. See docs/client-policy-library.md.
+- Schema 27 adds policy-library and assignment tables through the independent migrator. Existing platform/human/Flux data stays intact. Old client-owned policy rows remain inert and legacy scoped credentials cannot authenticate; no compatibility mapping is attempted.
+- Local Linux Go 1.26.12: full test run after corrections passed all tests except eight worker/core/updater IPC tests in four packages; this environment denies creation of Unix sockets. Targeted store, management, transfer, dataplane and HTTP Flux suites passed, as did new shared-policy/exclusive-credential and legacy migration tests, go vet, eight Node UI contract tests and syntax/asset checks. New browser smoke scenarios added but local Chromium was missing its binary. GitHub CI (Go Foundation and Native Deployment), race checks and LXC acceptance remain pending. No release or live deployment performed.
 
 ### Local Windows build check, 2026-12-30
 
@@ -20,7 +27,7 @@ Next, use a Linux environment for runtime, unit, race and native deployment test
 
 ### Last conversation checkpoint
 
-Code - Conflux - 1 stopped at Step 3. The first Flux, test-direct, had been activated. Resume by checking the HTTPS listener at 127.0.0.1:19443, the /test route, client authentication and policy. Confirm the listener exists on this machine. A successful end-to-end request was not recorded in that turn.
+The first Flux, test-direct, had been activated; no end-to-end access test yet. User approved the reusable client policy redesign first, with certificate and trust-profile discussion deferred until after the redesign. Check CI, publish a signed build only when approved, then resume Step 3 using the new UI and verify the HTTPS listener at 127.0.0.1:19443 and /test route. Plan a guided, cross-resource creation workflow separately after the shared model is validated.
 
 ### Verification
 
@@ -28,6 +35,7 @@ Check both CI workflows for the selected commit, target LXC acceptance and signe
 
 ## Repository references
 
+- docs/client-policy-library.md
 - docs/architecture.md
 - docs/roadmap.md
 - docs/stage-14-http3.md

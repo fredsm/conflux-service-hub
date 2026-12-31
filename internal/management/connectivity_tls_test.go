@@ -77,7 +77,7 @@ func TestTLSConnectivityManagement(t *testing.T){
 	call("POST","/clients",`{"id":"watch","name":"Watch"}`,admin,true,201)
 	call("PATCH","/clients/watch",`{"enabled":true}`,admin,true,200)
 	leaf,_:=root.Issue(t,now,x509.ExtKeyUsageClientAuth,"watch.internal",now.Add(time.Hour))
-	raw,e:=json.Marshal(map[string]any{"label":"watch","trust_profile_id":"trust","certificate_pem":leaf,"scopes":[]security.Scope{{Resource:"flux:maps",Action:"read"}}});if e!=nil{t.Fatal(e)}
+	raw,e:=json.Marshal(map[string]any{"label":"watch","trust_profile_id":"trust","certificate_pem":leaf});if e!=nil{t.Fatal(e)}
 	call("POST","/clients/watch/certificates",string(raw),op,true,403)
 	call("POST","/clients/watch/certificates",string(raw),admin,false,403)
 	w:=call("POST","/clients/watch/certificates",string(raw),admin,true,201)

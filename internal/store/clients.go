@@ -24,16 +24,19 @@ type ClientIdentity struct{
 	CreatedAt int64 `json:"created_at"`
 	UpdatedAt int64 `json:"updated_at"`
 	LastUsedAt *int64 `json:"last_used_at,omitempty"`
+	PolicyIDs []string `json:"policy_ids"`
 }
 type ClientUpdate struct{
 	Name *string `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
 	Enabled *bool `json:"enabled,omitempty"`
 }
-const clientColumns="id,name,description,enabled,created_at,updated_at,last_used_at"
+const clientColumns="id,name,description,enabled,created_at,updated_at,last_used_at,(SELECT json_group_array(policy_id) FROM (SELECT policy_id FROM client_policy_assignments WHERE client_id=client_identities.id ORDER BY policy_id))"
 func scanClient(row interface{Scan(...any)error})(ClientIdentity,error){
 	var c ClientIdentity
-	err:=row.Scan(&c.ID,&c.Name,&c.Description,&c.Enabled,&c.CreatedAt,&c.UpdatedAt,&c.LastUsedAt)
+	var policies []byte
+	err:=row.Scan(&c.ID,&c.Name,&c.Description,&c.Enabled,&c.CreatedAt,&c.UpdatedAt,&c.LastUsedAt,&policies)
+	if err==nil{err=json.Unmarshal(policies,&c.PolicyIDs)}
 	if errors.Is(err,sql.ErrNoRows){err=ErrNotFound}
 	return c,err
 }
@@ -84,7 +87,6 @@ type ClientCredential struct{
 	ID string `json:"id"`
 	ClientID string `json:"client_id"`
 	Label string `json:"label"`
-	Scopes []security.Scope `json:"scopes"`
 	CreatedAt int64 `json:"created_at"`
 	ExpiresAt int64 `json:"expires_at"`
 	RevokedAt *int64 `json:"revoked_at,omitempty"`
@@ -101,7 +103,7 @@ func scanClientCredential(row interface{Scan(...any)error})(ClientCredential,err
 	err:=row.Scan(&c.ID,&c.ClientID,&c.Label,&raw,&c.CreatedAt,&c.ExpiresAt,&c.RevokedAt,&c.LastUsedAt)
 	if errors.Is(err,sql.ErrNoRows){return c,ErrNotFound}
 	if err!=nil{return c,err}
-	if json.Unmarshal(raw,&c.Scopes)!=nil||!security.ValidScopes(c.Scopes){return c,ErrClientInvalid}
+	if string(raw)!="[]"&&c.RevokedAt==nil{c.RevokedAt=&c.CreatedAt}
 	return c,nil
 }
 func clientCredentialByID(ctx context.Context,q queryer,client,id string)(ClientCredential,error){
@@ -115,29 +117,28 @@ func(s *Store) ListClientCredentials(ctx context.Context,client,after string,lim
 	return out,rows.Err()
 }
 const maxCredentialLifetime=365*24*time.Hour
-func validCredential(label string,scopes []security.Scope,ttl time.Duration)bool{
-	return validClientName(label)&&security.ValidScopes(scopes)&&ttl>=time.Minute&&ttl<=maxCredentialLifetime
+func validCredential(label string,ttl time.Duration)bool{
+	return validClientName(label)&&ttl>=time.Minute&&ttl<=maxCredentialLifetime
 }
-func issueCredential(ctx context.Context,tx *sql.Tx,client,label string,scopes []security.Scope,ttl time.Duration,now time.Time)(IssuedCredential,error){
+func issueCredential(ctx context.Context,tx *sql.Tx,client,label string,ttl time.Duration,now time.Time)(IssuedCredential,error){
 	var out IssuedCredential
-	if !validCredential(label,scopes,ttl){return out,ErrClientInvalid}
+	if !validCredential(label,ttl){return out,ErrClientInvalid}
 	var count int
-	if err:=tx.QueryRowContext(ctx,"SELECT count(*) FROM client_credentials WHERE client_id=? AND revoked_at IS NULL AND expires_at>?",client,now.Unix()).Scan(&count);err!=nil{return out,err}
+	if err:=tx.QueryRowContext(ctx,"SELECT count(*) FROM client_credentials WHERE client_id=? AND revoked_at IS NULL AND expires_at>? AND scopes=X'5B5D'",client,now.Unix()).Scan(&count);err!=nil{return out,err}
 	if count>=16{return out,ErrClientConflict}
 	raw,err:=security.NewClientToken();if err!=nil{return out,err}
 	id,err:=security.RandomToken();if err!=nil{return out,err}
 	hash,_:=security.ClientTokenHash(raw)
-	scopeJSON,err:=json.Marshal(scopes);if err!=nil{return out,err}
-	c:=ClientCredential{ID:id,ClientID:client,Label:label,Scopes:scopes,CreatedAt:now.Unix(),ExpiresAt:now.Add(ttl).Unix()}
-	if _,err=tx.ExecContext(ctx,"INSERT INTO client_credentials(id,client_id,token_hash,label,scopes,created_at,expires_at) VALUES (?,?,?,?,?,?,?)",id,client,hash,label,scopeJSON,c.CreatedAt,c.ExpiresAt);err!=nil{return out,err}
+	c:=ClientCredential{ID:id,ClientID:client,Label:label,CreatedAt:now.Unix(),ExpiresAt:now.Add(ttl).Unix()}
+	if _,err=tx.ExecContext(ctx,"INSERT INTO client_credentials(id,client_id,token_hash,label,scopes,created_at,expires_at) VALUES (?,?,?,?,?,?,?)",id,client,hash,label,[]byte("[]"),c.CreatedAt,c.ExpiresAt);err!=nil{return out,err}
 	return IssuedCredential{Credential:c,Token:raw},nil
 }
-func(s *Store) IssueClientCredential(ctx context.Context,a SessionActor,client,label string,scopes []security.Scope,ttl time.Duration,now time.Time)(IssuedCredential,error){
+func(s *Store) IssueClientCredential(ctx context.Context,a SessionActor,client,label string,ttl time.Duration,now time.Time)(IssuedCredential,error){
 	tx,err:=s.db.BeginTx(ctx,nil);if err!=nil{return IssuedCredential{},err};defer tx.Rollback()
 	if _,err=requireActor(ctx,tx,a,security.ClientWrite,true,now);err!=nil{return IssuedCredential{},err}
 	c,err:=clientByID(ctx,tx,client);if err!=nil{return IssuedCredential{},err}
 	if !c.Enabled{return IssuedCredential{},ErrClientConflict}
-	out,err:=issueCredential(ctx,tx,client,label,scopes,ttl,now);if err!=nil{return IssuedCredential{},err}
+	out,err:=issueCredential(ctx,tx,client,label,ttl,now);if err!=nil{return IssuedCredential{},err}
 	if err=audit(ctx,tx,now,"human",a.UserID,"client.credential.issue",out.Credential.ID,"success");err!=nil{return IssuedCredential{},err}
 	if err=tx.Commit();err!=nil{return IssuedCredential{},err};return out,nil
 }
@@ -151,7 +152,7 @@ func(s *Store) RotateClientCredential(ctx context.Context,a SessionActor,client,
 	if revokePrevious{
 		if _,err=tx.ExecContext(ctx,"UPDATE client_credentials SET revoked_at=? WHERE id=?",now.Unix(),id);err!=nil{return IssuedCredential{},err}
 	}
-	out,err:=issueCredential(ctx,tx,client,old.Label,old.Scopes,ttl,now);if err!=nil{return IssuedCredential{},err}
+	out,err:=issueCredential(ctx,tx,client,old.Label,ttl,now);if err!=nil{return IssuedCredential{},err}
 	if err=audit(ctx,tx,now,"human",a.UserID,"client.credential.rotate",out.Credential.ID,"success");err!=nil{return IssuedCredential{},err}
 	if revokePrevious{if err=audit(ctx,tx,now,"human",a.UserID,"client.credential.revoke",id,"success");err!=nil{return IssuedCredential{},err}}
 	if err=tx.Commit();err!=nil{return IssuedCredential{},err};return out,nil

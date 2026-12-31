@@ -306,11 +306,11 @@ func testNativeCDN(t *testing.T, pki string) {
 		scopes = append(scopes, scope)
 		rules = append(rules, security.Rule{Effect: "allow", Scope: scope})
 	}
-	issued, err := app.Store.IssueClientCredential(ctx, actor, identity.ID, "reader", scopes, time.Hour, now)
+	issued, err := app.Store.IssueClientCredential(ctx, actor, identity.ID, "reader", time.Hour, now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = app.Store.PutPolicy(ctx, actor, "cdn-policy", store.PolicyChange{ClientID: identity.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "CDN reader", Rules: rules}}, now); err != nil {
+	if _, err = putFixturePolicy(app.Store,ctx, actor, "cdn-policy", fixturePolicyChange{ClientID: identity.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "CDN reader", Rules: rules}}, now); err != nil {
 		t.Fatal(err)
 	}
 	if err = app.Plane.Reconcile(ctx); err != nil {

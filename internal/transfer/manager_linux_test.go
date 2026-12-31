@@ -18,6 +18,7 @@ import (
 	"github.com/fredsm/conflux-service-hub/internal/connectivity"
 	"github.com/fredsm/conflux-service-hub/internal/flux"
 	"github.com/fredsm/conflux-service-hub/internal/storage"
+ "github.com/fredsm/conflux-service-hub/internal/security"
 	"github.com/fredsm/conflux-service-hub/internal/store"
 )
 
@@ -49,8 +50,10 @@ func fixture(t *testing.T)(*store.Store,*storage.Service,Admission,string,string
 	// Fixtures only: no production route, SaveFlux or runtime activation bypass.
 	conn,e:=sql.Open("sqlite",path);if e!=nil{t.Fatal(e)}
 	if _,e=conn.Exec("INSERT INTO fluxes(id,revision,definition) VALUES(?,1,?)",d.ID,raw);e!=nil{conn.Close();t.Fatal(e)}
-	if _,e=conn.Exec("INSERT INTO client_credentials(id,client_id,token_hash,label,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?)","cred","watch",make([]byte,32),"test",[]byte(`[{"resource":"flux:files","action":"read"},{"resource":"flux:files","action":"write"}]`),now.Unix(),now.Add(time.Hour).Unix());e!=nil{conn.Close();t.Fatal(e)}
+	if _,e=conn.Exec("INSERT INTO client_credentials(id,client_id,token_hash,label,scopes,created_at,expires_at) VALUES(?,?,?,?,?,?,?)","cred","watch",make([]byte,32),"test",[]byte("[]"),now.Unix(),now.Add(time.Hour).Unix());e!=nil{conn.Close();t.Fatal(e)}
 	conn.Close()
+ if _,e=db.PutPolicy(ctx,actor,"files-policy",store.PolicyChange{Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Files",Rules:[]security.Rule{{Effect:"allow",Scope:security.Scope{Resource:"flux:files",Action:"read"}},{Effect:"allow",Scope:security.Scope{Resource:"flux:files",Action:"write"}}}}},now);e!=nil{t.Fatal(e)}
+ if e=db.SetClientPolicy(ctx,actor,"watch","files-policy",true,now);e!=nil{t.Fatal(e)}
 	service,e:=storage.NewServiceWithWritableRoots([]string{root},[]string{root},[]string{state});if e!=nil{t.Fatal(e)}
 	a:=Admission{Actor:store.FileTransferActor{FluxID:d.ID,FluxRevision:1,ShareID:share.ID,ShareRevision:1,StorageID:rootDef.ID,StorageRevision:1,ClientID:"watch",CredentialKind:"bearer",CredentialID:"cred",Protocol:"https"},Authorize:func(context.Context,storage.FileOperation)error{return nil}}
 	return db,service,a,root,filepath.Join(state,"spool")
@@ -152,7 +155,7 @@ func TestPublicationHookAndDurableScope(t *testing.T){
  if _,e=m.Commit(ctx,a,u.ID);e!=nil||calls!=1{t.Fatalf("publication %d %v",calls,e)}
  if e=m.Mutate(ctx,a,storage.FileOperation{Operation:connectivity.FileDelete,Name:"published"});e!=nil||calls!=2{t.Fatalf("delete %d %v",calls,e)}
  conn,e:=sql.Open("sqlite",filepath.Join(filepath.Dir(path),"db"));if e!=nil{t.Fatal(e)}
- if _,e=conn.Exec("UPDATE client_credentials SET scopes=? WHERE id=?",[]byte(`[{"resource":"flux:files","action":"read"}]`),a.Actor.CredentialID);e!=nil{conn.Close();t.Fatal(e)};conn.Close()
+ if _,e=conn.Exec("DELETE FROM client_policy_assignments WHERE client_id=? AND policy_id=?","watch","files-policy");e!=nil{conn.Close();t.Fatal(e)};conn.Close()
  if _,e=m.StartUpload(ctx,a,UploadOptions{Name:"forbidden",ExpectedBytes:1});!errors.Is(e,store.ErrDenied){t.Fatalf("durable scope bypass: %v",e)}
  if calls!=2{t.Fatal("denial invalidated cache")}
 }

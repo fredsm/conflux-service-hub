@@ -125,12 +125,12 @@ func TestSoftwareAgentClaimsAndRevocation(t *testing.T) {
 		if _, e = s.UpdateClient(ctx, a, client.ID, ClientUpdate{Enabled: &enabled}, now); e != nil {
 			t.Fatal(e)
 		}
-		issued, e := s.IssueClientCredential(ctx, a, client.ID, "agent", []security.Scope{scope}, time.Hour, now)
+		issued, e := s.IssueClientCredential(ctx, a, client.ID, "agent", time.Hour, now)
 		if e != nil {
 			t.Fatal(e)
 		}
-		p := PolicyChange{ClientID: client.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "agent", Rules: []security.Rule{{Effect: "allow", Scope: scope, Methods: []string{"POST"}}}}}
-		if _, e = s.PutPolicy(ctx, a, id+"-policy", p, now); e != nil {
+		p := fixturePolicyChange{ClientID: client.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "agent", Rules: []security.Rule{{Effect: "allow", Scope: scope, Methods: []string{"POST"}}}}}
+		if _, e = putFixturePolicy(s,ctx, a, id+"-policy", p, now); e != nil {
 			t.Fatal(e)
 		}
 		hash, _ := security.ClientTokenHash(issued.Token)

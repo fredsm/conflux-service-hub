@@ -356,13 +356,13 @@ func testHTTPTransports(t *testing.T, independent, preview bool) {
 		t.Fatal(e)
 	}
 	scope := security.Scope{Resource: "flux:maps", Action: "read"}
-	issued, e := s.IssueClientCredential(ctx, a, identity.ID, "watch", []security.Scope{scope}, time.Hour, now)
+	issued, e := s.IssueClientCredential(ctx, a, identity.ID, "watch", time.Hour, now)
 	if e != nil {
 		t.Fatal(e)
 	}
 	check(client, "GET", "/maps", issued.Token, "", 403)
-	policy := store.PolicyChange{ClientID: identity.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "Allow maps", Rules: []security.Rule{{Effect: "allow", Scope: scope}}}}
-	if _, e = s.PutPolicy(ctx, a, "allow", policy, now); e != nil {
+	policy := fixturePolicyChange{ClientID: identity.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "Allow maps", Rules: []security.Rule{{Effect: "allow", Scope: scope}}}}
+	if _, e = putFixturePolicy(s,ctx, a, "allow", policy, now); e != nil {
 		t.Fatal(e)
 	}
 	check(client, "GET", "/maps", issued.Token, "", 200)
@@ -417,12 +417,12 @@ func testHTTPTransports(t *testing.T, independent, preview bool) {
 	}
 	put(connectivity.Definition{ID: "worker-probe-route", Name: "Worker probe", Kind: connectivity.RouteKind, Configuration: connectivity.Configuration{Route: &connectivity.Route{ListenerID: "edge", Host: "127.0.0.1", PathPrefix: "/worker-probe", FluxID: probe.ID, Action: "read"}}}, 0)
 	probeScope := security.Scope{Resource: "flux:" + probe.ID, Action: "read"}
-	probeToken, e := s.IssueClientCredential(ctx, a, identity.ID, "probe", []security.Scope{probeScope}, time.Hour, now)
+	probeToken, e := s.IssueClientCredential(ctx, a, identity.ID, "probe", time.Hour, now)
 	if e != nil {
 		t.Fatal(e)
 	}
-	probePolicy := store.PolicyChange{ClientID: identity.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "Worker probe", Rules: []security.Rule{{Effect: "allow", Scope: probeScope}}}}
-	if _, e = s.PutPolicy(ctx, a, "allow-probe", probePolicy, now); e != nil {
+	probePolicy := fixturePolicyChange{ClientID: identity.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "Worker probe", Rules: []security.Rule{{Effect: "allow", Scope: probeScope}}}}
+	if _, e = putFixturePolicy(s,ctx, a, "allow-probe", probePolicy, now); e != nil {
 		t.Fatal(e)
 	}
 	probeCredential <- [2]string{identity.ID, probeToken.Credential.ID}
@@ -522,12 +522,12 @@ func testHTTPTransports(t *testing.T, independent, preview bool) {
 	put(uploadRoute, 0)
 	uploadScope := security.Scope{Resource: "flux:proxy", Action: "invoke"}
 	proxyScope := security.Scope{Resource: "flux:proxy", Action: "read"}
-	proxyToken, e := s.IssueClientCredential(ctx, a, identity.ID, "proxy", []security.Scope{proxyScope, uploadScope}, time.Hour, now)
+	proxyToken, e := s.IssueClientCredential(ctx, a, identity.ID, "proxy", time.Hour, now)
 	if e != nil {
 		t.Fatal(e)
 	}
-	proxyPolicy := store.PolicyChange{ClientID: identity.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "Proxy", Rules: []security.Rule{{Effect: "allow", Scope: proxyScope}, {Effect: "allow", Scope: uploadScope}}}}
-	if _, e = s.PutPolicy(ctx, a, "allow-proxy", proxyPolicy, now); e != nil {
+	proxyPolicy := fixturePolicyChange{ClientID: identity.ID, Enabled: true, PolicyDefinition: security.PolicyDefinition{Name: "Proxy", Rules: []security.Rule{{Effect: "allow", Scope: proxyScope}, {Effect: "allow", Scope: uploadScope}}}}
+	if _, e = putFixturePolicy(s,ctx, a, "allow-proxy", proxyPolicy, now); e != nil {
 		t.Fatal(e)
 	}
 	proxyCheck := func(want int, wantBody string) {
@@ -608,7 +608,7 @@ func testHTTPTransports(t *testing.T, independent, preview bool) {
 	}
 	mtls := newClient(&pair)
 	check(mtls, "GET", "/maps", "", "", 401)
-	cert, e := v.EnrollClientCertificate(ctx, a, identity.ID, store.ClientCertificateEnrollment{Label: "watch", TrustProfileID: "trust", CertificatePEM: cc, Scopes: []security.Scope{scope}}, time.Hour, now)
+	cert, e := v.EnrollClientCertificate(ctx, a, identity.ID, store.ClientCertificateEnrollment{Label: "watch", TrustProfileID: "trust", CertificatePEM: cc}, time.Hour, now)
 	if e != nil {
 		t.Fatal(e)
 	}

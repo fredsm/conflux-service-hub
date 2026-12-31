@@ -331,10 +331,11 @@ def run(binary, directory, tcp_target, udp_target, http_target):
         api("/clients/network-client","PATCH",{"enabled":True})
         scopes=[{"resource":"flux:forward","action":a} for a in ("invoke","connect")]
         api("/clients/network-client/certificates","POST",{"label":"native","trust_profile_id":"trust",
-            "certificate_pem":(directory/"client.pem").read_text(),"scopes":scopes,"expires_in_seconds":3600})
-        api("/policies/forward-allow","PUT",{"client_id":"network-client","name":"Forward allow","enabled":True,
+            "certificate_pem":(directory/"client.pem").read_text(),"expires_in_seconds":3600})
+        api("/policies/forward-allow","PUT",{"name":"Forward allow","enabled":True,
             "expected_revision":0,"rules":[{"effect":"allow",**scopes[0],"methods":["GET"]},
             {"effect":"allow",**scopes[1],"methods":["PROXY_CONNECT","SOCKS5_CONNECT"]}]})
+        api("/clients/network-client/policies/forward-allow","PUT")
         for id,token in tokens.items():
             check=api("/flux-drafts/"+id+"/validate","POST",{"token":token})
             assert check["activatable"] and not check["network_tested"],check
@@ -386,7 +387,7 @@ def run(binary, directory, tcp_target, udp_target, http_target):
         # Capture committed WAL data and all registered Vault keys while the
         # original process still owns the source DB; stage without overwriting.
         health_result = maintenance("--maintenance=check")
-        assert health_result["integrity_ok"] and health_result["schema"] == 26
+        assert health_result["integrity_ok"] and health_result["schema"] == 27
         bundle = directory / "operational-recovery"
         staged = directory / "staged-recovery"
         assert maintenance("--maintenance=backup", "--maintenance-kind=recovery", "--maintenance-confirm",

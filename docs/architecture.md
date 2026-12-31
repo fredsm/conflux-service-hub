@@ -40,7 +40,7 @@ See [management foundation](stage-3-management.md) for the security contracts, s
 See [human identity and security](stage-3-human-security.md) for schema 5, HTTPS sessions, RBAC and audit.
 
 ## Stage 3G–3I checkpoint
-[Client security](stage-3-client-security.md) provides schema 6, distinct machine principals, scoped expiring bearer credentials, rotation/revocation and live default-deny policy enforcement. Service listener enforcement and mTLS remain Stage 4.
+[Client security](stage-3-client-security.md) initially introduced schema 6 and machine principals. [Reusable client policies](client-policy-library.md) supersede the scoped credential model in schema 27: credentials authenticate a single client, independent policies are assigned to clients, and live default-deny authorization evaluates those assignments.
 
 [Vault foundation](stage-3-vault.md) provides AES-GCM encrypted records and separately persisted master keys on schema 7, metadata-only management endpoints, explicit Flux grants and an internal resolver. Service-specific injection remains a later stage.
 

@@ -27,7 +27,7 @@ function networkDraftFields(d,records,registryOK){
  ...[["connect_timeout_seconds","Connect timeout (seconds)",5,1,60,v=>show(v)&&!udp(v)],["idle_seconds","Session idle timeout (seconds)",30,1,600,show],["max_duration_seconds","Maximum session duration (seconds)",3600,1,86400,show],["max_sessions","Maximum sessions",16,1,64,show],["max_bytes_per_session","Maximum combined session bytes",64*2**20,1,2**40,show],["max_datagram_bytes","Maximum datagram bytes",1200,1,65507,udp],["max_packets_per_second","Packets per session per second",100,1,10000,udp]].map(([key,label,def,min,max,visible])=>field("net_"+key,label,"number",{value:s[key]??def,min,max,show:visible})),
  field("net_allow_connect","Allow HTTP CONNECT","checkbox",{value:!!s.allow_connect,show:forward}),
  field("net_allow_socks5","Allow SOCKS5 CONNECT over mTLS ALPN","checkbox",{value:!!s.allow_socks5,show:forward}),
- field("net_note","Deployment and policy","custom",{show,render:()=>h("p",{className:"muted small"},"Embedded Flux execution. Independent TCP ingress and approved bind addresses are configured by the deployment administrator. Forward Proxy requires enrolled mTLS clients, explicit scopes and method policies; saving a draft grants none of these.")})
+ field("net_note","Deployment and policy","custom",{show,render:()=>h("p",{className:"muted small"},"Embedded Flux execution. Independent TCP ingress and approved bind addresses are configured by the deployment administrator. Forward Proxy requires enrolled mTLS clients, assigned access policies with the appropriate permissions and methods; saving a draft grants none of these.")})
  ];
 }
 function networkDraftDefinition(v,records=[],registryOK=false){
@@ -159,23 +159,6 @@ function networkPolicyEditable(r){
  const first=rules[0];
  return /^flux:[a-z][a-z0-9-]{0,62}$/.test(first.resource)&&["allow","deny"].includes(first.effect)&&new Set(rules.map(x=>x.action)).size===rules.length&&rules.every(x=>x.resource===first.resource&&x.effect===first.effect&&x.methods?.length&&x.methods.every(m=>(x.action==="invoke"?netHTTPMethods:x.action==="connect"?netConnectMethods:[]).includes(m)));
 }
-function networkPolicyEditor(api,open,r){
- const rules=r?.rules||[],first=rules[0];
- open({title:r?"Edit network access policy":"New network access policy",description:"Choose exact methods for one Flux. Deny takes precedence; SOCKS5 requires explicit SOCKS5_CONNECT permission. Client certificate scopes are separate.",
- fields:[field("id","Policy ID","text",{value:r?.id||"",disabled:!!r,maxLength:63}),field("name","Name","text",{value:r?.name||"",maxLength:128}),field("client_id","Client ID","text",{value:r?.client_id||"",maxLength:63}),field("flux_id","Network Flux ID","text",{value:first?.resource.slice(5)||"",maxLength:63}),field("enabled","Enabled","checkbox",{value:r?.enabled??true}),field("effect","Effect","select",{value:first?.effect||"allow",options:options("allow","deny")}),
- ...[...netConnectMethods,...netHTTPMethods].map(m=>field("method_"+m,m,"checkbox",{value:rules.some(x=>x.methods?.includes(m))}))],
- submit:v=>api("/policies/"+encoded(v.id),"PUT",{client_id:v.client_id,name:v.name,enabled:v.enabled,rules:networkPolicyRules(v),expected_revision:r?.revision||0})});
-}
-function networkCertificateScopes(v){
- if(!networkID(v.flux_id)||(!v.invoke&&!v.connect))throw Error("Enter the exact network Flux ID and select at least one scope.");
- return ["invoke","connect"].filter(a=>v[a]).map(action=>({resource:"flux:"+v.flux_id,action}));
-}
-function enrollNetworkCertificate(api,open,path,trusts){
- open({title:"Enroll network client certificate",description:"Public client certificate only. TCP mTLS and proxy tunnels use connect; forward HTTP requests use invoke. Explicit method policies must separately authorize each operation.",
- fields:[field("label","Label"),field("trust_profile_id","Private trust profile","select",{options:trusts,value:""}),field("certificate_pem","Public client certificate chain (PEM)","textarea",{maxLength:65536,placeholder:"-----BEGIN CERTIFICATE-----"}),field("flux_id","Network Flux ID","text",{maxLength:63}),field("invoke","Forward HTTP invoke scope","checkbox",{value:false}),field("connect","TCP / CONNECT / SOCKS5 connect scope","checkbox",{value:false}),field("days","Maximum lifetime (days)","number",{value:30,min:1,max:365})],
- confirm:"Enroll",submit:v=>api(path,"POST",{label:v.label,trust_profile_id:v.trust_profile_id,certificate_pem:v.certificate_pem,scopes:networkCertificateScopes(v),expires_in_seconds:netInt(v.days,1,365,"Maximum lifetime")*86400})});
-}
-
 function showDestinationPolicy(open,r){
  const p=r.definition.destination_policy;
  const summary=(prefix)=>netPolicyFields.map(([k,label])=>[(prefix==="allowed"?"Allow ":"Deny ")+label,k==="port_ranges"?netRangeText(p[prefix+"_"+k])||"—":(p[prefix+"_"+k]||[]).join(", ")||"—"]);

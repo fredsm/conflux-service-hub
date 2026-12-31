@@ -32,6 +32,8 @@ type FileTransferActor struct {
 	CredentialKind string
 	CredentialID string
 	Protocol string
+	// Method is request-bound, never durable upload ownership.
+	Method string `json:"-"`
 }
 
 type FileTransferPlan struct {
@@ -78,32 +80,39 @@ func checkFileTransferTx(ctx context.Context,tx *sql.Tx,a FileTransferActor,op s
 	switch a.CredentialKind {
 	case "bearer":
 		if a.Protocol=="sftp" { return p,ErrDenied }
-		query="SELECT scopes FROM client_credentials WHERE id=? AND client_id=? AND revoked_at IS NULL AND expires_at>? AND created_at<=?"
+		query="SELECT 1 FROM client_credentials WHERE id=? AND client_id=? AND revoked_at IS NULL AND expires_at>? AND created_at<=? AND scopes=X'5B5D'"
 	case "mtls":
 		if a.Protocol=="sftp" { return p,ErrDenied }
-		query="SELECT scopes FROM client_certificates WHERE fingerprint=? AND client_id=? AND revoked_at IS NULL AND expires_at>? AND created_at<=?"
+		query="SELECT 1 FROM client_certificates WHERE fingerprint=? AND client_id=? AND revoked_at IS NULL AND expires_at>? AND created_at<=? AND scopes=X'5B5D'"
 	case "ssh-key":
 		if a.Protocol!="sftp" { return p,ErrDenied }
 		key,e:=scanSSH(tx.QueryRowContext(ctx,"SELECT "+sshColumns+" FROM client_ssh_keys WHERE fingerprint=? AND client_id=?",a.CredentialID,a.ClientID))
 		if e!=nil||key.RevokedAt!=nil||key.CreatedAt>now.Unix()||key.ExpiresAt<=now.Unix(){return p,ErrDenied}
 		req:=sftpRequest(a.FluxID,op.Operation)
-		if !security.HasScope(key.Scopes,req.Scope){return p,ErrDenied}
 		decision,e:=evaluateClientPolicies(ctx,tx,a.ClientID,req)
 		if e!=nil||!decision.Allowed{return p,ErrDenied}
 		return FileTransferPlan{Storage:storage.Resource{ID:a.StorageID,Revision:a.StorageRevision,Definition:*root.Definition.Storage},Share:storage.ShareResource{ID:a.ShareID,Revision:a.ShareRevision,Definition:*f},Settings:s},nil
 	default: return p,ErrDenied // WebDAV-specific credentials are a later adapter.
 	}
-	var rawScopes []byte
- if err=tx.QueryRowContext(ctx,query,a.CredentialID,a.ClientID,now.Unix(),now.Unix()).Scan(&rawScopes);errors.Is(err,sql.ErrNoRows){return p,ErrDenied}else if err!=nil{return p,err}
- var scopes []security.Scope
- if json.Unmarshal(rawScopes,&scopes)!=nil||!security.ValidScopes(scopes){return p,ErrDenied}
+	var active int
+ if err=tx.QueryRowContext(ctx,query,a.CredentialID,a.ClientID,now.Unix(),now.Unix()).Scan(&active);errors.Is(err,sql.ErrNoRows){return p,ErrDenied}else if err!=nil{return p,err}
  resource:="flux:"+a.FluxID
  action:="read";if connectivity.FileMutation(op.Operation){action="write"}
- allowed:=security.HasScope(scopes,security.Scope{Resource:resource,Action:action})
- // DAV performs a stat as part of a write method to select type/version.
- // The adapter must independently enforce the actual admitted method and
- // never expose that write-only stat as a read response.
- if a.Protocol=="webdav"&&op.Operation==connectivity.FileStat{allowed=allowed||security.HasScope(scopes,security.Scope{Resource:resource,Action:"write"})}
+ // DAV internal stat is part of the original admitted method, not an
+ // independently authorized GET. Preserve its exact policy action.
+ if a.Protocol=="webdav" && a.Method!="" {action=connectivity.DAVAction(a.Method)}
+ methods:=[]string{a.Method}
+ if a.Method=="" {
+  // Durable upload recovery has no live HTTP request. Retain an upload
+  // only if some method can still authorize its operation; actual
+  // publication always uses a live request-bound method and recheck.
+  methods=[]string{"GET","HEAD","POST","PUT","PATCH","DELETE","PROPFIND","MKCOL","MOVE"}
+ }
+ allowed:=false
+ for _,method:=range methods{
+  decision,e:=evaluateClientPolicies(ctx,tx,a.ClientID,security.AccessRequest{Scope:security.Scope{Resource:resource,Action:action},Method:method})
+  if e!=nil{return p,e};if decision.Allowed{allowed=true;break}
+ }
  if !allowed{return p,ErrDenied}
 	return FileTransferPlan{Storage:storage.Resource{ID:a.StorageID,Revision:a.StorageRevision,Definition:*root.Definition.Storage},
 		Share:storage.ShareResource{ID:a.ShareID,Revision:a.ShareRevision,Definition:*f},Settings:s},nil
@@ -164,8 +173,10 @@ func (s *Store) FileUpload(ctx context.Context,id string)(FileUpload,error) {
 
 func ownedUpload(ctx context.Context,tx *sql.Tx,id string,a FileTransferActor,now time.Time)(FileUpload,FileTransferPlan,error) {
 	u,err:=uploadTx(ctx,tx,id);if err!=nil{return u,FileTransferPlan{},err}
-	if u.Actor!=a || now.Unix()>=u.ExpiresAt {return FileUpload{},FileTransferPlan{},ErrDenied}
+	owner:=a;owner.Method=""
+	if u.Actor!=owner || now.Unix()>=u.ExpiresAt {return FileUpload{},FileTransferPlan{},ErrDenied}
 	p,err:=checkFileTransferTx(ctx,tx,a,u.Operation(),now)
+	u.Actor.Method=a.Method
 	return u,p,err
 }
 

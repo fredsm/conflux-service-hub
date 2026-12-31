@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fredsm/conflux-service-hub/internal/security"
 	"github.com/fredsm/conflux-service-hub/internal/vault"
 )
 
@@ -148,7 +149,7 @@ func TestMigrationRejectsInvalidAndRollsBack(t *testing.T) {
 		name, sql string
 		version   int
 	}{
-		{"future", "PRAGMA user_version=27", 26},
+		{"future", "PRAGMA user_version=28", 26},
 		{"ledger", "DELETE FROM schema_migrations WHERE version=3", 11},
 		{"collision", "CREATE TABLE remote_operations (x)", 11},
 		{"legacy-vault", "INSERT INTO vault_records VALUES('legacy',1,1,x'00',x'00')", 4},
@@ -177,7 +178,7 @@ func TestMigrationRejectsInvalidAndRollsBack(t *testing.T) {
 			}
 			expected := test.version
 			if test.name == "future" {
-				expected = 27
+				expected = 28
 			}
 			if v != expected {
 				t.Fatal(v, expected)
@@ -194,7 +195,7 @@ func TestMigrationRejectsInvalidAndRollsBack(t *testing.T) {
 
 func TestMigrationWorkspaceAndKeys(t *testing.T) {
 	ctx := context.Background()
-	dir := historicalMigrationFixture(t, 26)
+	dir := historicalMigrationFixture(t, SchemaVersion)
 	path := filepath.Join(dir, MigrationDatabase)
 	s, e := OpenExisting(ctx, path)
 	if e != nil {
@@ -265,5 +266,52 @@ func TestMigrationDigestDistinguishesRows(t *testing.T) {
 	}
 	if reflect.DeepEqual(first, hash(tx)) {
 		t.Fatal("changed record digest not detected")
+	}
+}
+
+func TestSchema27StartsWithIndependentPolicies(t *testing.T) {
+	ctx := context.Background()
+	dir := historicalMigrationFixture(t, 26)
+	path := filepath.Join(dir, MigrationDatabase)
+	db, e := openMigration(path, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	now := time.Unix(1700000000, 0)
+	hash := make([]byte, 32)
+	oldRules := []byte(`{"name":"old","rules":[{"effect":"allow","resource":"management:system","action":"read"}]}`)
+	if _, e = db.Exec("INSERT INTO client_identities(id,name,enabled) VALUES('legacy','Legacy',1)"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec("INSERT INTO access_policies(id,definition,revision,client_id,enabled) VALUES('old',?,1,'legacy',1)", oldRules); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.Exec("INSERT INTO client_credentials(id,client_id,token_hash,label,scopes,created_at,expires_at) VALUES('old-token','legacy',?,'old',?,?,?)", hash, []byte(`[{"resource":"management:system","action":"read"}]`), now.Unix(), now.Add(time.Hour).Unix()); e != nil {
+		t.Fatal(e)
+	}
+	db.Close()
+	r, e := RunMigration(ctx, dir, "migrate", 26)
+	if e != nil || !r.PreservationChecked || r.Target != 27 {
+		t.Fatal(r, e)
+	}
+	s, e := OpenExisting(ctx, path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	if _, e = s.CredentialByName(ctx, "operator"); e != nil {
+		t.Fatal("administrator lost", e)
+	}
+	client, e := s.Client(ctx, "legacy")
+	if e != nil || len(client.PolicyIDs) != 0 {
+		t.Fatal(client, e)
+	}
+	list, e := s.ListPolicies(ctx, "", 100)
+	if e != nil || len(list) != 0 {
+		t.Fatal(list, e)
+	}
+	_, d, e := s.AuthorizeClientToken(ctx, hash, security.AccessRequest{Scope: security.Scope{Resource: "management:system", Action: "read"}, Method: "GET"}, now)
+	if e != nil || d.Allowed || d.Reason != "invalid_credential" {
+		t.Fatal(d, e)
 	}
 }

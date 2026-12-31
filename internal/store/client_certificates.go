@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -20,7 +19,6 @@ type ClientCertificate struct{
 	ClientID string `json:"client_id"`
 	Label string `json:"label"`
 	TrustProfileID string `json:"trust_profile_id"`
-	Scopes []security.Scope `json:"scopes"`
 	CreatedAt int64 `json:"created_at"`
 	ExpiresAt int64 `json:"expires_at"`
 	CertificateNotAfter int64 `json:"certificate_not_after"`
@@ -32,7 +30,6 @@ type ClientCertificateEnrollment struct{
 	Label string `json:"label"`
 	TrustProfileID string `json:"trust_profile_id"`
 	CertificatePEM string `json:"certificate_pem"`
-	Scopes []security.Scope `json:"scopes"`
 }
 
 func validFingerprint(fp string)bool{
@@ -45,12 +42,6 @@ func serviceScope(s security.Scope)bool{
 	return s.Valid()&&(strings.HasPrefix(s.Resource,"flux:")||strings.HasPrefix(s.Resource,"resource:"))
 }
 
-func validCertificateScopes(scopes []security.Scope)bool{
-	if !security.ValidScopes(scopes){return false}
-	for _,s:=range scopes{if !serviceScope(s){return false}}
-	return true
-}
-
 const clientCertificateColumns="fingerprint,client_id,label,trust_profile_id,scopes,created_at,expires_at,certificate_not_after,revoked_at,last_used_at"
 
 func scanClientCertificate(row interface{Scan(...any)error})(ClientCertificate,error){
@@ -59,7 +50,8 @@ func scanClientCertificate(row interface{Scan(...any)error})(ClientCertificate,e
 	err:=row.Scan(&out.Fingerprint,&out.ClientID,&out.Label,&out.TrustProfileID,&raw,&out.CreatedAt,&out.ExpiresAt,&out.CertificateNotAfter,&out.RevokedAt,&out.LastUsedAt)
 	if errors.Is(err,sql.ErrNoRows){return out,ErrNotFound}
 	if err!=nil{return out,err}
-	if !validFingerprint(out.Fingerprint)||!connectivity.ValidID(out.TrustProfileID)||json.Unmarshal(raw,&out.Scopes)!=nil||!validCertificateScopes(out.Scopes){return out,ErrClientInvalid}
+	if !validFingerprint(out.Fingerprint)||!connectivity.ValidID(out.TrustProfileID){return out,ErrClientInvalid}
+	if string(raw)!="[]"&&out.RevokedAt==nil{out.RevokedAt=&out.CreatedAt}
 	return out,nil
 }
 
@@ -68,7 +60,7 @@ func scanClientCertificate(row interface{Scan(...any)error})(ClientCertificate,e
 // private trust profile. Fingerprints cannot ever be reused or transferred.
 func(v *Vault) EnrollClientCertificate(ctx context.Context,a SessionActor,clientID string,in ClientCertificateEnrollment,ttl time.Duration,now time.Time)(ClientCertificate,error){
 	var out ClientCertificate
-	if !connectivity.ValidID(clientID)||!connectivity.ValidID(in.TrustProfileID)||!validCredential(in.Label,in.Scopes,ttl)||!validCertificateScopes(in.Scopes)||len(in.CertificatePEM)>tlsmaterial.MaxMaterial{return out,ErrClientInvalid}
+	if !connectivity.ValidID(clientID)||!connectivity.ValidID(in.TrustProfileID)||!validCredential(in.Label,ttl)||len(in.CertificatePEM)>tlsmaterial.MaxMaterial{return out,ErrClientInvalid}
 	tx,err:=v.s.db.BeginTx(ctx,nil);if err!=nil{return out,err};defer tx.Rollback()
 	if _,err=requireActor(ctx,tx,a,security.ClientWrite,true,now);err!=nil{return out,err}
 	client,err:=clientByID(ctx,tx,clientID);if err!=nil{return out,err};if !client.Enabled{return out,ErrClientConflict}
@@ -80,13 +72,12 @@ func(v *Vault) EnrollClientCertificate(ctx context.Context,a SessionActor,client
 	expires:=min(info.NotAfter,now.Add(ttl).Unix())
 	if expires-now.Unix()<60{return out,ErrClientInvalid}
 	var count int
-	if err=tx.QueryRowContext(ctx,"SELECT count(*) FROM client_certificates WHERE client_id=? AND revoked_at IS NULL AND expires_at>?",clientID,now.Unix()).Scan(&count);err!=nil{return out,err}
+	if err=tx.QueryRowContext(ctx,"SELECT count(*) FROM client_certificates WHERE client_id=? AND revoked_at IS NULL AND expires_at>? AND scopes=X'5B5D'",clientID,now.Unix()).Scan(&count);err!=nil{return out,err}
 	if count>=16{return out,ErrClientConflict}
 	if err=tx.QueryRowContext(ctx,"SELECT count(*) FROM client_certificates WHERE fingerprint=?",info.SHA256).Scan(&count);err!=nil{return out,err}
 	if count!=0{return out,ErrClientConflict}
-	raw,err:=json.Marshal(in.Scopes);if err!=nil{return out,err}
-	out=ClientCertificate{Fingerprint:info.SHA256,ClientID:clientID,Label:in.Label,TrustProfileID:in.TrustProfileID,Scopes:in.Scopes,CreatedAt:now.Unix(),ExpiresAt:expires,CertificateNotAfter:info.NotAfter}
-	if _,err=tx.ExecContext(ctx,"INSERT INTO client_certificates(fingerprint,client_id,label,trust_profile_id,scopes,created_at,expires_at,certificate_not_after) VALUES(?,?,?,?,?,?,?,?)",out.Fingerprint,clientID,out.Label,out.TrustProfileID,raw,out.CreatedAt,out.ExpiresAt,out.CertificateNotAfter);err!=nil{return out,err}
+	out=ClientCertificate{Fingerprint:info.SHA256,ClientID:clientID,Label:in.Label,TrustProfileID:in.TrustProfileID,CreatedAt:now.Unix(),ExpiresAt:expires,CertificateNotAfter:info.NotAfter}
+	if _,err=tx.ExecContext(ctx,"INSERT INTO client_certificates(fingerprint,client_id,label,trust_profile_id,scopes,created_at,expires_at,certificate_not_after) VALUES(?,?,?,?,?,?,?,?)",out.Fingerprint,clientID,out.Label,out.TrustProfileID,[]byte("[]"),out.CreatedAt,out.ExpiresAt,out.CertificateNotAfter);err!=nil{return out,err}
 	if err=audit(ctx,tx,now,"human",a.UserID,"client.certificate.enroll",out.Fingerprint,"success");err!=nil{return out,err}
 	if err=tx.Commit();err!=nil{return ClientCertificate{},err}
 	return out,nil
@@ -157,10 +148,7 @@ func(t *tlsValidator) authorizeMTLS(ctx context.Context,listenerID string,state 
 	client,err:=clientByID(ctx,tx,cred.ClientID);if err!=nil{return p,security.Decision{},err}
 	if !client.Enabled||cred.TrustProfileID!=l.ClientTrustProfileID||cred.RevokedAt!=nil||cred.ExpiresAt<=now.Unix()||cred.CreatedAt>now.Unix(){return denied("invalid_credential")}
 	p=security.Principal{Kind:security.Client,ID:client.ID}
-	decision:=security.Decision{Allowed:false,Reason:"scope_denied"}
-	if security.HasScope(cred.Scopes,request.Scope){
-		decision,err=evaluateClientPolicies(ctx,tx,client.ID,request);if err!=nil{return security.Principal{},security.Decision{},err}
-	}
+	decision,err:=evaluateClientPolicies(ctx,tx,client.ID,request);if err!=nil{return security.Principal{},security.Decision{},err}
 	if !decision.Allowed{
 		if err=audit(ctx,tx,now,"client",client.ID,"client.certificate.access",cred.Fingerprint,"denied");err!=nil{return security.Principal{},security.Decision{},err}
 	}else if cred.LastUsedAt==nil||now.Unix()-*cred.LastUsedAt>=60{

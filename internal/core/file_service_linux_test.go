@@ -42,10 +42,10 @@ func testHTTPSFileServiceLive(t *testing.T, h3 bool){
 	if _,e=a.Store.CreateClient(ctx,actor,"watch","Watch","",now);e!=nil{t.Fatal(e)}
 	on:=true;if _,e=a.Store.UpdateClient(ctx,actor,"watch",store.ClientUpdate{Enabled:&on},now);e!=nil{t.Fatal(e)}
 	scopes:=[]security.Scope{{Resource:"flux:files",Action:"read"},{Resource:"flux:files",Action:"write"}}
-	issued,e:=a.Store.IssueClientCredential(ctx,actor,"watch","first",scopes,time.Hour,now);if e!=nil{t.Fatal(e)}
-	second,e:=a.Store.IssueClientCredential(ctx,actor,"watch","second",scopes,time.Hour,now);if e!=nil{t.Fatal(e)}
-	policy:=store.PolicyChange{ClientID:"watch",Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Files",Rules:[]security.Rule{{Effect:"allow",Scope:scopes[0]},{Effect:"allow",Scope:scopes[1]}}}}
-	if _,e=a.Store.PutPolicy(ctx,actor,"files-policy",policy,now);e!=nil{t.Fatal(e)}
+	issued,e:=a.Store.IssueClientCredential(ctx,actor,"watch","first",time.Hour,now);if e!=nil{t.Fatal(e)}
+	second,e:=a.Store.IssueClientCredential(ctx,actor,"watch","second",time.Hour,now);if e!=nil{t.Fatal(e)}
+	policy:=fixturePolicyChange{ClientID:"watch",Enabled:true,PolicyDefinition:security.PolicyDefinition{Name:"Files",Rules:[]security.Rule{{Effect:"allow",Scope:scopes[0]},{Effect:"allow",Scope:scopes[1]}}}}
+	if _,e=putFixturePolicy(a.Store,ctx,actor,"files-policy",policy,now);e!=nil{t.Fatal(e)}
 	put:=func(d connectivity.Definition,rev int64){t.Helper();if _,e:=a.Vault.PutConnectivity(ctx,actor,d,rev,now);e!=nil{t.Fatalf("put %s: %v",d.ID,e)}}
 	ops:=[]string{"read","stat","list","create","overwrite","delete","mkdir","rename","rmdir"}
 	put(connectivity.Definition{ID:"files-root",Name:"Root",Kind:connectivity.StorageKind,Configuration:connectivity.Configuration{Storage:&connectivity.Storage{Root:root,Writable:true}}},0)
