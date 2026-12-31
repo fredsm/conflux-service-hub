@@ -240,3 +240,40 @@ function ConnectivityDiagnostics({api,refresh}){
  ["Shared network budget",d.network_resources?.limits?byteCount(d.network_resources.reserved_buffer_bytes)+" / "+byteCount(d.network_resources.limits.buffer_bytes)+" reserved":"Not reported"]
  ),h("p",{className:"muted small"},"Read-only deployment selections; loopback ingress only. No network probe or per-origin negotiated-version claim. Outbound counters are process-wide, not per upstream. Handshake outcomes count admitted connections; guard rejections may overlap. Budget reservations are not measured heap or RSS.")),h(Panel,{title:"Outbound transport"},recordDetail(["Operations attempted",d.upstream.attempts],["Configuration rejected",d.upstream.configuration_rejected],["Transport failures",d.upstream.transport_failed],["Responses opened",d.upstream.responses_opened]),h("p",{className:"small muted"},"Counters reset on process restart. A dispatched request or opened response is not a guarantee of application success; TLS guard rejections are not a count of every TLS handshake failure."))));
 }
+
+// Independent certificate inventory; TLS profile binding remains separate.
+function CertificateManager({api,refresh,open,run}){
+ const list=useList(api,"/certificates",refresh);
+ const importMaterial=kind=>{
+  const pair=kind==="tls-keypair";
+  open({title:pair?"Import certificate and key":"Import CA certificate",description:"Import existing public CA material or a matching TLS identity. No service or trust profile is changed. Private keys stay in encrypted Vault custody.",fields:[
+   field("id","Certificate ID","text",{maxLength:63}),field("name","Name","text",{maxLength:128}),
+   field("certificate_pem",pair?"Public certificate chain (PEM)":"CA bundle (PEM)","textarea",{maxLength:65536}),
+   ...(pair?[field("key_file","Private key PEM file","file",{accept:".pem,.key,.txt"})]:[])],
+   confirm:"Import",submit:async v=>{
+    const body={id:v.id,name:v.name,kind,certificate_pem:v.certificate_pem};
+    if(pair){if(!v.key_file||v.key_file.size===0||v.key_file.size>65536)throw Error("Select a private key PEM file no larger than 64 KiB.");body.private_key_pem=await v.key_file.text()}
+    return api("/certificates/import","POST",body);
+   }});
+ };
+ const generate=()=>open({title:"Generate self-signed certificate",description:"Generate a single-purpose non-CA identity using ECDSA P-256. The encrypted private key stays in Vault. No trust or service is configured automatically.",fields:[
+  field("id","Certificate ID","text",{maxLength:63}),field("name","Name","text",{maxLength:128}),
+  field("usage","Usage","select",{value:"server",options:options("server","client")}),
+  field("common_name","Common name","text",{maxLength:128}),
+  field("names","Server DNS names or IP addresses (comma-separated)","text",{show:v=>v.usage==="server",maxLength:4096}),
+  field("days","Validity (days)","number",{value:90,min:1,max:365})],
+  confirm:"Generate",submit:v=>api("/certificates/self-signed","POST",{id:v.id,name:v.name,usage:v.usage,common_name:v.common_name,names:v.usage==="server"?parseList(v.names):[],days:number(v.days)})});
+ const inspect=r=>run(async()=>{
+  const info=await api("/certificates/"+encoded(r.id));
+  open({title:"Certificate details · "+r.name,content:h(React.Fragment,null,
+   recordDetail(["Material status",info.status],["Vault version",info.version],["Vault revision",info.revision]),
+   h("p",{className:"small muted"},"Current material does not establish issuer trust or activate a connection."),
+   (info.certificates||[]).map((c,i)=>h("div",{key:c.sha256,className:"card"},h("h3",null,(info.type==="certificate"?"Authority ":"Chain certificate ")+(i+1)),
+    recordDetail(["Subject",c.subject],["Issuer",c.issuer],["SHA-256 fingerprint",h(Text,{value:c.sha256})],["Serial",h(Text,{value:c.serial})],["Valid from",date(c.not_before)],["Expires",date(c.not_after)],["CA",c.ca?"Yes":"No"],["Self-signed",c.self_signed?"Yes":"No"],["Usage",c.usages?.join(", ")||"—"],["DNS names",c.dns_names?.join(", ")||"—"],["IP addresses",c.ip_addresses?.join(", ")||"—"],["Public key",c.public_key_algorithm],["Signature",c.signature_algorithm]))) )});
+ },false);
+ return h(React.Fragment,null,h(PageHeading,{title:"Certificate manager",description:"Central certificate material for CONFLUX and external service identities",actions:[
+  h(Button,{key:"ca",onClick:()=>importMaterial("certificate")},"Import CA certificate"),
+  h(Button,{key:"pair",onClick:()=>importMaterial("tls-keypair")},"Import certificate and key"),
+  h(Button,{key:"generate",primary:true,onClick:generate},"Generate self-signed")]}),
+  h(Panel,{title:"Certificate library"},h(Listing,{list,columns:[["Name",r=>r.name],["ID",r=>r.id],["Material",r=>r.type==="certificate"?"CA certificates":"TLS identity"],["Vault version",r=>r.version],["Enabled",r=>h(State,{value:r.enabled?"Enabled":"Disabled"})]],actions:r=>h(Button,{onClick:()=>inspect(r)},"Inspect")})));
+}

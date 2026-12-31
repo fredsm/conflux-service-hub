@@ -120,6 +120,11 @@ func(v *Vault) writeVersion(ctx context.Context,tx *sql.Tx,r VaultRecord,value [
  _,e=tx.ExecContext(ctx,"INSERT INTO vault_records(id,version,key_version,nonce,ciphertext,created_at) VALUES(?,?,?,?,?,?)",r.ID,r.Version,ver,nonce,ct,now.Unix());return e
 }
 func(v *Vault) Create(ctx context.Context,a SessionActor,c VaultCreate,now time.Time)(VaultRecord,error){
+ return v.createVaultRecord(ctx,a,c,"vault.create",now)
+}
+// createVaultRecord uses the same authorization and atomic encryption boundary
+// for each typed manager; action is chosen by internal code, never by clients.
+func(v *Vault) createVaultRecord(ctx context.Context,a SessionActor,c VaultCreate,action string,now time.Time)(VaultRecord,error){
  r:=VaultRecord{ID:c.ID,Type:c.Type,Name:c.Name,Description:c.Description,Tags:c.Tags,Enabled:true,ExpiresAt:c.ExpiresAt,Version:1,Revision:1,CreatedAt:now.Unix(),UpdatedAt:now.Unix()}
  if r.Tags==nil{r.Tags=[]string{}}
  if !validMetadata(r,now)||vault.ValidateValue(c.Type,c.Value)!=nil||r.ExpiresAt!=nil&&*r.ExpiresAt<=now.Unix(){return r,ErrVaultInvalid}
@@ -129,7 +134,7 @@ func(v *Vault) Create(ctx context.Context,a SessionActor,c VaultCreate,now time.
  tags,_:=json.Marshal(r.Tags)
  if _,e=tx.ExecContext(ctx,"INSERT INTO vault_entries VALUES(?,?,?,?,?,?,?,?,?,?,?)",r.ID,r.Type,r.Name,r.Description,tags,r.Enabled,r.ExpiresAt,r.Version,r.Revision,r.CreatedAt,r.UpdatedAt);e!=nil{return r,e}
  if e=v.writeVersion(ctx,tx,r,c.Value,now);e!=nil{return r,e}
- if e=audit(ctx,tx,now,"human",a.UserID,"vault.create",r.ID,"success");e!=nil{return r,e};return r,tx.Commit()
+ if e=audit(ctx,tx,now,"human",a.UserID,action,r.ID,"success");e!=nil{return r,e};return r,tx.Commit()
 }
 func(v *Vault) Update(ctx context.Context,a SessionActor,id string,c VaultUpdate,now time.Time)(VaultRecord,error){
  tx,e:=v.s.db.BeginTx(ctx,nil);if e!=nil{return VaultRecord{},e};defer tx.Rollback()

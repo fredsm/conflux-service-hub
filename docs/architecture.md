@@ -78,3 +78,5 @@ Stage 13G–13I: [Central metrics, latency/resource observations and protected h
 Stage 13J–13L: [Structured lifecycle logs, opt-in HTTP/Flux and pipeline tracing, filtered bounded diagnostic history and export](stage-13-logging.md) on unchanged schema 26. Existing security audit, updater probe and deployment defaults remain separate.
 
 Stage 13M–13O: [Shared-deadline shutdown, conservative runtime recovery and overload protection](stage-13-reliability.md) on schema 26. Authorization and deployment opt-ins remain unchanged; target LXC stress and stop-time acceptance are required.
+
+[Central Certificate Manager](stage-b-certificate-manager.md) provides a standalone Vault-backed certificate inventory, strict imports and optional self-signed identity generation (B1–B3, schema 27). Issuance, trust integration and external key export are staged separately.

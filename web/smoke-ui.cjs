@@ -11,7 +11,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
  try {
   const page = await browser.newPage({viewport:{width:1250,height:850}});
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
-  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,cdnDraft=null,cdnActive=null,purges=0,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[],fileDraft=null,networkDraft=null,sshKeys=[],policies=[],policyIDs=[],bearerCredentials=[];
+  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,cdnDraft=null,cdnActive=null,purges=0,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[],fileDraft=null,networkDraft=null,sshKeys=[],policies=[],policyIDs=[],bearerCredentials=[],managedCertificates=[];
   const registry=new Map([
    ["draft-root",{revision:1,definition:{id:"draft-root",name:"Unapproved root",kind:"storage",storage:{root:"/srv/draft",backend:"local"}}}],
    ["private-trust",{revision:1,definition:{id:"private-trust",name:"Private trust",kind:"trust",trust:{mode:"custom",authorities:[{ref:"vault://ca",version:1}]}}}],
@@ -142,6 +142,9 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p.startsWith("/connectivity/")&&method==="PUT"){
     assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON(),id=p.split("/")[2],old=registry.get(id);assert.equal(b.definition.id,id);assert.equal(b.expected_revision,old?.revision||0);if(id==="ui-share"){assert.equal(b.definition.file_share.storage_id,"ui-maps");assert.deepEqual(b.definition.file_share.grants,[{client_id:"watch",prefix:"",effect:"allow",operations:["read","stat","list"]}])}if(id==="routing")assert.deepEqual(b.definition.upstream.allowed_cidrs,["192.168.20.15/32"]);if(id==="ui-cache")assert.deepEqual(b.definition.cache_policy,{mode:"disk",max_bytes:67108864,max_object_bytes:16777216,default_ttl_seconds:60,max_ttl_seconds:3600,cache_ranges:true,segment_bytes:1048576});if(id==="ui-maps")assert.deepEqual(b.definition.storage,{root:"/srv/conflux/maps",backend:"local",writable:false});if(id==="maps-edge"&&!old)assert.equal(b.definition.listener.enabled,false);const rec={definition:b.definition,revision:(old?.revision||0)+1};registry.set(id,rec);return respond(rec)
    }
+   if(p==="/certificates")return respond({items:managedCertificates,next_cursor:""});
+   if(p==="/certificates/self-signed"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.deepEqual(b,{id:"ui-self-signed",name:"UI self-signed",usage:"server",common_name:"edge.home",names:["edge.home","127.0.0.1"],days:90});const record={id:b.id,name:b.name,type:"tls-keypair",enabled:true,version:1,revision:1};managedCertificates.push(record);return respond(record,201)}
+   if(p==="/certificates/ui-self-signed")return respond({...managedCertificates[0],status:"current",certificates:[{sha256:"d".repeat(64),subject:"CN=edge.home",issuer:"CN=edge.home",serial:"01",not_before:Math.floor(Date.now()/1000)-10,not_after:Math.floor(Date.now()/1000)+86400,ca:false,self_signed:true,usages:["server"],dns_names:["edge.home"],ip_addresses:["127.0.0.1"],public_key_algorithm:"ECDSA",signature_algorithm:"ECDSA-SHA256"}]});
    if(p==="/vault"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();if(b.type==="encryption-key"){assert.equal(b.value,Buffer.alloc(32,7).toString("base64"));cryptoRecord={id:b.id,name:b.name,type:b.type,version:1,revision:1,enabled:true};return respond(cryptoRecord,201)}assert.equal(b.type,"tls-keypair");assert.equal(b.value.private_key_pem,"fixture private key");assert.equal(b.value.certificate_pem,"fixture chain");importedPair=true;return respond({id:b.id,version:1},201)}
    if(p==="/clients")return respond({items:[{id:"watch",name:"Watch",enabled:true,policy_ids:policyIDs}],next_cursor:""});
    if(p==="/policies")return respond({items:policies,next_cursor:""});
@@ -472,6 +475,18 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByLabel("Label",{exact:true}).fill("UI token");
   await page.getByRole("button",{name:"Save",exact:true}).click();
   await page.getByText("fixture-token",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.locator("nav").getByRole("button",{name:"Certificate manager",exact:true}).click();
+  await page.getByRole("button",{name:"Generate self-signed",exact:true}).click();
+  await page.getByLabel("Certificate ID",{exact:true}).fill("ui-self-signed");
+  await page.getByLabel("Name",{exact:true}).fill("UI self-signed");
+  await page.getByLabel("Common name",{exact:true}).fill("edge.home");
+  await page.getByLabel("Server DNS names or IP addresses (comma-separated)",{exact:true}).fill("edge.home,127.0.0.1");
+  await page.getByRole("button",{name:"Generate",exact:true}).click();
+  await page.getByRole("cell",{name:"UI self-signed",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Inspect",exact:true}).click();
+  await page.getByRole("dialog",{name:"Certificate details · UI self-signed",exact:true}).waitFor();
+  await page.getByText("ECDSA-SHA256",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Close",exact:true}).click();
   await page.getByRole("button",{name:"Vault",exact:true}).click();
   await page.getByRole("button",{name:"New secret",exact:true}).click();

@@ -44,6 +44,7 @@ jobs:
           node web/update-ui-test.cjs
           node web/orchestration-ui-test.cjs
           node web/network-ui-test.cjs
+          node web/certificate-manager-ui-test.cjs
           node web/software-ui-test.cjs
           node web/pipeline-ui-test.cjs
           node web/cdn-ui-test.cjs
