@@ -150,7 +150,7 @@ func TestMigrationRejectsInvalidAndRollsBack(t *testing.T) {
 		name, sql string
 		version   int
 	}{
-		{"future", "PRAGMA user_version=30", 26},
+		{"future", "PRAGMA user_version=31", 26},
 		{"ledger", "DELETE FROM schema_migrations WHERE version=3", 11},
 		{"collision", "CREATE TABLE remote_operations (x)", 11},
 		{"legacy-vault", "INSERT INTO vault_records VALUES('legacy',1,1,x'00',x'00')", 4},
@@ -179,7 +179,7 @@ func TestMigrationRejectsInvalidAndRollsBack(t *testing.T) {
 			}
 			expected := test.version
 			if test.name == "future" {
-				expected = 30
+				expected = 31
 			}
 			if v != expected {
 				t.Fatal(v, expected)
@@ -386,7 +386,7 @@ func TestSchema29IssuancePermission(t *testing.T) {
 	}
 	db.Close()
 	r, e := RunMigration(ctx, dir, "migrate", 28)
-	if e != nil || !r.PreservationChecked || r.Target != 29 {
+	if e != nil || !r.PreservationChecked || r.Target != SchemaVersion {
 		t.Fatal(r, e)
 	}
 	s, e := OpenExisting(ctx, path)
@@ -414,5 +414,62 @@ func TestSchema29IssuancePermission(t *testing.T) {
 	issued, e := v.IssueCertificate(ctx, a, root.ID, CertificateIssue{ID: "migrated-issued", Name: "Migrated issued", IssuerRevision: 1, SelfSignedRequest: tlsmaterial.SelfSignedRequest{Usage: "client", CommonName: "device", Days: 2}}, now)
 	if e != nil || issued.Issuance == nil {
 		t.Fatal("migrated CA cannot issue", issued, e)
+	}
+}
+
+// Schema 30 adds a companion table rather than altering the schema-29
+// ledger. The independent migrator must preserve a real existing issuance.
+func TestSchema30PreservesIssuedIdentity(t *testing.T) {
+	ctx := context.Background()
+	dir := historicalMigrationFixture(t, 29)
+	path := filepath.Join(dir, MigrationDatabase)
+	db, e := openMigration(path, true)
+	if e != nil {
+		t.Fatal(e)
+	}
+	old := &Store{db: db, stateDirectory: dir}
+	now := time.Unix(1800000000, 0)
+	keys := vault.NewKeyring(vault.DefaultKeyDir(path))
+	v, e := OpenVault(ctx, old, keys, now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, e := old.CredentialByName(ctx, "operator")
+	if e != nil {
+		t.Fatal(e)
+	}
+	a := SessionActor{UserID: c.UserID, TokenHash: []byte("schema29-session")}
+	if _, e = old.CompleteLogin(ctx, c, "schema29-session", a.TokenHash, now); e != nil {
+		t.Fatal(e)
+	}
+	root, e := v.CreateAuthority(ctx, a, AuthorityCreate{ID: "root", Name: "Root", AuthorityRequest: tlsmaterial.AuthorityRequest{CommonName: "Root", Days: 30}}, now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	issued, e := v.IssueCertificate(ctx, a, root.ID, CertificateIssue{ID: "issued", Name: "Issued", IssuerRevision: 1, SelfSignedRequest: tlsmaterial.SelfSignedRequest{Usage: "client", CommonName: "device", Days: 2}}, now)
+	if e != nil || issued.Issuance == nil {
+		t.Fatal(issued, e)
+	}
+	db.Close()
+	r, e := RunMigration(ctx, dir, "migrate", 29)
+	if e != nil || !r.PreservationChecked || r.Target != 30 {
+		t.Fatal(r, e)
+	}
+	s, e := OpenExisting(ctx, path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer s.Close()
+	v, e = OpenVault(ctx, s, keys, now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	after, e := v.InspectCertificateMaterial(ctx, a, "issued", now)
+	if e != nil || after.Issuance == nil || *after.Issuance != *issued.Issuance || after.Status != "current" {
+		t.Fatal("old issuance altered", after, e)
+	}
+	var n int
+	if e = s.db.QueryRow("SELECT count(*) FROM certificate_csr_issuances").Scan(&n); e != nil || n != 0 {
+		t.Fatal("unexpected CSR tracking", n, e)
 	}
 }

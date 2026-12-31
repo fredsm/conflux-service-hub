@@ -85,6 +85,11 @@ func InspectManaged(kind string, value []byte, now time.Time) ([]ManagedCertific
 				return nil, "", ErrInvalid
 			}
 		}
+	case "issued-public":
+		certs, err = ParsePublicIdentity(value)
+		if err != nil {
+			return nil, "", ErrInvalid
+		}
 	case "ca-keypair":
 		_, certs, err = ParseCAKeypair(value)
 		if err != nil {
@@ -132,7 +137,7 @@ type SelfSignedRequest struct {
 }
 
 // leafTemplate is the only input path for locally generated identities.
-func leafTemplate(in SelfSignedRequest, now time.Time) (*x509.Certificate, error) {
+func identityTemplate(in SelfSignedRequest, now time.Time) (*x509.Certificate, error) {
 	if now.IsZero() || in.Days < 1 || in.Days > 365 || strings.TrimSpace(in.CommonName) == "" || len(in.CommonName) > 128 || !utf8.ValidString(in.CommonName) {
 		return nil, ErrInvalid
 	}
@@ -172,6 +177,14 @@ func leafTemplate(in SelfSignedRequest, now time.Time) (*x509.Certificate, error
 		} else {
 			tpl.DNSNames = append(tpl.DNSNames, name)
 		}
+	}
+	return tpl, nil
+}
+
+func leafTemplate(in SelfSignedRequest, now time.Time) (*x509.Certificate, error) {
+	tpl, e := identityTemplate(in, now)
+	if e != nil {
+		return nil, e
 	}
 	// A random nonzero 128-bit serial per issuance, not a predictable counter.
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))

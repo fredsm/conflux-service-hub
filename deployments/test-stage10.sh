@@ -21,7 +21,7 @@ for arch in amd64 arm64; do
 import hashlib,json,pathlib,sys
 root=pathlib.Path(sys.argv[1]);m=json.loads((root/"manifest.json").read_text());u=m["updater"]
 assert m["supervisor"]=={"version":"v0.0.2","replacement_protocol":1}
-assert m["database_schema"]==29
+assert m["database_schema"]==30
 assert u["version"]=="v0.0.1" and u["replacement_protocol"]==1
 a,=[a for a in u["assets"] if a["arch"]==sys.argv[2]]
 p=root/a["name"];assert p.stat().st_size==a["size"] and hashlib.sha256(p.read_bytes()).hexdigest()==a["sha256"]

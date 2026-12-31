@@ -35,7 +35,9 @@ type CertificateGenerate struct {
 	tlsmaterial.SelfSignedRequest
 }
 
-func certificateKind(kind string) bool { return kind == "certificate" || kind == "tls-keypair" }
+func certificateKind(kind string) bool {
+	return kind == "certificate" || kind == "tls-keypair" || kind == "issued-public"
+}
 
 func (v *Vault) ListCertificateMaterials(ctx context.Context, a SessionActor, after string, limit int, now time.Time) ([]VaultRecord, error) {
 	return v.listCertificateMaterials(ctx, a, after, limit, now, false)
@@ -43,7 +45,7 @@ func (v *Vault) ListCertificateMaterials(ctx context.Context, a SessionActor, af
 
 func (v *Vault) listCertificateMaterials(ctx context.Context, a SessionActor, after string, limit int, now time.Time, authority bool) ([]VaultRecord, error) {
 	permission := security.VaultWrite
-	kinds := "('certificate','tls-keypair')"
+	kinds := "('certificate','tls-keypair','issued-public')"
 	if authority {
 		permission = security.CAWrite
 		kinds = "('ca-keypair')"
@@ -130,7 +132,7 @@ func (v *Vault) inspectCertificateMaterial(ctx context.Context, a SessionActor, 
 		out.Status = "invalid_material"
 		return out, nil
 	}
-	if out.Issuance != nil && !out.Issuance.matches(info) {
+	if (r.Type == "issued-public" && out.Issuance == nil) || (out.Issuance != nil && (!out.Issuance.matches(info) || !out.Issuance.matchesCustody(r.Type))) {
 		out.Status = "invalid_material"
 		return out, nil
 	}

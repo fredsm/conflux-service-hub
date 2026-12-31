@@ -187,7 +187,7 @@ func blueprintPins(ctx context.Context, tx *sql.Tx, p *blueprint.Plan, now time.
 			if e != nil {
 				return e
 			}
-			if v.Type == "ca-keypair" || !v.Enabled || v.ExpiresAt != nil && *v.ExpiresAt <= now.Unix() || ref.Version > v.Version {
+			if restrictedVaultKind(v.Type) || !v.Enabled || v.ExpiresAt != nil && *v.ExpiresAt <= now.Unix() || ref.Version > v.Version {
 				return blueprint.ErrInvalid
 			}
 			if e = add("tls-material", key, uint64(ref.Version), v); e != nil {

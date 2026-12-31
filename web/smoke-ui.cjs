@@ -11,7 +11,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
  try {
   const page = await browser.newPage({viewport:{width:1250,height:850}});
   const errors=[];page.on("pageerror",e=>errors.push(e.message));
-  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,cdnDraft=null,cdnActive=null,purges=0,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[],fileDraft=null,networkDraft=null,sshKeys=[],policies=[],policyIDs=[],bearerCredentials=[],managedCertificates=[],authorities=[];
+  let signedIn=false,role="administrator",draft=null,httpDraft=null,httpActive=null,cdnDraft=null,cdnActive=null,purges=0,clientCerts=[],importedPair=false,cryptoRecord=null,cryptoGrants=[],fileDraft=null,networkDraft=null,sshKeys=[],policies=[],policyIDs=[],bearerCredentials=[],managedCertificates=[],authorities=[],csrRequests=[];
   const registry=new Map([
    ["draft-root",{revision:1,definition:{id:"draft-root",name:"Unapproved root",kind:"storage",storage:{root:"/srv/draft",backend:"local"}}}],
    ["private-trust",{revision:1,definition:{id:"private-trust",name:"Private trust",kind:"trust",trust:{mode:"custom",authorities:[{ref:"vault://ca",version:1}]}}}],
@@ -142,6 +142,10 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
    if(p.startsWith("/connectivity/")&&method==="PUT"){
     assert.equal(role,"administrator");assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON(),id=p.split("/")[2],old=registry.get(id);assert.equal(b.definition.id,id);assert.equal(b.expected_revision,old?.revision||0);if(id==="ui-share"){assert.equal(b.definition.file_share.storage_id,"ui-maps");assert.deepEqual(b.definition.file_share.grants,[{client_id:"watch",prefix:"",effect:"allow",operations:["read","stat","list"]}])}if(id==="routing")assert.deepEqual(b.definition.upstream.allowed_cidrs,["192.168.20.15/32"]);if(id==="ui-cache")assert.deepEqual(b.definition.cache_policy,{mode:"disk",max_bytes:67108864,max_object_bytes:16777216,default_ttl_seconds:60,max_ttl_seconds:3600,cache_ranges:true,segment_bytes:1048576});if(id==="ui-maps")assert.deepEqual(b.definition.storage,{root:"/srv/conflux/maps",backend:"local",writable:false});if(id==="maps-edge"&&!old)assert.equal(b.definition.listener.enabled,false);const rec={definition:b.definition,revision:(old?.revision||0)+1};registry.set(id,rec);return respond(rec)
    }
+   if(p==="/certificate-requests"&&method==="GET")return respond({items:csrRequests,next_cursor:""});
+   if(p==="/certificate-requests/import"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.deepEqual(b,{id:"ui-csr",name:"External CSR",usage:"server",csr_pem:"fixture public CSR"});const r={id:b.id,name:b.name,type:"csr-request",version:1,revision:1,created_at:1,usage:b.usage,common_name:"external.home",names:["external.home"],public_key_algorithm:"ECDSA",key_custody:"external",sha256:"a".repeat(64),csr_pem:b.csr_pem};csrRequests.push(r);return respond(r,201)}
+   if(p==="/certificate-requests/ui-csr/sign"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");assert.deepEqual(route.request().postDataJSON(),{expected_revision:1,csr_sha256:"a".repeat(64),issuer_id:"ui-root",issuer_revision:1,days:90});const record={id:"ui-csr",name:"External CSR",type:"issued-public",enabled:true,version:2,revision:2};managedCertificates.push(record);csrRequests=[];return respond({...record,issuance:{issuer_id:"ui-root",key_custody:"external",serial:"csr01"},certificate_pem:"fixture public certificate chain"},201)}
+   if(p==="/certificate-requests/ui-csr")return respond(csrRequests[0]);
    if(p==="/certificate-authorities"&&method==="GET")return respond({items:authorities,next_cursor:""});
    if(p==="/certificate-authorities"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.deepEqual(b,{id:"ui-root",name:"UI root",common_name:"Home Root",days:1825});const record={id:b.id,name:b.name,type:"ca-keypair",enabled:true,version:1,revision:1};authorities.push(record);return respond(record,201)}
    if(p==="/certificate-authorities/ui-root/issue"&&method==="POST"){assert.equal(route.request().headers()["x-csrf-token"],"mock");const b=route.request().postDataJSON();assert.deepEqual(b,{id:"ui-issued",name:"Issued server",issuer_revision:1,usage:"server",common_name:"issued.home",names:["issued.home"],days:90});const record={id:b.id,name:b.name,type:"tls-keypair",enabled:true,version:1,revision:1};managedCertificates.push(record);return respond({...record,status:"current",issuance:{issuer_id:"ui-root",issuer_version:1,purpose:"server",serial:"abc1",fingerprint:"f".repeat(64),not_after:Math.floor(Date.now()/1000)+86400}},201)}
@@ -513,6 +517,22 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("dialog",{name:"Certificate issued · Issued server",exact:true}).waitFor();
   await page.getByText("abc1",{exact:true}).waitFor();
   await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.locator("nav").getByRole("button",{name:"Certificate requests",exact:true}).click();
+  await page.getByRole("button",{name:"Import CSR",exact:true}).click();
+  await page.getByLabel("Request ID",{exact:true}).fill("ui-csr");
+  await page.getByLabel("Name",{exact:true}).fill("External CSR");
+  await page.getByLabel("Public CSR (PEM)",{exact:true}).fill("fixture public CSR");
+  await page.getByRole("dialog").getByRole("button",{name:"Import CSR",exact:true}).click();
+  await page.getByRole("dialog",{name:"Certificate request · External CSR",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.getByRole("cell",{name:"External CSR",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Sign CSR",exact:true}).click();
+  await page.getByLabel("Issuing authority",{exact:true}).selectOption("ui-root");
+  await page.getByRole("dialog").getByRole("button",{name:"Sign CSR",exact:true}).click();
+  await page.getByRole("dialog",{name:"CSR signed · External CSR",exact:true}).waitFor();
+  assert.equal(await page.getByLabel("Public certificate chain (PEM)",{exact:true}).inputValue(),"fixture public certificate chain");
+  await page.getByRole("button",{name:"Close",exact:true}).click();
+  await page.locator("nav").getByRole("button",{name:"Certificate authorities",exact:true}).click();
   await page.getByRole("button",{name:"Retire",exact:true}).click();
   await page.getByRole("button",{name:"Retire CA",exact:true}).click();
   await page.getByRole("cell",{name:"Retired",exact:true}).waitFor();

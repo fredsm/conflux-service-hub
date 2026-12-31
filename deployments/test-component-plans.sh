@@ -4,7 +4,7 @@
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   echo "Run only through deployments/test-native.sh on disposable CI"; exit 1
 fi
-[[ ${CONFLUX_TEST_NEW_INSTALL:-0} == 1 && "${target_schema:-}" == 29 && -d "${work:-}" ]] || return 1
+[[ ${CONFLUX_TEST_NEW_INSTALL:-0} == 1 && "${target_schema:-}" == 30 && -d "${work:-}" ]] || return 1
 echo "13AC.5: signed online component plans"
 catalogs="$work/component-catalogs"
 mkdir -p "$catalogs"
@@ -46,7 +46,7 @@ d,v,u,a=sys.argv[1:];d=pathlib.Path(d)
 def asset(name):
     p=d/name
     return dict(name=name,os="linux",arch=a,size=p.stat().st_size,sha256=hashlib.sha256(p.read_bytes()).hexdigest())
-m=dict(format=1,version=v,channel="stable",database_schema=29,update_protocol=1,migration_protocol=1,minimum_source_schema=3,assets=[asset(f"conflux-{v}-linux-{a}.tar.gz")],updater=dict(version=u,replacement_protocol=1,assets=[asset(f"conflux-updater-{u}-linux-{a}")]),supervisor=dict(version="v0.9.0",replacement_protocol=1))
+m=dict(format=1,version=v,channel="stable",database_schema=30,update_protocol=1,migration_protocol=1,minimum_source_schema=3,assets=[asset(f"conflux-{v}-linux-{a}.tar.gz")],updater=dict(version=u,replacement_protocol=1,assets=[asset(f"conflux-updater-{u}-linux-{a}")]),supervisor=dict(version="v0.9.0",replacement_protocol=1))
 (d/"manifest.json").write_text(json.dumps(m))
 PY
   openssl pkeyutl -sign -rawin -inkey "$work/private.pem" -in "$d/manifest.json" -out "$d/manifest.sig"
@@ -127,7 +127,7 @@ import json,sys
 d=json.load(open(sys.argv[1]));p=d["plan"]
 assert d["component_plan_protocol"]==1 and d["plan_installable"] and p["release"]==sys.argv[2],d
 assert p["upgrade_core"]==(sys.argv[3]=="yes") and p["upgrade_updater"]==(sys.argv[4]=="yes"),p
-assert p["source_schema"]==p["target_schema"]==29 and p["supervisor_manual"] and p["supervisor_from"]=="v0.3.0",p
+assert p["source_schema"]==p["target_schema"]==30 and p["supervisor_manual"] and p["supervisor_from"]=="v0.3.0",p
 print(json.dumps(dict(action="install-plan",version=p["release"],plan_id=p["id"])))
 PY
 }
@@ -190,7 +190,7 @@ sudo python3 - "$work/component-approval.json" <<'PY'
 import json,sys
 a=json.load(open(sys.argv[1]));t=json.load(open("/var/lib/conflux-updater/transaction.json"))
 assert t["plan_id"]==a["plan_id"] and t["phase"]=="committed" and t["previous"]=="v0.4.0" and t["next"]=="v0.6.0",t
-assert t["previous_schema"]==t["next_schema"]==29,t
+assert t["previous_schema"]==t["next_schema"]==30,t
 PY
 python3 - "$work/component-downloads.log" "$arch" <<'PY'
 import sys

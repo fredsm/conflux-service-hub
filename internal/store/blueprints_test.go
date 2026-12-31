@@ -15,7 +15,7 @@ import (
 func dropSchema20ForTest(t *testing.T, s *Store) {
 	t.Helper()
  dropSchema21ForTest(t,s)
-	if _, e := s.db.Exec("DROP TABLE blueprint_revisions; DROP TABLE blueprints; DELETE FROM permissions WHERE permission IN ('management.blueprints.read','management.blueprints.write'); DROP TABLE IF EXISTS certificate_issuances; DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version>=27; DELETE FROM schema_migrations WHERE version=20; PRAGMA user_version=19"); e != nil {
+	if _, e := s.db.Exec("DROP TABLE blueprint_revisions; DROP TABLE blueprints; DELETE FROM permissions WHERE permission IN ('management.blueprints.read','management.blueprints.write'); DROP TABLE IF EXISTS certificate_csr_issuances; DROP TABLE IF EXISTS certificate_issuances; DROP TABLE IF EXISTS client_policy_assignments; DROP TABLE IF EXISTS policy_library; DELETE FROM schema_migrations WHERE version>=27; DELETE FROM schema_migrations WHERE version=20; PRAGMA user_version=19"); e != nil {
 		t.Fatal(e)
 	}
 }

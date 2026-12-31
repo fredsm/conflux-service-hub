@@ -242,7 +242,7 @@ function ConnectivityDiagnostics({api,refresh}){
 }
 
 // Independent certificate inventory; TLS profile binding remains separate.
-function CertificateManager({api,refresh,open,run}){
+function CertificateManager({api,refresh,open,run,role}){
  const list=useList(api,"/certificates",refresh);
  const importMaterial=kind=>{
   const pair=kind==="tls-keypair";
@@ -268,6 +268,8 @@ function CertificateManager({api,refresh,open,run}){
   open({title:"Certificate details · "+r.name,content:h(React.Fragment,null,
    recordDetail(["Material status",info.status],["Vault version",info.version],["Vault revision",info.revision]),
    info.issuance&&recordDetail(["Issued by",info.issuance.issuer_id],["Issuer key version",info.issuance.issuer_version],["Issued at",date(info.issuance.issued_at)],["Issued purpose",info.issuance.purpose]),
+   info.issuance?.csr_sha256&&recordDetail(["CSR fingerprint",h(Text,{value:info.issuance.csr_sha256})],["Key custody",info.issuance.key_custody]),
+   role==="administrator"&&info.issuance?.csr_sha256&&h(Button,{onClick:()=>run(async()=>{const result=await api("/certificates/"+encoded(r.id)+"/public-chain");open({title:"Public certificate chain · "+r.name,content:publicPEM("Public certificate chain (PEM)",result.certificate_pem)})},false)},"View public chain"),
    h("p",{className:"small muted"},"Current material does not establish issuer trust or activate a connection."),
    (info.certificates||[]).map((c,i)=>h("div",{key:c.sha256,className:"card"},h("h3",null,(info.type==="certificate"?"Authority ":"Chain certificate ")+(i+1)),
     recordDetail(["Subject",c.subject],["Issuer",c.issuer],["SHA-256 fingerprint",h(Text,{value:c.sha256})],["Serial",h(Text,{value:c.serial})],["Valid from",date(c.not_before)],["Expires",date(c.not_after)],["CA",c.ca?"Yes":"No"],["Self-signed",c.self_signed?"Yes":"No"],["Usage",c.usages?.join(", ")||"—"],["DNS names",c.dns_names?.join(", ")||"—"],["IP addresses",c.ip_addresses?.join(", ")||"—"],["Public key",c.public_key_algorithm],["Signature",c.signature_algorithm]))) )});
@@ -276,7 +278,7 @@ function CertificateManager({api,refresh,open,run}){
   h(Button,{key:"ca",onClick:()=>importMaterial("certificate")},"Import CA certificate"),
   h(Button,{key:"pair",onClick:()=>importMaterial("tls-keypair")},"Import certificate and key"),
   h(Button,{key:"generate",primary:true,onClick:generate},"Generate self-signed")]}),
-  h(Panel,{title:"Certificate library"},h(Listing,{list,columns:[["Name",r=>r.name],["ID",r=>r.id],["Material",r=>r.type==="certificate"?"CA certificates":"TLS identity"],["Vault version",r=>r.version],["Enabled",r=>h(State,{value:r.enabled?"Enabled":"Disabled"})]],actions:r=>h(Button,{onClick:()=>inspect(r)},"Inspect")})));
+  h(Panel,{title:"Certificate library"},h(Listing,{list,columns:[["Name",r=>r.name],["ID",r=>r.id],["Material",r=>r.type==="certificate"?"CA certificates":r.type==="issued-public"?"Public certificate only":"TLS identity"],["Vault version",r=>r.version],["Enabled",r=>h(State,{value:r.enabled?"Enabled":"Disabled"})]],actions:r=>h(Button,{onClick:()=>inspect(r)},"Inspect")})));
 }
 
 // CA signing material is intentionally separate from leaf identities and
@@ -306,4 +308,30 @@ function CertificateAuthorities({api,refresh,open,run}){
  const retire=r=>open({title:"Retire private CA",description:"Retirement is permanent. The encrypted signing key is retained; retirement does not revoke certificates or change external trust.",fields:[],confirm:"Retire CA",submit:()=>api("/certificate-authorities/"+encoded(r.id)+"/retire","POST",{expected_revision:r.revision})});
  return h(React.Fragment,null,h(PageHeading,{title:"Certificate authorities",description:"Optional private roots and managed certificate issuance.",actions:[h(Button,{key:"create",primary:true,onClick:create},"Create private CA")]}),
   h(Panel,{title:"Private authorities"},h(Listing,{list,columns:[["Name",r=>r.name],["ID",r=>r.id],["Key version",r=>r.version],["Custody",r=>h(State,{value:r.enabled?"Available":"Retired"})]],actions:r=>h(React.Fragment,null,h(Button,{onClick:()=>inspect(r)},"Inspect"),r.enabled&&h(Button,{onClick:()=>issue(r)},"Issue certificate"),r.enabled&&h(Button,{onClick:()=>retire(r)},"Retire"))})));
+}
+
+// The user can select/copy the public PEM; no private key is accepted or
+// rendered by these request forms.
+function publicPEM(label,value){return h("label",{className:"form"},label,h("textarea",{"aria-label":label,readOnly:true,rows:8,value,spellCheck:false}))}
+function CertificateRequests({api,refresh,open,run}){
+ const list=useList(api,"/certificate-requests",refresh);
+ const details=d=>recordDetail(["Common name",d.common_name],["Purpose",d.usage],["DNS/IP names",d.names?.join(", ")||"—"],["Key algorithm",d.public_key_algorithm],["Key custody",d.key_custody==="external"?"External device":"Encrypted Vault"],["CSR SHA-256",h(Text,{value:d.sha256})]);
+ const show=d=>open({title:"Certificate request · "+d.name,content:h(React.Fragment,null,details(d),publicPEM("Public CSR (PEM)",d.csr_pem))});
+ const fields=[field("id","Request ID","text",{maxLength:63}),field("name","Name","text",{maxLength:128}),field("usage","Usage","select",{value:"server",options:options("server","client")})];
+ const generate=()=>open({title:"Generate CSR",description:"Generate a new P-256 key in encrypted Vault custody. The public CSR can be reviewed and signed by a selected Conflux CA. The private key is never returned.",fields:[...fields,field("common_name","Common name","text",{maxLength:128}),field("names","Server DNS names or IP addresses (comma-separated)","text",{show:v=>v.usage==="server",maxLength:4096})],confirm:"Generate CSR",submit:v=>api("/certificate-requests/generate","POST",{id:v.id,name:v.name,usage:v.usage,common_name:v.common_name,names:v.usage==="server"?parseList(v.names):[]}),onResult:show});
+ const importCSR=()=>open({title:"Import CSR",description:"Paste only a signed PKCS#10 public request from the external device. Use a single common name and DNS/IP SANs only. The device retains its private key.",fields:[...fields,field("csr_pem","Public CSR (PEM)","textarea",{maxLength:16384})],confirm:"Import CSR",submit:v=>api("/certificate-requests/import","POST",{id:v.id,name:v.name,usage:v.usage,csr_pem:v.csr_pem}),onResult:show});
+ const path=r=>"/certificate-requests/"+encoded(r.id);
+ const inspect=r=>run(async()=>show(await api(path(r))),false);
+ const sign=r=>run(async()=>{
+  const d=await api(path(r)),authorities=(await policyRows(api,"/certificate-authorities")).filter(x=>x.enabled);
+  if(!authorities.length)throw Error("Create a private CA before signing.");
+  open({title:"Sign CSR · "+d.name,description:"Review the verified request: "+d.common_name+" · "+d.usage+" · "+(d.names?.join(", ")||"No server SANs")+". Issuance will consume this pending request and does not grant trust or service access.",fields:[
+   field("issuer_id","Issuing authority","select",{value:"",options:[{value:"",label:"Select CA"},...authorities.map(x=>({value:x.id,label:x.name+" ("+x.id+")"}))]}),
+   field("days","Validity (days)","number",{value:90,min:1,max:365})],
+   confirm:"Sign CSR",submit:v=>{const issuer=authorities.find(x=>x.id===v.issuer_id);if(!issuer)throw Error("Select an issuing CA.");return api(path(r)+"/sign","POST",{expected_revision:d.revision,csr_sha256:d.sha256,issuer_id:issuer.id,issuer_revision:issuer.revision,days:number(v.days)})},
+   onResult:result=>open({title:"CSR signed · "+result.name,content:h(React.Fragment,null,recordDetail(["Certificate ID",result.id],["Issuer",result.issuance.issuer_id],["Key custody",result.issuance.key_custody],["Serial",h(Text,{value:result.issuance.serial})]),publicPEM("Public certificate chain (PEM)",result.certificate_pem))})});
+ },false);
+ const cancel=r=>run(async()=>{const d=await api(path(r));open({title:"Cancel certificate request",description:"Remove this pending request and any locally held pending key. This does not revoke an issued certificate.",fields:[],danger:true,confirm:"Cancel request",submit:()=>api(path(r)+"/cancel","POST",{expected_revision:d.revision,csr_sha256:d.sha256})})},false);
+ return h(React.Fragment,null,h(PageHeading,{title:"Certificate requests",description:"Generate or import public CSRs, review proof-of-possession identities, and sign with a selected private CA.",actions:[h(Button,{key:"import",onClick:importCSR},"Import CSR"),h(Button,{key:"generate",primary:true,onClick:generate},"Generate CSR")]}),
+  h(Panel,{title:"Pending requests"},h(Listing,{list,columns:[["Name",r=>r.name],["ID",r=>r.id],["Created",r=>date(r.created_at)]],actions:r=>h(React.Fragment,null,h(Button,{onClick:()=>inspect(r)},"Review"),h(Button,{onClick:()=>sign(r)},"Sign CSR"),h(Button,{danger:true,onClick:()=>cancel(r)},"Cancel request"))})));
 }

@@ -140,9 +140,61 @@ credential enrollment remain unchanged.
 | POST | /management/v1/certificate-authorities/{id}/issue | Issue a managed single-purpose identity |
 | GET | /management/v1/certificates/{id} | Includes immutable issuance metadata when applicable |
 
+## B6 checkpoint: CSR generation, import and signing
+
+- Two distinct pending-request workflows in Security → Certificate requests:
+  Generate creates a fresh local P-256 key encrypted in Vault and returns
+  only its public PKCS#10 CSR. Import accepts only the public CSR from an
+  external device; no private key field is accepted. The external device
+  must generate and retain the key itself. Operators review subject,
+  purpose, verified DNS/IP names, public key algorithm, custody and CSR
+  SHA-256 before explicitly selecting an issuing CA.
+- Requests must be exactly one bounded (16 KiB) PEM CERTIFICATE REQUEST,
+  supported modern public key and signature algorithm, valid PKCS#10
+  proof of possession. Initial strict policy accepts one common name and
+  only DNS/IP SAN extension requests; rejects unrelated subject fields,
+  challenge attributes, requested KU/EKU/basic constraints, unknown or
+  duplicate extensions, non-DNS/IP SANs, wildcards and extra PEM blocks.
+  Purpose is explicitly selected and must match the SAN policy. The
+  certificate is reconstructed from the validated names and selected
+  purpose; arbitrary extensions are never copied. The B5 issuer, expiry,
+  chain verification and serial uniqueness constraints apply.
+- Dedicated `csr-request` custody is isolated from generic Vault CRUD and
+  Flux resolution. Locally generated pending keys are checked against
+  the CSR public key. A successful sign consumes the pending version
+  and atomically changes the same ID to a version-2 `tls-keypair` (managed
+  key) or `issued-public` (public certificate chain only). The latter
+  cannot serve as a TLS identity, trust bundle, or generic Vault grant.
+  Failed signing rolls back all writes, preserving the original request.
+  Cancellation removes pending ciphertext transactionally; backups/WAL
+  may retain encrypted historical bytes, not a guaranteed secure erase.
+- Schema 30 adds a companion CSR issuance table rather than changing
+  existing schema-29 ledger rows. The exact reviewed CSR fingerprint,
+  custody type and certificate version are pinned to the immutable
+  issuance ledger; sign/cancel require expected revision and fingerprint
+  to fence stale/reused IDs. Audit and signing material changes commit
+  together. Human administrator issuance permission, fresh authentication,
+  CSRF and explicit CA revision are required; no machine signing endpoint.
+- Signed results contain only their public leaf-first certificate chain
+  and metadata, retrievable via a dedicated human public-chain endpoint
+  after successful issuance, including after issuer retirement. Managed
+  pending keys never leave Vault; imported CSR keys never enter Conflux.
+  Completion with certificates issued by an external CA against a local
+  pending CSR is not yet supported. This checkpoint signs with managed
+  Conflux CAs; external-CA completion/export and machine integration
+  remain future work. No automatic trust, enrollment, or service activation.
+
+| Method | Route | Meaning |
+|---|---|---|
+| GET | /management/v1/certificate-requests | Paginated pending requests |
+| GET | /management/v1/certificate-requests/{id} | Review public CSR and verified metadata |
+| POST | /management/v1/certificate-requests/generate | Generate local key and public CSR |
+| POST | /management/v1/certificate-requests/import | Import external public CSR |
+| POST | /management/v1/certificate-requests/{id}/sign | Select CA and sign reviewed CSR |
+| POST | /management/v1/certificate-requests/{id}/cancel | Cancel pending request |
+| GET | /management/v1/certificates/{id}/public-chain | Retrieve CSR-issued public certificate chain |
+
 ## Remaining approved checkpoints
-- B6: generate/import/sign CSRs with proof of possession, strict extension
-  filtering, and no requirement to share external private keys.
 - B7: expiration, renewal, rotation and revocation state; clearly distinguish
   local enforcement from external CRL/revocation consumers.
 - B8: independent reusable trust profiles, explicit self-signed leaf trust

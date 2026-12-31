@@ -205,5 +205,10 @@ func migrateSteps(ctx context.Context, tx *sql.Tx, current, target int) error {
 			return fmt.Errorf("migration 29: %w", err)
 		}
 	}
+	if current < 30 && target >= 30 {
+		if err := migrateCSR(ctx, tx); err != nil {
+			return fmt.Errorf("migration 30: %w", err)
+		}
+	}
 	return nil
 }

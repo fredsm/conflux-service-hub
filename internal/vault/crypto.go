@@ -56,7 +56,7 @@ func Open(key []byte,id,kind string,version,keyVersion int64,nonce,ciphertext []
 }
 func ValidType(kind string)bool{
 	switch kind{
-	case "password","api-key","api-token","username-password","private-key","ssh-host-key","certificate","tls-keypair","ca-keypair","encryption-key","mac-key","signing-key","verification-key","generic","secret-json":return true
+	case "password","api-key","api-token","username-password","private-key","ssh-host-key","certificate","tls-keypair","ca-keypair","csr-request","issued-public","encryption-key","mac-key","signing-key","verification-key","generic","secret-json":return true
 	};return false
 }
 func ValidateValue(kind string,b []byte)error{
@@ -67,7 +67,11 @@ func ValidateValue(kind string,b []byte)error{
 		if json.Unmarshal(b,&s)!=nil{return ErrValue}
 		key:=[]byte(s);defer clear(key)
 		signer,e:=ssh.ParsePrivateKey(key);if e!=nil||signer.PublicKey().Type()!=ssh.KeyAlgoED25519{return ErrValue}
-	case "ca-keypair":
+	case "csr-request":
+        if _,_,e:=tlsmaterial.ParseCSRValue(b);e!=nil{return ErrValue}
+    case "issued-public":
+        if _,e:=tlsmaterial.ParsePublicIdentity(b);e!=nil{return ErrValue}
+    case "ca-keypair":
 		if _,_,e:=tlsmaterial.ParseCAKeypair(b);e!=nil{return ErrValue}
 	case "tls-keypair":
 		if _,_,e:=tlsmaterial.ParseKeypair(b);e!=nil{return ErrValue}

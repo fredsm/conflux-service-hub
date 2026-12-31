@@ -12,6 +12,7 @@ func (h *HumanAuth) registerCertificateManager(m *http.ServeMux, protect func(se
 		return
 	}
 	h.registerAuthorities(m, protect)
+	h.registerRequests(m, protect)
 	for pattern, fn := range map[string]http.HandlerFunc{
 		"GET /management/v1/certificates":              h.certificateMaterials,
 		"GET /management/v1/certificates/{id}":         h.certificateMaterial,

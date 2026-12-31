@@ -79,10 +79,13 @@ func TestCertificateManagerBoundary(t *testing.T) {
 			t.Fatalf("%s %s: %d want %d: %s", method, path, w.Code, want, w.Body.String())
 		}
 		out := w.Body.String()
-		for _, forbidden := range []string{"PRIVATE KEY", "BEGIN CERTIFICATE", `"ciphertext"`, `"private_key_pem"`} {
+		for _, forbidden := range []string{"PRIVATE KEY", `"ciphertext"`, `"private_key_pem"`} {
 			if strings.Contains(out, forbidden) {
 				t.Fatal("secret material returned")
 			}
+		}
+		if strings.Contains(out, "BEGIN CERTIFICATE") && !strings.HasPrefix(path, "/certificate-requests") && !strings.HasSuffix(path, "/public-chain") {
+			t.Fatal("unexpected PEM returned")
 		}
 		return out
 	}
@@ -169,6 +172,43 @@ func TestCertificateManagerBoundary(t *testing.T) {
 	if !strings.Contains(out, `"issuer_id":"root"`) {
 		t.Fatal("missing issuance metadata")
 	}
+	csr := `{"id":"csr-local","name":"Local CSR","usage":"client","common_name":"device","names":[]}`
+	call("POST", "/certificate-requests/generate", csr, securityAdmin, true, 403)
+	call("POST", "/certificate-requests/generate", csr, admin, false, 403)
+	out = call("POST", "/certificate-requests/generate", csr, admin, true, 201)
+	var pending store.CSRDetail
+	if e = json.Unmarshal([]byte(out), &pending); e != nil || pending.KeyCustody != "managed" || pending.CSRPEM == "" {
+		t.Fatal(out, e)
+	}
+	call("GET", "/vault/csr-local", "", admin, false, 404)
+	call("GET", "/certificate-requests/csr-local", "", operator, false, 403)
+	impCSR := store.CSRImport{ID: "csr-external", Name: "External CSR", Usage: "client", CSRPEM: pending.CSRPEM}
+	b, e := json.Marshal(impCSR)
+	if e != nil {
+		t.Fatal(e)
+	}
+	call("POST", "/certificate-requests/import", strings.TrimSuffix(string(b), "}")+`,"private_key_pem":"must-not-be-accepted"}`, admin, true, 400)
+	out = call("POST", "/certificate-requests/import", string(b), admin, true, 201)
+	var ext store.CSRDetail
+	if e = json.Unmarshal([]byte(out), &ext); e != nil || ext.KeyCustody != "external" {
+		t.Fatal(out, e)
+	}
+	sign := store.CSRSign{CSRRevision: store.CSRRevision{ExpectedRevision: 1, CSRSHA256: ext.SHA256}, IssuerID: "root", IssuerRevision: 1, Days: 30}
+	b, e = json.Marshal(sign)
+	if e != nil {
+		t.Fatal(e)
+	}
+	call("POST", "/certificate-requests/csr-external/sign", string(b), securityAdmin, true, 403)
+	call("POST", "/certificate-requests/csr-external/sign", string(b), admin, false, 403)
+	out = call("POST", "/certificate-requests/csr-external/sign", string(b), admin, true, 201)
+	var signed store.CSRResult
+	if e = json.Unmarshal([]byte(out), &signed); e != nil || signed.Type != "issued-public" || signed.CertificatePEM == "" || signed.Issuance == nil || signed.Issuance.CSRSHA256 != ext.SHA256 {
+		t.Fatal(out, e)
+	}
+	call("GET", "/certificates/csr-external/public-chain", "", admin, false, 200)
+	call("GET", "/certificates/csr-external/public-chain", "", securityAdmin, false, 403)
+	call("GET", "/certificates/pair/public-chain", "", admin, false, 404)
+	call("GET", "/certificate-requests/csr-external", "", admin, false, 404)
 	call("POST", "/certificate-authorities/root/retire", `{"expected_revision":1}`, securityAdmin, true, 403)
 	call("POST", "/certificate-authorities/root/retire", `{"expected_revision":1}`, admin, false, 403)
 	call("POST", "/certificate-authorities/root/retire", `{"expected_revision":2}`, admin, true, 409)
