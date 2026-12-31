@@ -466,6 +466,7 @@ const csp = fs.readFileSync(path.join(assets,"server.go"),"utf8").match(/Set\("C
   await page.getByRole("button",{name:"Save",exact:true}).click();
   await page.getByRole("cell",{name:"shared-read",exact:true}).waitFor();
   await page.locator("nav").getByRole("button",{name:"Credentials",exact:true}).click();
+  await page.getByRole("combobox",{name:"Credential type",exact:true}).waitFor();
   await page.getByLabel("Client",{exact:true}).selectOption("watch");
   await page.getByRole("button",{name:"Issue credential",exact:true}).click();
   await page.getByLabel("Label",{exact:true}).fill("UI token");
